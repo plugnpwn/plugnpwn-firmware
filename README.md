@@ -28,6 +28,9 @@ So far the repository has the board definition of the device, `plugnpwn/rp2350a/
 (see [its page](boards/plugnpwn/plugnpwn/README.md)). The example application builds for
 it; it has not run on the device.
 
+It also has bring-up images, small applications for the first power-up of the board, under
+`bringup/` (see [their page](bringup/README.md)). They build; none has run on the device.
+
 ## Building
 
 This is a [west][west] manifest repository: west creates a workspace around it and
@@ -64,11 +67,12 @@ west build -b custom_plank -d build/custom_plank app
 ## Testing
 
 ```sh
-west twister -T app -T tests --integration
+west twister -T app -T bringup -T tests --integration
 ```
 
-Twister builds the application for its integration platforms and runs the test suites
-under `tests/` in QEMU. CI runs the same builds and tests on every push and pull request.
+Twister builds the application and the bring-up images for their integration platforms and
+runs the test suites under `tests/` in QEMU. CI runs the same builds and tests on every push
+and pull request.
 
 ## Layout
 
@@ -77,6 +81,7 @@ under `tests/` in QEMU. CI runs the same builds and tests on every push and pull
 | `west.yml` | The manifest: the Zephyr revision and the modules the firmware needs |
 | `zephyr/module.yml` | Makes the repository a Zephyr module, so that Zephyr finds its boards, bindings and drivers |
 | `app/` | The application, still the template's example |
+| `bringup/` | Bring-up images: small applications for the first power-up of a board |
 | `boards/` | Board definitions |
 | `drivers/`, `dts/bindings/` | Drivers and their devicetree bindings |
 | `lib/` | Libraries |

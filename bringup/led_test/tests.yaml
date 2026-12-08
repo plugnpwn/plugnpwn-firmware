@@ -1,0 +1,17 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+sample:
+  name: led_test
+  description: Bring-up image that lights each half of the two-colour LED alone
+tests:
+  bringup.led_test:
+    build_only: true
+    tags:
+      - bringup
+    platform_allow:
+      - plugnpwn/rp2350a/m33_0
+      - rpi_pico2/rp2350a/m33_0
+    integration_platforms:
+      - plugnpwn/rp2350a/m33_0
+      - rpi_pico2/rp2350a/m33_0

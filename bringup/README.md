@@ -1,0 +1,51 @@
+<!--
+Copyright (c) 2026 Anastasios Kaltakis
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# Bring-up images
+
+Small applications for the first power-up of a board. Each one shows one thing, builds on
+its own and says in its `README.md` what to look at. None of them is linked into the
+firmware under `app/`.
+
+## Rules every image keeps
+
+- It reads and prints. It writes no flash and changes no clock, pad or power register,
+  except what its README describes.
+- It prints on the board's console. Every line starts with the image's name and a colon,
+  has `key=value` fields separated by one space and ends with a newline, so that a script
+  can count and compare the logs of many starts. Registers are printed as `0x%08x`.
+- Its first line carries `build=<version>`, the commit that was built as `git describe`
+  names it, so that a log says which commit ran.
+- The board's own start-up code, such as its core-supply sequence, runs in every image; no
+  image repeats it.
+- Pins and nodes come from devicetree: an image names no board in its C code, and its board
+  overlays under `boards/` hold what it needs of its own.
+
+## Building
+
+In the repository, with the virtual environment of the workspace active:
+
+```sh
+west build -b plugnpwn/rp2350a/m33_0 -d build/boot_marker bringup/boot_marker
+```
+
+The image to program is `zephyr/zephyr.uf2` in the build directory.
+`west twister -T bringup --integration` builds every image for the boards it names.
+
+## Console
+
+The console is UART0 at 115200 baud, as the board sets it. For PlugnPwn, its pins and how
+to program the board are in [the board's README](../boards/plugnpwn/plugnpwn/README.md). On
+the Raspberry Pi Pico 2, Zephyr's board files put the console on GP0 (transmit) and GP1
+(receive). The images switch Zephyr's boot banner off, so an image's first line is the first
+line on the console.
+
+## Images
+
+| Image | Shows | Boards |
+|---|---|---|
+| [`boot_marker`](boot_marker/README.md) | Every start of the chip: a pin pulse before any driver runs, then one line with the reset cause and the power manager's registers | `plugnpwn/rp2350a/m33_0`, `rpi_pico2/rp2350a/m33_0` |
+| [`led_test`](led_test/README.md) | Each half of the two-colour LED alone, at full duty and at one tenth of the period | `plugnpwn/rp2350a/m33_0`, `rpi_pico2/rp2350a/m33_0` |
+| [`xosc_marker`](xosc_marker/README.md) | The moment the firmware enables the crystal oscillator, as a rising edge on a marker pin, to measure its start-up time on an oscilloscope | `plugnpwn/rp2350a/m33_0`, `rpi_pico2/rp2350a/m33_0` |

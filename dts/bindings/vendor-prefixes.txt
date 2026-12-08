@@ -1,0 +1,7 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+#
+# Devicetree vendor prefixes of this repository, one per line:
+# <vendor-prefix><TAB><full name of the vendor>
+
+plugnpwn	PlugnPwn

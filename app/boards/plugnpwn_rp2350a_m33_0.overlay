@@ -1,0 +1,45 @@
+/*
+ * Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
+ * Temporary: gives the example application its two nodes on this board. The
+ * overlay shrinks as the example's driver, sensor and library give way to the
+ * firmware's own code.
+ */
+
+/ {
+	/* The card detect, low when a card is present: the board's one GPIO input. */
+	example_sensor: example-sensor {
+		compatible = "zephyr,example-sensor";
+		input-gpios = <&gpio0 19 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+	};
+
+	/* The green half of the status LED, driven as a GPIO. */
+	blink_led: blink-led {
+		compatible = "blink-gpio-led";
+		led-gpios = <&gpio0 25 GPIO_ACTIVE_HIGH>;
+		blink-period-ms = <1000>;
+	};
+};
+
+/*
+ * A pin has one owner: here GPIO25 is the blink LED's, not the PWM block's.
+ * The PWM LEDs and their controller are disabled. Their aliases are deleted
+ * too: left in place, they would name LEDs whose controller has no device.
+ */
+/ {
+	aliases {
+		/delete-property/ pwm-led0;
+		/delete-property/ pwm-led1;
+	};
+};
+
+&{/pwm-leds} {
+	status = "disabled";
+};
+
+&pwm {
+	status = "disabled";
+};

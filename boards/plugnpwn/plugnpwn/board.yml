@@ -1,0 +1,9 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+board:
+  name: plugnpwn
+  full_name: PlugnPwn
+  vendor: plugnpwn
+  socs:
+    - name: rp2350a

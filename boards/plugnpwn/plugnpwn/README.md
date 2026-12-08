@@ -1,0 +1,51 @@
+<!--
+Copyright (c) 2026 Anastasios Kaltakis
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# PlugnPwn
+
+The PlugnPwn board: an RP2350A with 2 MiB of flash in its package. Zephyr runs
+on the chip's first Cortex-M33 core, and the board has one target with files:
+
+```text
+plugnpwn/rp2350a/m33_0
+```
+
+The devicetree enables the console UART, the GPIO port, the PWM block for the
+two-colour status LED (aliases `pwm-led0`, red, and `pwm-led1`, green), the USB
+device controller, the watchdog, the random number generator and timer 0.
+
+## Building
+
+In the repository, with the virtual environment of the workspace active:
+
+```sh
+west build -b plugnpwn/rp2350a/m33_0 -d build/plugnpwn app
+```
+
+Besides `zephyr.elf` the build writes `zephyr.hex` and `zephyr.uf2`.
+
+## Programming
+
+`west flash` uses the `uf2` runner. Start the chip in its USB boot mode, so
+that it shows up as a USB drive; the runner copies `zephyr.uf2` to the drive
+whose `INFO_UF2.TXT` names the board ID `RP2350`.
+
+```sh
+west flash -d build/plugnpwn
+```
+
+## Console
+
+UART0 at 115200 baud: the board transmits on GPIO14 and receives on GPIO13.
+
+## Debugging
+
+`west debug` uses the `blackmagicprobe` runner, for a Black Magic Probe. The
+runner looks for the probe's GDB serial port by itself; name the port with
+`--gdb-serial` when it does not find it.
+
+```sh
+west debug -d build/plugnpwn --gdb-serial <port>
+```

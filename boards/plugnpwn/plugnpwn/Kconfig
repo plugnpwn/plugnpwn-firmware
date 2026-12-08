@@ -1,0 +1,7 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+# board.c puts the on-chip core regulator in high impedance before any device
+# is initialised.
+config BOARD_PLUGNPWN
+	select BOARD_EARLY_INIT_HOOK

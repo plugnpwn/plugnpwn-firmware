@@ -1,0 +1,6 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+# Only the Cortex-M33 target on CPU0 has board files.
+config BOARD_PLUGNPWN
+	select SOC_RP2350A_M33_0 if BOARD_PLUGNPWN_RP2350A_M33_0

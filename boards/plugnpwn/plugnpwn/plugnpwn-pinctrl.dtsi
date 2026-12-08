@@ -1,0 +1,41 @@
+/*
+ * Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/pinctrl/rpi-pico-rp2350a-pinctrl.h>
+
+/*
+ * Every pad in use keeps the drive strength and slew rate it has after reset,
+ * 4 mA and slow, and the receive pin keeps its input hysteresis; each group
+ * states them. The card's pins get their states, with their pull-ups, from
+ * the node that drives the card. Every other pin stays as reset leaves it.
+ */
+&pinctrl {
+	uart0_default: uart0_default {
+		group1 {
+			pinmux = <UART0_TX_P14>;
+			drive-strength = <4>;
+			slew-rate = <0>;
+		};
+
+		group2 {
+			pinmux = <UART0_RX_P13>;
+			input-enable;
+			/* Otherwise the pin control driver switches the hysteresis off. */
+			input-schmitt-enable;
+			/* Nothing drives the line while no probe is attached. */
+			bias-pull-up;
+			drive-strength = <4>;
+			slew-rate = <0>;
+		};
+	};
+
+	pwm_default: pwm_default {
+		group1 {
+			pinmux = <PWM_4A_P24>, <PWM_4B_P25>;
+			drive-strength = <4>;
+			slew-rate = <0>;
+		};
+	};
+};

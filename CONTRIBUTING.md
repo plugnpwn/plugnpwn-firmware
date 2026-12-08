@@ -41,7 +41,8 @@ Then open a pull request from the topic branch to `dev`.
 To answer review comments, change the commits concerned instead of adding commits on top
 (`git commit --amend`, or `git rebase -i origin/dev`), and push again with
 `git push --force-with-lease`. CI rejects the subjects that `git commit --fixup` and
-`--squash` write: fold such a commit before you push.
+`--squash` write, although the `commit-msg` hook below lets them pass: fold such a commit
+with `git rebase -i --autosquash origin/dev` before you push.
 
 To bring a topic branch up to date, rebase it onto `dev` and push it again:
 

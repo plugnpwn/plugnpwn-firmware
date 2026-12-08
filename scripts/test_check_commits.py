@@ -85,6 +85,15 @@ typed.with_suffix(".seen").write_bytes(written)
 message.write_bytes(typed.read_bytes() + written)
 """
 
+# The options of git commit that make a commit for a later fold of HEAD, each with the
+# prefix that git writes in front of the subject of HEAD.
+FOLD_OPTIONS = (
+    ("--fixup=HEAD", "fixup!"),
+    ("--squash=HEAD", "squash!"),
+    ("--fixup=amend:HEAD", "amend!"),
+    ("--fixup=reword:HEAD", "amend!"),
+)
+
 
 def isolated_environment(root: Path) -> dict[str, str]:
     """Return an environment in which git ignores the configuration of the machine.
@@ -891,6 +900,36 @@ class MessageFileTest(ScratchTestCase):
             "3 findings, 1 message checked",
         )
 
+    def test_subjects_for_a_later_fold(self) -> None:
+        # The message files of git commit --fixup, --squash and --fixup=amend: or reword:,
+        # as the hook reads them. Git writes the subject, which is not checked.
+        comments = (
+            "# Please enter the commit message for your changes. Lines starting\n"
+            "# with '#' will be ignored, and an empty message aborts the commit.\n"
+        )
+        for text in (
+            "fixup! feat(usb): add the keyboard\n",
+            f"squash! feat(usb): add the keyboard\n\n{comments}",
+            f"amend! feat(usb): add the keyboard\n\nfeat(usb): add the keyboard\n\n{comments}",
+            # The prefix may make a subject longer than the length rule allows.
+            f"amend! feat: {'a' * 66}\n\nfeat: {'a' * 66}\n\n{comments}",
+        ):
+            with self.subTest(text=text):
+                self.assertOutput(self.check_message(text.encode()), 0, "1 message checked")
+
+    def test_subjects_like_those_for_a_later_fold(self) -> None:
+        for subject, rule in (
+            ("Fixup! feat(usb): add the keyboard", Rule.FORMAT),
+            ("fixup!feat(usb): add the keyboard", Rule.FORMAT),
+            ("fixup: feat(usb): add the keyboard", Rule.TYPE),
+            (" fixup! feat(usb): add the keyboard", Rule.FORMAT),
+            ("Squash! feat(usb): add the keyboard", Rule.FORMAT),
+            ("amend!feat(usb): add the keyboard", Rule.FORMAT),
+        ):
+            with self.subTest(subject):
+                result = self.check_message(f"{subject}\n".encode())
+                self.assertOutput(result, 1, f"{rule}: {subject}", "1 finding, 1 message checked")
+
     def test_unreadable_file(self) -> None:
         result = self.run_check(self.outside, "--message-file", "missing")
         self.assertUsageOrGitError(result, "'missing'")
@@ -988,6 +1027,48 @@ class CommitMsgHookTest(RepositoryTestCase):
             "format: feat: add the first file\\nand more",
             "1 finding, 1 message checked",
         )
+
+    def commit_and_fold(self, subject: str, option: str) -> str:
+        """Commit a subject, then a commit to fold into it later; return the second hash.
+
+        The hook checks both. Git commit writes the message of the second, and
+        the editor, which git runs for all but --fixup, types nothing into it.
+        """
+        self.assertHook(self.commit(f"{subject}\n".encode()), 0, "1 message checked")
+        self.assertHook(self.commit(b"", option), 0, "1 message checked")
+        return self.repo.git("rev-parse", "HEAD")
+
+    def test_commits_for_a_later_fold(self) -> None:
+        for option, prefix in FOLD_OPTIONS:
+            with self.subTest(option):
+                fold = self.commit_and_fold("feat(usb): add the keyboard", option)
+                subject = f"{prefix} feat(usb): add the keyboard"
+                self.assertEqual(self.repo.git("log", "-1", "--format=%s", fold), subject)
+                # The check of the range refuses the commit: it must be folded before a push.
+                self.assertCheck(
+                    ["--base", "HEAD~1", "--head", "HEAD"],
+                    1,
+                    f"{self.repo.short(fold)} format: {subject}",
+                    "1 finding, 1 commit checked",
+                )
+
+    def test_commits_folded_with_autosquash(self) -> None:
+        start = self.repo.git("rev-parse", "HEAD")
+        subjects = [
+            "feat(usb): add the keyboard",
+            "feat(usb): add the mouse",
+            "docs: describe the keyboard",
+            "docs: describe the mouse",
+        ]
+        for subject, (option, _) in zip(subjects, FOLD_OPTIONS, strict=True):
+            self.commit_and_fold(subject, option)
+        # Git runs the editor for the message of the squash: it types nothing.
+        self.typed.write_bytes(b"")
+        self.environment["GIT_SEQUENCE_EDITOR"] = "true"
+        self.repo.git("rebase", "--quiet", "--interactive", "--autosquash", start)
+        folded = self.repo.git("log", "--reverse", "--format=%s", f"{start}..HEAD")
+        self.assertEqual(folded.split("\n"), subjects)
+        self.assertCheck(["--base", start, "--head", "HEAD"], 0, "4 commits checked")
 
 
 class CommandLineTest(ScratchTestCase):

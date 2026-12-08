@@ -44,6 +44,20 @@ TYPES = (
     "revert",
 )
 
+# Subjects with a character that is not printable, which breaks the format rule, each
+# with the subject as a finding prints it.
+UNPRINTABLE_SUBJECTS = (
+    ("feat: add the\x1b[2Jkeyboard", "feat: add the\\x1b[2Jkeyboard"),
+    ("feat: add the\rkeyboard", "feat: add the\\rkeyboard"),
+    ("feat: add the\tkeyboard", "feat: add the\\tkeyboard"),
+    ("feat: add the \N{RIGHT-TO-LEFT OVERRIDE}keyboard", "feat: add the \\u202ekeyboard"),
+    ("feat: \N{ZERO WIDTH SPACE}add the keyboard", "feat: \\u200badd the keyboard"),
+    ("feat: add the\N{ZERO WIDTH SPACE}keyboard", "feat: add the\\u200bkeyboard"),
+    ("feat: add the\N{NO-BREAK SPACE}keyboard", "feat: add the\\xa0keyboard"),
+    # A code point for private use.
+    ("feat: add the \ue000 keyboard", "feat: add the \\ue000 keyboard"),
+)
+
 AUTHOR_NAME = "Test Author"
 AUTHOR_EMAIL = "author@example.com"
 COMMITTER_NAME = "Test Committer"
@@ -356,6 +370,36 @@ class SubjectRuleTest(unittest.TestCase):
             Rule.PERIOD,
         )
 
+    def test_characters_that_are_not_printable(self) -> None:
+        for subject, _ in UNPRINTABLE_SUBJECTS:
+            with self.subTest(subject=subject):
+                self.assertRules(subject, Rule.FORMAT)
+        # A code point that is never assigned. Git does not store it in a commit: it
+        # takes its bytes for Latin-1 text.
+        self.assertRules("feat: add the \uffff keyboard", Rule.FORMAT)
+        # White space at the end breaks only the white space rule.
+        self.assertRules("feat: add the keyboard\N{NO-BREAK SPACE}", Rule.WHITESPACE)
+        # The format rule is broken once, in however many ways.
+        self.assertRules("feat:add the\tkeyboard\nand the mouse", Rule.FORMAT)
+        self.assertRules(
+            "Feat(USB): add the\N{ZERO WIDTH SPACE}keyboard.", Rule.TYPE, Rule.FORMAT, Rule.PERIOD
+        )
+        # A second line that is white space to Python but not to git, such as a form
+        # feed, still breaks the format rule.
+        self.assertRules("feat: add the keyboard\n\f", Rule.FORMAT, Rule.WHITESPACE)
+        # In the type, the character breaks the type rule as well.
+        self.assertRules("fe\N{ZERO WIDTH SPACE}at: add the keyboard", Rule.TYPE, Rule.FORMAT)
+
+    def test_printable_characters_outside_ascii(self) -> None:
+        for subject in (
+            "docs: describe the caf\N{LATIN SMALL LETTER E WITH ACUTE} \N{CHECK MARK}",
+            # The accent as a combining character of its own.
+            "docs: describe the cafe\N{COMBINING ACUTE ACCENT}",
+            "fix(usb): wait 10 \N{MICRO SIGN}s \N{EM DASH} not 10 ms",
+        ):
+            with self.subTest(subject):
+                self.assertRules(subject)
+
 
 class SubjectSourceTest(unittest.TestCase):
     """Which line is the subject, and how a finding prints it."""
@@ -512,11 +556,36 @@ class RangeTest(RepositoryTestCase):
 
     def test_control_characters_are_escaped(self) -> None:
         second = self.repo.commit("feat: add the\rkeyboard\x1b[2J.\n", self.first)
+        short = self.repo.short(second)
         self.assertCheck(
             ["--base", self.first, "--head", second],
             1,
-            f"{self.repo.short(second)} period: feat: add the\\rkeyboard\\x1b[2J.",
-            "1 finding, 1 commit checked",
+            f"{short} format: feat: add the\\rkeyboard\\x1b[2J.",
+            f"{short} period: feat: add the\\rkeyboard\\x1b[2J.",
+            "2 findings, 1 commit checked",
+        )
+
+    def test_characters_that_are_not_printable(self) -> None:
+        for subject, shown in UNPRINTABLE_SUBJECTS:
+            with self.subTest(subject=subject):
+                second = self.repo.commit(f"{subject}\n\nThe body.\n", self.first)
+                self.assertCheck(
+                    ["--base", self.first, "--head", second],
+                    1,
+                    f"{self.repo.short(second)} format: {shown}",
+                    "1 finding, 1 commit checked",
+                )
+        # White space at the end breaks only the white space rule, and printable
+        # characters outside ASCII break none.
+        trailing = self.repo.commit("feat: add the keyboard\N{NO-BREAK SPACE}\n", self.first)
+        accented = self.repo.commit(
+            "docs: describe the caf\N{LATIN SMALL LETTER E WITH ACUTE} \N{CHECK MARK}\n", trailing
+        )
+        self.assertCheck(
+            ["--base", self.first, "--head", accented],
+            1,
+            f"{self.repo.short(trailing)} whitespace: feat: add the keyboard\\xa0",
+            "1 finding, 2 commits checked",
         )
 
     def test_subject_of_more_than_one_line(self) -> None:
@@ -789,6 +858,17 @@ class MessageFileTest(ScratchTestCase):
         self.assertOutput(
             result, 1, "whitespace: feat: add the keyboard\\xa0", "1 finding, 1 message checked"
         )
+
+    def test_characters_that_are_not_printable(self) -> None:
+        # Git keeps them: its clean-up strips white space only at the end of a line.
+        for subject, shown in UNPRINTABLE_SUBJECTS:
+            with self.subTest(subject=subject):
+                result = self.check_message(f"# A comment\n{subject}\n\nThe body.\n".encode())
+                self.assertOutput(result, 1, f"format: {shown}", "1 finding, 1 message checked")
+        result = self.check_message(
+            "docs: describe the caf\N{LATIN SMALL LETTER E WITH ACUTE} \N{CHECK MARK}\n".encode()
+        )
+        self.assertOutput(result, 0, "1 message checked")
 
     def test_subject_of_two_lines(self) -> None:
         result = self.check_message(

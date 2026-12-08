@@ -1,0 +1,23 @@
+/*
+ * Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	zephyr,user {
+		/* Driven high at the start of every boot: GPIO25, the board's LED. */
+		early-marker-pins = <25>;
+	};
+};
+
+/*
+ * The board describes its LED as a PWM LED, on slice 4 output B, but leaves
+ * the PWM block and the LED node disabled.
+ */
+&pwm {
+	status = "okay";
+};
+
+&{/pwm_leds} {
+	status = "okay";
+};

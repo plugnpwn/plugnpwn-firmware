@@ -52,7 +52,7 @@ jobs:
 
       - name: Build firmware
         working-directory: plugnpwn-firmware
-        run: west twister -T app -v --inline-logs --integration
+        run: west twister -T app -T bringup -v --inline-logs --integration
 
       - name: Twister Tests
         working-directory: plugnpwn-firmware

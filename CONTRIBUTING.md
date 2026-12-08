@@ -136,6 +136,9 @@ syntax of the file and after a `#!` line if it has one:
 # SPDX-License-Identifier: Apache-2.0
 ```
 
+The exception is a `VERSION` file, which holds only its version fields, as Zephyr's own
+`VERSION` files do.
+
 ## Workflows
 
 A workflow names every action by its full commit id, with the version in a comment, for
@@ -146,7 +149,7 @@ example `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1`.
 Run these in the repository, with the virtual environment of the workspace active:
 
 ```sh
-west twister -T app -T tests --integration
+west twister -T app -T bringup -T tests --integration
 python3 -m unittest discover -s scripts -p 'test_*.py'
 python3 scripts/check_commits.py --base origin/dev --head HEAD
 ```

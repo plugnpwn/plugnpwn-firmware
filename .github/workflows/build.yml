@@ -33,6 +33,23 @@ jobs:
           app-path: plugnpwn-firmware
           toolchains: arm-zephyr-eabi
 
+      - name: Check that a tag names the pinned Zephyr revision
+        working-directory: plugnpwn-firmware
+        timeout-minutes: 5
+        run: |
+          revision="$(west list -f '{revision}' zephyr)"
+          url="$(west list -f '{url}' zephyr)"
+          tags="$(git ls-remote --tags "$url")"
+          names="$(printf '%s\n' "$tags" | awk -v r="$revision" '
+            $1 == r || $2 == r || $2 == "refs/tags/" r { sub(/\^\{\}$/, "", $2); print $2 }
+          ' | sort -u)"
+          if [ -z "$names" ]; then
+            echo "::error file=west.yml::no tag of ${url} names the pinned Zephyr revision ${revision}"
+            exit 1
+          fi
+          echo "${revision} of ${url} is named by:"
+          echo "$names"
+
       - name: Build firmware
         working-directory: plugnpwn-firmware
         run: west twister -T app -v --inline-logs --integration

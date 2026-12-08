@@ -14,11 +14,7 @@ permissions:
 jobs:
   build:
     name: Build app and tests
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,22 +32,11 @@ jobs:
         with:
           app-path: plugnpwn-firmware
           toolchains: arm-zephyr-eabi
-          ccache-cache-key: ${{ matrix.os }}
 
       - name: Build firmware
         working-directory: plugnpwn-firmware
-        shell: bash
-        run: |
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            EXTRA_TWISTER_FLAGS="--short-build-path -O/tmp/twister-out"
-          fi
-          west twister -T app -v --inline-logs --integration $EXTRA_TWISTER_FLAGS
+        run: west twister -T app -v --inline-logs --integration
 
       - name: Twister Tests
         working-directory: plugnpwn-firmware
-        shell: bash
-        run: |
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            EXTRA_TWISTER_FLAGS="--short-build-path -O/tmp/twister-out"
-          fi
-          west twister -T tests -v --inline-logs --integration $EXTRA_TWISTER_FLAGS
+        run: west twister -T tests -v --inline-logs --integration

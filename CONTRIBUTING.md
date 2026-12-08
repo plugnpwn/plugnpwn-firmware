@@ -159,3 +159,6 @@ this lists the author and the sign-offs of every other commit, as CI compares th
 ```sh
 git log --no-merges --format='%h %an <%ae>%n%(trailers:key=Signed-off-by)' origin/dev..HEAD
 ```
+
+CI also checks the Zephyr revision that `west.yml` pins: it must be a tag of the repository
+that the manifest names for Zephyr, or a commit that one of its tags points at.

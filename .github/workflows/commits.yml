@@ -1,0 +1,60 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+name: Commits
+
+on:
+  pull_request:
+  push:
+    branches:
+      - dev
+      - main
+
+permissions:
+  contents: read
+
+# A new run of a pull request cancels the run before it. Every push run has a
+# group of its own and is never cancelled, so that the range of each push is
+# checked.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  commits:
+    name: Check commit messages
+    # A push that deletes the branch has no commit to check.
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history, so that the range can be listed; on a pull request
+          # its head commit, on a push the pushed commit.
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Test the commit check
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
+      - name: Check the commit messages
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
+        run: |
+          case "$GITHUB_EVENT_NAME" in
+            pull_request)
+              python3 scripts/check_commits.py --base "$PR_BASE" --head "$PR_HEAD"
+              ;;
+            push)
+              python3 scripts/check_commits.py --base "$PUSH_BEFORE" --head "$PUSH_AFTER"
+              ;;
+            *)
+              echo "Unexpected event: $GITHUB_EVENT_NAME" >&2
+              exit 2
+              ;;
+          esac

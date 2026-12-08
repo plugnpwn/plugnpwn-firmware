@@ -1,0 +1,20 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+identifier: plugnpwn/rp2350a/m33_0
+name: PlugnPwn
+type: mcu
+arch: arm
+flash: 2048
+ram: 520
+toolchain:
+  - zephyr
+supported:
+  - clock
+  - counter
+  - entropy
+  - gpio
+  - pwm
+  - uart
+  - usbd
+  - watchdog

@@ -11,6 +11,7 @@ common:
   integration_platforms:
     - custom_plank
     - nucleo_f302r8
+    - plugnpwn/rp2350a/m33_0
 tests:
   app.default: {}
   app.debug:

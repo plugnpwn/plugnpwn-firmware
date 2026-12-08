@@ -1,0 +1,129 @@
+/*
+ * Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/dts-v1/;
+
+#include <raspberrypi/rpi_pico/rp2350a.dtsi>
+#include <raspberrypi/rpi_pico/m33.dtsi>
+#include <raspberrypi/partitions_0x0_default_2M.dtsi>
+#include <zephyr/dt-bindings/pwm/pwm.h>
+
+#include "plugnpwn-pinctrl.dtsi"
+
+/ {
+	model = "PlugnPwn";
+	compatible = "plugnpwn,plugnpwn";
+
+	chosen {
+		zephyr,sram = &sram0;
+		zephyr,flash = &flash0;
+		zephyr,flash-controller = &qmi;
+		zephyr,code-partition = &code_partition;
+		zephyr,console = &uart0;
+		zephyr,shell-uart = &uart0;
+	};
+
+	aliases {
+		watchdog0 = &wdt0;
+		pwm-led0 = &led_red;
+		pwm-led1 = &led_green;
+		/*
+		 * The die temperature sensor stays disabled; left in place, the
+		 * SoC file's alias for it would name a node without a device.
+		 */
+		/delete-property/ die-temp0;
+	};
+
+	/*
+	 * One status LED with two colours, both halves on PWM slice 4: channel
+	 * 8 is its output A, channel 9 its output B. The two channels of a
+	 * slice share one counter, so both take the same period. Without a
+	 * divider property the driver doubles the slice's divider until the
+	 * period fits the 16-bit counter: at 150 MHz the 1 ms period is 150000
+	 * cycles, which gives a divider of 4 and 37500 counts per period.
+	 */
+	pwm-leds {
+		compatible = "pwm-leds";
+
+		led_red: led-red {
+			pwms = <&pwm 8 PWM_MSEC(1) PWM_POLARITY_NORMAL>;
+		};
+
+		led_green: led-green {
+			pwms = <&pwm 9 PWM_MSEC(1) PWM_POLARITY_NORMAL>;
+		};
+	};
+};
+
+/* The flash in the package; the SoC file leaves its size open. */
+&flash0 {
+	reg = <0x10000000 DT_SIZE_M(2)>;
+	ranges = <0x0 0x10000000 DT_SIZE_M(2)>;
+};
+
+/*
+ * Both PLLs run from the 12 MHz crystal at fixed settings, below the SoC
+ * defaults. The board's emission measurements are made with these two VCO
+ * frequencies, so a change that raises either one is not a tuning choice:
+ * it leaves what those measurements cover.
+ */
+&pll_sys {
+	/* VCO 12 MHz * 75 = 900 MHz; 900 MHz / 6 / 1 = 150 MHz */
+	fb-div = <75>;
+	post-div1 = <6>;
+	post-div2 = <1>;
+};
+
+&pll_usb {
+	/* VCO 12 MHz * 64 = 768 MHz; 768 MHz / 4 / 4 = 48 MHz */
+	fb-div = <64>;
+	post-div1 = <4>;
+	post-div2 = <4>;
+};
+
+&gpio0 {
+	status = "okay";
+};
+
+&uart0 {
+	current-speed = <115200>;
+	pinctrl-0 = <&uart0_default>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&pwm {
+	pinctrl-0 = <&pwm_default>;
+	pinctrl-names = "default";
+	status = "okay";
+};
+
+&timer0 {
+	status = "okay";
+};
+
+&wdt0 {
+	status = "okay";
+};
+
+&rng {
+	status = "okay";
+};
+
+/*
+ * The core supply comes from a regulator on the board. Board code puts the
+ * on-chip regulator in high impedance at every start; its driver must not run.
+ */
+&vreg {
+	status = "disabled";
+};
+
+/*
+ * No pin state, on purpose: without one the driver forces bus-voltage
+ * detection, and no pin of this board senses the bus voltage.
+ */
+zephyr_udc0: &usbd {
+	status = "okay";
+};

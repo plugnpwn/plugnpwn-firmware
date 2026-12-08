@@ -15,14 +15,18 @@ The firmware is built on the [Zephyr RTOS][zephyr].
 
 ## State
 
-Early development: there is no release, and nothing in this repository runs on the device
-yet.
+Early development: there is no release, and nothing in this repository has run on the
+device yet.
 
 The repository was started from Zephyr's [example application][example-application]. It
 still holds that template's example application, board, drivers, library and tests, and
 they are what the commands below build and run. The project's own board and code will
 replace them step by step, and at each step this section will say what works and whether
 it ran on the device or only in emulation.
+
+So far the repository has the board definition of the device, `plugnpwn/rp2350a/m33_0`
+(see [its page](boards/plugnpwn/plugnpwn/README.md)). The example application builds for
+it; it has not run on the device.
 
 ## Building
 
@@ -76,7 +80,7 @@ under `tests/` in QEMU. CI runs the same builds and tests on every push and pull
 | `boards/` | Board definitions |
 | `drivers/`, `dts/bindings/` | Drivers and their devicetree bindings |
 | `lib/` | Libraries |
-| `include/plugnpwn/` | Public headers of the drivers and libraries |
+| `include/plugnpwn/` | Public headers of the board, drivers and libraries |
 | `tests/` | Test suites |
 | `scripts/` | Host tools |
 

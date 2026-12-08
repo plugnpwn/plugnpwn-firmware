@@ -4,13 +4,13 @@
 
 manifest:
   remotes:
-    - name: zephyrproject-rtos
-      url-base: https://github.com/zephyrproject-rtos
+    - name: plugnpwn
+      url-base: https://github.com/plugnpwn
 
   projects:
     - name: zephyr
-      remote: zephyrproject-rtos
-      revision: v4.5.0
+      remote: plugnpwn
+      revision: 703cc753df4e4e1a6a7c000a38f7443a7454229c # plugnpwn-v4.5-1
       import:
         # By using name-allowlist we can clone only the modules that are
         # strictly needed by the application.

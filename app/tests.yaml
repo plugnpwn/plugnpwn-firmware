@@ -5,7 +5,7 @@
 # so that you can easily test all of them locally or in CI.
 sample:
   description: PlugnPwn firmware
-  name: plugnpwn-firmware 
+  name: plugnpwn-firmware
 common:
   build_only: true
   integration_platforms:

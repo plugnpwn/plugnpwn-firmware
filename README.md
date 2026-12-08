@@ -84,6 +84,10 @@ PlugnPwn is designed to act as a keyboard and as other USB devices on the comput
 plugged into. Use it only on systems that you own or that you are explicitly authorised to
 test.
 
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Licence
 
 Apache-2.0, see [LICENSE](LICENSE). The files that come from Zephyr's example application

@@ -1,91 +1,97 @@
+<!--
+Copyright (c) 2026 Anastasios Kaltakis
+SPDX-License-Identifier: Apache-2.0
+-->
+
 # PlugnPwn firmware
 
-<!-- Modifications Copyright (c) 2026 Anastasios Kaltakis -->
+Firmware for PlugnPwn, a USB device for authorised security testing, education and
+automation. The device is designed to run payloads written in PnP Script:
+[PlugnPwn Studio][studio] compiles a script into a file named `inject.bin`, the file goes
+on the device's microSD card, and the firmware will run it when the device is plugged into
+a computer. It cannot do that yet: see [State](#state).
 
-This repository contains a Zephyr example application. The main purpose of this
-repository is to serve as a reference on how to structure Zephyr-based
-applications. Some of the features demonstrated in this example are:
+The firmware is built on the [Zephyr RTOS][zephyr].
 
-- Basic [Zephyr application][app_dev] skeleton
-- [Zephyr workspace applications][workspace_app]
-- [Zephyr modules][modules]
-- [West T2 topology][west_t2]
-- [Custom boards][board_porting]
-- Custom [devicetree bindings][bindings]
-- Out-of-tree [drivers][drivers]
-- Out-of-tree libraries
-- Example CI configuration (using GitHub Actions)
+## State
 
-This repository is versioned together with the [Zephyr main tree][zephyr]. This
-means that every time that Zephyr is tagged, this repository is tagged as well
-with the same version number, and the [manifest](west.yml) entry for `zephyr`
-will point to the corresponding Zephyr tag. For example, the `plugnpwn-firmware`
-v2.6.0 will point to Zephyr v2.6.0. Note that the `main` branch always
-points to the development branch of Zephyr, also `main`.
+Early development: there is no release, and nothing in this repository runs on the device
+yet.
 
-[app_dev]: https://docs.zephyrproject.org/4.5.0/develop/application/index.html
-[workspace_app]: https://docs.zephyrproject.org/4.5.0/develop/application/index.html#zephyr-workspace-app
-[modules]: https://docs.zephyrproject.org/4.5.0/develop/modules.html
-[west_t2]: https://docs.zephyrproject.org/4.5.0/develop/west/workspaces.html#west-t2
-[board_porting]: https://docs.zephyrproject.org/4.5.0/hardware/porting/board_porting.html
-[bindings]: https://docs.zephyrproject.org/4.5.0/build/dts/bindings.html
-[drivers]: https://docs.zephyrproject.org/4.5.0/kernel/drivers/index.html
-[zephyr]: https://github.com/zephyrproject-rtos/zephyr
-[west_ext]: https://docs.zephyrproject.org/4.5.0/develop/west/extensions.html
-[runner_ext]: https://docs.zephyrproject.org/4.5.0/develop/modules.html#external-runners
+The repository was started from Zephyr's [example application][example-application]. It
+still holds that template's example application, board, drivers, library and tests, and
+they are what the commands below build and run. The project's own board and code will
+replace them step by step, and at each step this section will say what works and whether
+it ran on the device or only in emulation.
 
-## Getting Started
+## Building
 
-Before getting started, make sure you have a proper Zephyr development
-environment. Follow the official
-[Zephyr Getting Started Guide](https://docs.zephyrproject.org/4.5.0/develop/getting_started/index.html).
+This is a [west][west] manifest repository: west creates a workspace around it and
+downloads Zephyr and the modules that [the manifest](west.yml) names. First install the
+host tools that the [Zephyr getting started guide][getting-started] lists for your system.
+The commands below are for a shell on Linux or macOS. They create the workspace and
+install Zephyr SDK 1.0.1, the version that goes with Zephyr 4.5.0, which the manifest pins.
 
-### Initialization
-
-The first step is to initialize the workspace folder (``my-workspace``) where
-the ``plugnpwn-firmware`` and all Zephyr modules will be cloned. Run the following
-command:
-
-```shell
-# initialize my-workspace for the plugnpwn-firmware
-west init -m https://github.com/plugnpwn/plugnpwn-firmware my-workspace
-# update Zephyr modules
-cd my-workspace
+```sh
+python3 -m venv plugnpwn/.venv
+. plugnpwn/.venv/bin/activate
+pip install west
+west init -m https://github.com/plugnpwn/plugnpwn-firmware plugnpwn
+cd plugnpwn
 west update
+west packages pip --install
+west sdk install -t arm-zephyr-eabi
 ```
 
-### Building and running
+Then build the application, here for the template's example board:
 
-To build the application, run the following command:
-
-```shell
+```sh
 cd plugnpwn-firmware
-west build -b $BOARD app
+west build -b custom_plank -d build/custom_plank app
 ```
 
-where `$BOARD` is the target board.
+## Testing
 
-You can use the `custom_plank` board found in this
-repository. Note that Zephyr sample boards may be used if an
-appropriate overlay is provided (see `app/boards`).
-
-A sample debug configuration is also provided. To apply it, run the following
-command:
-
-```shell
-west build -b $BOARD app -- -DEXTRA_CONF_FILE=debug.conf
+```sh
+west twister -T app -T tests --integration
 ```
 
-Once you have built the application, run the following command to flash it:
+Twister builds the application for its integration platforms and runs the test suites
+under `tests/` in QEMU. CI runs the same builds and tests on every push and pull request.
 
-```shell
-west flash
-```
+## Layout
 
-### Testing
+| Path | Content |
+|---|---|
+| `west.yml` | The manifest: the Zephyr revision and the modules the firmware needs |
+| `zephyr/module.yml` | Makes the repository a Zephyr module, so that Zephyr finds its boards, bindings and drivers |
+| `app/` | The application, still the template's example |
+| `boards/` | Board definitions |
+| `drivers/`, `dts/bindings/` | Drivers and their devicetree bindings |
+| `lib/` | Libraries |
+| `include/plugnpwn/` | Public headers of the drivers and libraries |
+| `tests/` | Test suites |
+| `scripts/` | Host tools |
 
-To execute Twister integration tests, run the following command:
+## Writing payloads
 
-```shell
-west twister -T tests --integration
-```
+Payloads are written and compiled in [PlugnPwn Studio][studio], which runs in the browser.
+Its [language guide][guide] documents PnP Script.
+
+## Responsible use
+
+PlugnPwn is designed to act as a keyboard and as other USB devices on the computer it is
+plugged into. Use it only on systems that you own or that you are explicitly authorised to
+test.
+
+## Licence
+
+Apache-2.0, see [LICENSE](LICENSE). The files that come from Zephyr's example application
+keep their copyright lines.
+
+[studio]: https://studio.plugnpwn.io
+[guide]: https://studio.plugnpwn.io/learn/
+[zephyr]: https://www.zephyrproject.org
+[example-application]: https://github.com/zephyrproject-rtos/example-application
+[west]: https://docs.zephyrproject.org/4.5.0/develop/west/index.html
+[getting-started]: https://docs.zephyrproject.org/4.5.0/develop/getting_started/index.html

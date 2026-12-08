@@ -1,0 +1,23 @@
+/*
+ * Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	zephyr,user {
+		/* GP2: on the header, and no node of the board uses it. */
+		marker-pin = <2>;
+	};
+};
+
+/*
+ * The blink drives the board's one LED, GP25, through PWM slice 4: the board
+ * leaves the PWM controller and the LED node disabled.
+ */
+&pwm {
+	status = "okay";
+};
+
+&{/pwm_leds} {
+	status = "okay";
+};

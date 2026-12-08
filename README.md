@@ -27,10 +27,17 @@ it ran on the device or only in emulation.
 ## Building
 
 This is a [west][west] manifest repository: west creates a workspace around it and
-downloads Zephyr and the modules that [the manifest](west.yml) names. First install the
-host tools that the [Zephyr getting started guide][getting-started] lists for your system.
-The commands below are for a shell on Linux or macOS. They create the workspace and
-install Zephyr SDK 1.0.1, the version that goes with Zephyr 4.5.0, which the manifest pins.
+downloads Zephyr and the modules that [the manifest](west.yml) names. Zephyr comes from
+[plugnpwn/zephyr][plugnpwn-zephyr], PlugnPwn's fork of Zephyr. Its branch `plugnpwn-v4.5`
+starts from Zephyr's release branch `v4.5-branch` and will also carry the changes to Zephyr
+that the firmware needs before a Zephyr release has them: fixes taken unchanged from
+Zephyr's `main` branch, and changes written for the firmware while the Zephyr project
+reviews them. The manifest pins one of its commits. The modules come from the Zephyr
+project's repositories, at the revisions that the pinned Zephyr names.
+
+First install the host tools that the [Zephyr getting started guide][getting-started]
+lists for your system. The commands below are for a shell on Linux or macOS. They create
+the workspace and install Zephyr SDK 1.0.1, the version that the pinned Zephyr asks for.
 
 ```sh
 python3 -m venv plugnpwn/.venv
@@ -96,6 +103,7 @@ keep their copyright lines.
 [studio]: https://studio.plugnpwn.io
 [guide]: https://studio.plugnpwn.io/learn/
 [zephyr]: https://www.zephyrproject.org
+[plugnpwn-zephyr]: https://github.com/plugnpwn/zephyr/tree/plugnpwn-v4.5
 [example-application]: https://github.com/zephyrproject-rtos/example-application
 [west]: https://docs.zephyrproject.org/4.5.0/develop/west/index.html
 [getting-started]: https://docs.zephyrproject.org/4.5.0/develop/getting_started/index.html

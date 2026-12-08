@@ -28,6 +28,15 @@ default clean-up; a ``commit-msg`` hook calls it as::
 
     exec python3 scripts/check_commits.py --message-file "$1"
 
+The second form lets a subject pass that git commit writes for a commit to be
+folded later, one that starts with ``fixup!``, ``squash!`` or ``amend!`` and a
+space, so that the hook does not stop ``git commit --fixup`` or ``--squash``.
+The first form refuses such a subject: the commit must be folded, with
+``git rebase -i --autosquash``, before it is pushed. The hook does not check
+the message that an ``amend!`` commit carries for the commit it amends, and
+git does not run the hook when it folds that commit: the first form checks
+it after the fold.
+
 Each finding is printed on a line of its own, followed by a line with the
 count. The exit status is 0 without findings, 1 with at least one finding and
 2 on a usage or git error.
@@ -81,6 +90,12 @@ _GIT_WHITE_SPACE = " \t\r"
 # --verbose, above the diff, and with --cleanup=scissors. Git drops it and
 # every line below it from the message.
 _SCISSORS_LINE = "# ------------------------ >8 ------------------------"
+
+# The prefixes of the subjects that git commit writes for a commit that git
+# rebase --autosquash is to fold into an earlier one: "fixup! " with --fixup,
+# "squash! " with --squash and "amend! " with --fixup=amend: or reword:. The
+# rest of such a subject is the subject of the earlier commit.
+_FOLD_PREFIXES = ("fixup! ", "squash! ", "amend! ")
 
 # The fields that git log prints for each commit, separated by NUL characters;
 # with -z every commit ends with a NUL character as well. Git prints the
@@ -412,7 +427,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if arguments.message_file is not None:
             subject = message_file_subject(read_message_file(arguments.message_file))
-            findings = [Finding(None, rule, subject) for rule in check_subject(subject)]
+            # A commit for a later fold passes the hook; the check of the range refuses it.
+            rules = [] if subject.startswith(_FOLD_PREFIXES) else check_subject(subject)
+            findings = [Finding(None, rule, subject) for rule in rules]
             checked = _count(1, "message")
         else:
             base = None if is_null_revision(arguments.base) else resolve("--base", arguments.base)

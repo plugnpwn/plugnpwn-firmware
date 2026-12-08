@@ -1,0 +1,15 @@
+# Modifications Copyright (c) 2026 Anastasios Kaltakis
+
+# editors
+.vscode
+*.swp
+*~
+
+# python
+.venv
+
+# build
+/build*
+/twister-out*
+
+__pycache__/

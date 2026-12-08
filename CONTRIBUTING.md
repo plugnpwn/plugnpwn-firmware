@@ -74,7 +74,9 @@ docs: describe the build
 
 - Types: `feat`, `fix`, `docs`, `style`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`,
   `revert`. A lower-case scope and a `!` for a breaking change are optional.
-- Imperative mood, at most 72 characters, no final period.
+- Imperative mood, at most 72 characters, no final period and no white space at the end.
+  Only printable characters: no tab or other control character, no space other than the
+  plain space, and no invisible character such as a zero-width space.
 - A revert has the subject `revert: <what is undone>`, usually the subject of the reverted
   commit, shortened if it would exceed 72 characters, and names the reverted commit in its
   body. Edit the subject that `git revert` proposes: CI rejects it, and the `commit-msg`

@@ -9,7 +9,10 @@ Two rules are checked:
   Commits, ``<type>[(<scope>)][!]: <description>``. It has at most 72
   characters, no final period and no trailing white space. Git takes the
   text up to the first blank line as the subject, so the subject is one line
-  and the line after it is blank.
+  and the line after it is blank. Every character of the subject is
+  printable (``str.isprintable()``), which rules out control and format
+  characters, code points that are unassigned or for private use, and white
+  space other than the space.
 - Every merge commit carries a ``Signed-off-by:`` trailer of its committer.
 
 Usage, from anywhere inside the repository::
@@ -136,6 +139,16 @@ def check_subject(subject: str) -> list[Rule]:
     line, its lines joined by line feeds, breaks the format rule; its type is
     the type of its first line, and its length counts each line feed as one
     character, as git shows a space there.
+
+    A subject with a character that is not printable, as str.isprintable()
+    decides, breaks the format rule as well: a control character such as an
+    escape, a carriage return or a tab, a format character such as a
+    right-to-left override or a zero width space, a code point that is
+    unassigned or for private use, or white space other than the space, such
+    as a no-break space. Such characters can make a subject show differently
+    from what it holds. Which code points are assigned depends on the Unicode
+    version that the running Python knows. White space at the end of the
+    subject, as str.isspace() decides, breaks only the white space rule.
     """
     first_line, line_feed, _ = subject.partition("\n")
     rules: list[Rule] = []
@@ -143,7 +156,12 @@ def check_subject(subject: str) -> list[Rule]:
     if header is not None and header["type"] not in TYPES:
         rules.append(Rule.TYPE)
     scope = None if header is None else header["scope"]
-    if header is None or (scope is not None and _SCOPE.fullmatch(scope) is None) or line_feed:
+    if (
+        header is None
+        or (scope is not None and _SCOPE.fullmatch(scope) is None)
+        or line_feed
+        or not subject.rstrip().isprintable()
+    ):
         rules.append(Rule.FORMAT)
     if len(subject) > MAX_SUBJECT_LENGTH:
         rules.append(Rule.LENGTH)

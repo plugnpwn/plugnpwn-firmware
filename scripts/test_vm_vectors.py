@@ -977,6 +977,41 @@ WRONG = (
         wrong("unsupported-missing", "ffff", end="done unsupported"),
         "ended as done with fault none, expected done with fault unsupported",
     ),
+    # Keystrokes and delays.
+    (wrong("time-early", "0400", time=4), "ended at 5 ms, expected 4 ms"),
+    (wrong("delay-short", "0014", delay_ms=21), "delays of 20 ms, expected 21 ms"),
+    (wrong("delay-long", "0014", delay_ms=19), "delays of 20 ms, expected 19 ms"),
+    (wrong("stroke-low", "0400", strokes=["5"]), "keystroke 0: 0004, expected 0005"),
+    (wrong("stroke-high", "0400", strokes=["3"]), "keystroke 0: 0004, expected 0003"),
+    (wrong("stroke-unexpected", "0400", strokes=[]), "keystroke 0: 0004, none expected"),
+    (
+        wrong("report-early", "0400", reports=["1 0000040000000000", "5 0000000000000000"]),
+        "report 0: 0000040000000000 at 0 ms, expected 0000040000000000 at 1 ms",
+    ),
+    (
+        wrong("report-late", "0400", reports=["0 0000040000000000", "4 0000000000000000"]),
+        "report 1: 0000000000000000 at 5 ms, expected 0000000000000000 at 4 ms",
+    ),
+    (
+        wrong("report-bytes-low", "0400", reports=["0 0000050000000000", "5 0000000000000000"]),
+        "report 0: 0000040000000000 at 0 ms, expected 0000050000000000 at 0 ms",
+    ),
+    (
+        wrong("report-bytes-high", "0400", reports=["0 0000030000000000", "5 0000000000000000"]),
+        "report 0: 0000040000000000 at 0 ms, expected 0000030000000000 at 0 ms",
+    ),
+    (
+        wrong("report-unexpected", "0400", reports=["0 0000040000000000"]),
+        "report 1: 0000000000000000 at 5 ms, none expected",
+    ),
+    (
+        wrong(
+            "report-count",
+            "0400",
+            reports=["0 0000040000000000", "5 0000000000000000", "5 0000000000000000"],
+        ),
+        "2 reports, expected 3",
+    ),
 )
 
 

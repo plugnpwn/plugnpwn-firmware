@@ -99,4 +99,8 @@ uint32_t vm_width(const struct pnp_vm *vm, uint32_t at, enum vm_kind kind);
 /* vm_reserved.c */
 void vm_reserved_init(struct pnp_vm *vm);
 
+/* vm_kbd.c */
+void vm_kbd_report(struct pnp_vm *vm, uint8_t usage, uint8_t modifiers);
+void vm_kbd_reset(struct pnp_vm *vm);
+
 #endif /* PLUGNPWN_LIB_VM_VM_PRIV_H_ */

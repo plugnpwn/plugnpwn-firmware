@@ -14,8 +14,11 @@ the library.
 
 ## State
 
-The machine checks an image and frames every instruction of the format. It executes no
-instruction yet.
+The machine checks an image and frames every instruction of the format. It executes:
+
+- keystrokes and delays with their values in the instruction, with the timing of the
+  keyboard; a key that goes down together with modifiers comes in a report after theirs,
+  and goes up in a report before theirs
 
 An instruction that the machine does not execute ends the payload with the fault
 `PNP_VM_FAULT_UNSUPPORTED`; the payload never runs on as if the instruction had no effect.
@@ -110,13 +113,19 @@ that is missing here belongs to a part of the machine that is not built yet.
 
 | # | Point | Rule | Why |
 |---|---|---|---|
+| R1 | How long the modifier flag (`E6 E9`) lasts | Until an instruction that presses or releases a key. A delay between the flag and the unit `00 nn` leaves it set | A source may put a wait between the two, and the compiler keeps their order |
+| R2 | `00 00` while the flag is set | A wait of zero; the flag stays set | The modifiers of such a unit are `01` to `0F` |
+| R3 | A raw key unit with usage 0 (`E9 E8 00 mm`) | A keystroke of the modifiers alone | It is what the unit says |
+| R4 | Short waits | No delay has a minimum | The image decides: the reference documents a minimum of 20 ms as a rule of the source, and nothing says that a device lengthens a shorter wait |
 | R11 | A unit that is no instruction, and a pool bracket among the instructions | Passed over, one unit; there is no second pool | A unit that means nothing must not stop a payload |
 | R12 | An image that breaks off | An instruction whose operands run past the end and a pool without its close end the payload | The format's own way out is the end |
 | R13 | An image of odd length | Refused. Units are read from the first byte and never re-aligned | No decoder can find a lost byte |
 | R14 | The largest image | 65,535 units. From 26,434 registers on, a pool has registers that no slot can name: their index reads as a constant or a reserved variable | A target is one word, and the unit count itself means the end; a slot is read by its shape |
 | R15 | An image of no bytes | Refused | It holds no payload |
 | R22 | A keystroke unit with a modifier byte of `E8` or above | There is none: such a unit is an instruction word | The classification of a unit comes first |
+| R26 | The gap before a key goes down | The release of every keystroke starts a gap of `CONFIG_PNP_VM_KEY_GAP_MS`. The gap starts with the last report of the step. A keystroke waits for the end of the gap before it does anything else. One whose operands run past the end of the image does not wait: the payload ends at once (R12) | A host sees each released key up for at least the gap |
 | R29 | An attack mode statement that no compiler writes | A unit that is no part of it is passed over | The statement must still frame |
+| R31 | The order of the keys and the modifiers | A keystroke whose key goes down together with modifiers sends two reports: the modifiers, then the key as well. Its release sends two: without the key, then without the modifiers. A keystroke without modifiers and a keystroke of modifiers alone send one report each way. Both reports of a pair come from one step | The reference implementation sends an uppercase letter as four reports: the shift, the shift with the letter, the shift, and an empty one |
 
 ## Testing
 

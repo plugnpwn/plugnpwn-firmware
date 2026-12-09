@@ -15,9 +15,16 @@
 enum vm_state {
 	/* Nothing: the next step executes the instruction at the program counter. */
 	VM_READY,
+	/* A delay: the instruction after it runs at the first step at or after the deadline. */
+	VM_DELAYING,
+	/* A keystroke is down: its release is due at the deadline. */
+	VM_STROKE_DOWN,
 	/* The payload has ended. */
 	VM_ENDED,
 };
+
+/* The highest modifier byte that a unit 00 nn can carry as a keystroke. */
+#define VM_SHORT_MODIFIERS_MAX 0x0FU
 
 static void vm_trace(const struct pnp_vm *vm, enum pnp_vm_trace what, uint32_t at, uint32_t value)
 {
@@ -26,29 +33,130 @@ static void vm_trace(const struct pnp_vm *vm, enum pnp_vm_trace what, uint32_t a
 	}
 }
 
-/* Ends the payload. */
-static enum pnp_vm_status vm_end(struct pnp_vm *vm, enum pnp_vm_fault fault)
+/*
+ * Ends the payload. Where the machine cannot carry out an instruction, the
+ * keyboard is reset as well: no key stays down behind a payload that was to
+ * go on.
+ */
+static enum pnp_vm_status vm_end(struct pnp_vm *vm, enum pnp_vm_fault fault, bool reset)
 {
 	vm->fault = (uint8_t)fault;
 	vm->state = VM_ENDED;
 
+	if (reset) {
+		vm_kbd_reset(vm);
+	}
+
 	return PNP_VM_DONE;
 }
 
-static enum pnp_vm_status vm_execute(struct pnp_vm *vm)
+/* Whether the unit 00 nn at a boundary is a keystroke of modifiers alone. */
+static bool vm_short_is_stroke(const struct pnp_vm *vm, uint32_t at)
+{
+	uint8_t modifiers = vm_second(vm, at);
+
+	return vm->flag && modifiers != 0U && modifiers <= VM_SHORT_MODIFIERS_MAX;
+}
+
+/* Whether the instruction sends a report that presses a key or a modifier. */
+static bool vm_presses(const struct pnp_vm *vm, uint32_t at, enum vm_kind kind)
+{
+	switch (kind) {
+	case VM_KEY:
+	case VM_INJECT:
+		return true;
+	case VM_SHORT:
+		return vm_short_is_stroke(vm, at);
+	default:
+		return false;
+	}
+}
+
+/* The time at which a wait ends. A wait that would end after the last time ends there. */
+static int64_t vm_after(int64_t now, int64_t ms)
+{
+	return (now > INT64_MAX - ms) ? INT64_MAX : now + ms;
+}
+
+/*
+ * Starts a keystroke: its key and modifiers go down on top of the hold table.
+ * A key that comes with modifiers that are not held yet goes down after them,
+ * and its release lets it go before them.
+ */
+static enum pnp_vm_status vm_stroke(struct pnp_vm *vm, int64_t now, uint32_t at, uint8_t usage,
+				    uint8_t modifiers)
+{
+	vm->flag = false;
+	vm_trace(vm, PNP_VM_TRACE_STROKE, at, (uint32_t)usage | ((uint32_t)modifiers << 8));
+	vm->stroke_modifiers = 0U;
+
+	if (usage != 0U) {
+		vm->stroke_modifiers = modifiers & (uint8_t)~vm->held_modifiers;
+	}
+
+	if (vm->stroke_modifiers != 0U) {
+		/* The modifiers first, in a report of their own. */
+		vm_kbd_report(vm, 0U, modifiers);
+	}
+
+	vm_kbd_report(vm, usage, modifiers);
+	vm->state = VM_STROKE_DOWN;
+	vm->deadline = vm_after(now, PNP_VM_KEY_DOWN_MS);
+
+	return PNP_VM_WAITING;
+}
+
+static enum pnp_vm_status vm_delay(struct pnp_vm *vm, int64_t now, uint32_t at, uint32_t ms)
+{
+	vm_trace(vm, PNP_VM_TRACE_DELAY, at, ms);
+
+	if (ms == 0U) {
+		return PNP_VM_RUNNING;
+	}
+
+	vm->state = VM_DELAYING;
+	vm->deadline = vm_after(now, (int64_t)ms);
+
+	return PNP_VM_WAITING;
+}
+
+static enum pnp_vm_status vm_execute(struct pnp_vm *vm, int64_t now)
 {
 	uint32_t at = vm->pc;
 	enum vm_kind kind = vm_classify(vm, at);
 	uint32_t width = vm_width(vm, at, kind);
 
 	if (width == 0U) {
-		return vm_end(vm, PNP_VM_FAULT_TRUNCATED);
+		return vm_end(vm, PNP_VM_FAULT_TRUNCATED, false);
+	}
+
+	if (vm_presses(vm, at, kind) && now < vm->next_press) {
+		/* The gap after the last release is not over: nothing happens yet. */
+		vm->deadline = vm->next_press;
+		return PNP_VM_WAITING;
 	}
 
 	vm_trace(vm, PNP_VM_TRACE_INSTRUCTION, at, vm_word(vm, at));
 	vm->pc = at + width;
 
 	switch (kind) {
+	case VM_KEY:
+		return vm_stroke(vm, now, at, vm_first(vm, at), vm_second(vm, at));
+	case VM_SHORT:
+		if (vm_short_is_stroke(vm, at)) {
+			return vm_stroke(vm, now, at, 0U, vm_second(vm, at));
+		}
+
+		return vm_delay(vm, now, at, vm_second(vm, at));
+	case VM_EXT_DELAY:
+		/* Two words, the high one first; the high word counts 65,535 ms. */
+		return vm_delay(vm, now, at,
+				(uint32_t)vm_word(vm, at + 1U) * 65535U + vm_word(vm, at + 2U));
+	case VM_FLAG:
+		vm->flag = true;
+		return PNP_VM_RUNNING;
+	case VM_INJECT:
+		return vm_stroke(vm, now, at, vm_first(vm, at + 1U), vm_second(vm, at + 1U));
 	case VM_UNKNOWN:
 		/* Nothing to do here: the unit is passed over. */
 		return PNP_VM_RUNNING;
@@ -59,7 +167,7 @@ static enum pnp_vm_status vm_execute(struct pnp_vm *vm)
 	}
 
 	/* An instruction that the machine cannot execute ends the payload. */
-	return vm_end(vm, PNP_VM_FAULT_UNSUPPORTED);
+	return vm_end(vm, PNP_VM_FAULT_UNSUPPORTED, true);
 }
 
 int pnp_vm_init(struct pnp_vm *vm, const struct pnp_vm_port *port, void *ctx, uint8_t *image,
@@ -83,6 +191,7 @@ int pnp_vm_init(struct pnp_vm *vm, const struct pnp_vm_port *port, void *ctx, ui
 	vm->ctx = ctx;
 	vm->image = image;
 	vm->units = (uint32_t)(size / 2U);
+	vm->next_press = INT64_MIN;
 	vm->state = VM_READY;
 
 	if (vm_word(vm, 0U) == VM_WORD_POOL) {
@@ -110,18 +219,41 @@ int pnp_vm_init(struct pnp_vm *vm, const struct pnp_vm_port *port, void *ctx, ui
 
 enum pnp_vm_status pnp_vm_step(struct pnp_vm *vm, int64_t now_ms)
 {
-	/* No instruction that the machine executes takes time. */
-	(void)now_ms;
-
-	if (vm->state == VM_ENDED) {
+	switch ((enum vm_state)vm->state) {
+	case VM_ENDED:
 		return PNP_VM_DONE;
+	case VM_STROKE_DOWN:
+		if (now_ms < vm->deadline) {
+			return PNP_VM_WAITING;
+		}
+
+		/* The second half of a keystroke: its key goes up before the modifiers it added. */
+		if (vm->stroke_modifiers != 0U) {
+			vm_kbd_report(vm, 0U, vm->stroke_modifiers);
+		}
+
+		/* Back to the hold table alone. */
+		vm_kbd_report(vm, 0U, 0U);
+		vm->next_press = vm_after(now_ms, PNP_VM_KEY_GAP_MS);
+		vm->state = VM_READY;
+		return PNP_VM_RUNNING;
+	case VM_DELAYING:
+		if (now_ms < vm->deadline) {
+			return PNP_VM_WAITING;
+		}
+
+		vm->state = VM_READY;
+		break;
+	case VM_READY:
+	default:
+		break;
 	}
 
 	if (vm->pc >= vm->units) {
-		return vm_end(vm, PNP_VM_FAULT_NONE);
+		return vm_end(vm, PNP_VM_FAULT_NONE, false);
 	}
 
-	return vm_execute(vm);
+	return vm_execute(vm, now_ms);
 }
 
 int64_t pnp_vm_deadline(const struct pnp_vm *vm)

@@ -955,9 +955,240 @@ static bool vm_check_mode_first(char message[VM_CHECK_MESSAGE_SIZE])
 	return true;
 }
 
+struct vm_check_counter {
+	uint32_t reports;
+};
+
+static void vm_check_count_report(void *ctx, const uint8_t report[PNP_VM_REPORT_SIZE])
+{
+	struct vm_check_counter *counter = ctx;
+
+	(void)report;
+	counter->reports++;
+}
+
+static const struct pnp_vm_port vm_check_counting_port = {
+	.report = vm_check_count_report,
+};
+
+/*
+ * A step before a deadline or inside the gap changes nothing, a late step
+ * counts from its own time, a step after the end does nothing, and the time
+ * may start anywhere.
+ */
+static bool vm_check_deadlines(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_counter counter = {0};
+	uint8_t image[4] = {0x04, 0x00, 0x05, 0x00};
+	const int64_t start = -1000000;
+	/* The last time before the release is due; with a key-down time of 1 ms, the start. */
+	const int64_t early = start + PNP_VM_KEY_DOWN_MS - 1;
+	const int64_t late = start + PNP_VM_KEY_DOWN_MS + 100;
+	/* The last time inside the gap; with a gap of 1 ms, the release. */
+	const int64_t inside = late + PNP_VM_KEY_GAP_MS - 1;
+	/* Long after the gap has ended. */
+	const int64_t later = late + PNP_VM_KEY_GAP_MS + 30;
+	const int64_t end = later + PNP_VM_KEY_DOWN_MS;
+
+	return vm_check_expect(message,
+			       pnp_vm_init(vm, &vm_check_counting_port, &counter, image,
+					   sizeof(image)) == 0,
+			       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, start) == PNP_VM_WAITING && counter.reports == 1U,
+			       "the first keystroke does not start at the first step") &&
+	       vm_check_expect(message, pnp_vm_deadline(vm) == start + PNP_VM_KEY_DOWN_MS,
+			       "the release is not due after the key-down time") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, early) == PNP_VM_WAITING && counter.reports == 1U,
+			       "a step before the deadline does something") &&
+	       vm_check_expect(message, pnp_vm_deadline(vm) == start + PNP_VM_KEY_DOWN_MS,
+			       "a step before the deadline moves the deadline") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, late) == PNP_VM_RUNNING && counter.reports == 2U,
+			       "a late step does not release the key") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, late) == PNP_VM_WAITING && counter.reports == 2U,
+			       "the next keystroke does not wait for the gap") &&
+	       vm_check_expect(message, pnp_vm_deadline(vm) == late + PNP_VM_KEY_GAP_MS,
+			       "the gap does not count from the release") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, inside) == PNP_VM_WAITING && counter.reports == 2U,
+			       "a step inside the gap does something") &&
+	       vm_check_expect(message, pnp_vm_deadline(vm) == late + PNP_VM_KEY_GAP_MS,
+			       "a step inside the gap moves its end") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, later) == PNP_VM_WAITING && counter.reports == 3U,
+			       "the next keystroke does not start after the gap") &&
+	       vm_check_expect(message, pnp_vm_deadline(vm) == end,
+			       "a keystroke after the gap does not count from its own step") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, end) == PNP_VM_RUNNING && counter.reports == 4U,
+			       "the second keystroke is not released") &&
+	       vm_check_expect(message, pnp_vm_step(vm, end) == PNP_VM_DONE,
+			       "the payload does not end after its last unit") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, end + 1000) == PNP_VM_DONE && counter.reports == 4U,
+			       "a step after the end does something") &&
+	       vm_check_expect(message, pnp_vm_fault(vm) == PNP_VM_FAULT_NONE,
+			       "a clean end has a fault");
+}
+
+/*
+ * A delay waits until its deadline, whatever is stepped before; the step at
+ * the deadline goes on to the next instruction. A delay after a late step,
+ * and the instruction after a delay whose end is stepped late, count from
+ * that step.
+ */
+static bool vm_check_delay(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_counter counter = {0};
+	/* A delay of 20 ms, a keystroke, a delay of 20 ms, a keystroke. */
+	uint8_t image[8] = {0x00, 0x14, 0x04, 0x00, 0x00, 0x14, 0x05, 0x00};
+	/* The keystroke goes down at 120; this is long after its release is due. */
+	const int64_t late = 120 + PNP_VM_KEY_DOWN_MS + 180;
+	/* Long after the second delay and the gap have ended. */
+	const int64_t later = late + 20 + PNP_VM_KEY_GAP_MS + 30;
+
+	return vm_check_expect(message,
+			       pnp_vm_init(vm, &vm_check_counting_port, &counter, image,
+					   sizeof(image)) == 0,
+			       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 100) == PNP_VM_WAITING && pnp_vm_deadline(vm) == 120,
+			       "a delay does not wait for its length") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 119) == PNP_VM_WAITING &&
+				       pnp_vm_deadline(vm) == 120 && counter.reports == 0U,
+			       "a step before the end of a delay does something") &&
+	       vm_check_expect(
+		       message, pnp_vm_step(vm, 120) == PNP_VM_WAITING && counter.reports == 1U,
+		       "the step at the end of a delay does not run the next instruction") &&
+	       vm_check_expect(message, pnp_vm_deadline(vm) == 120 + PNP_VM_KEY_DOWN_MS,
+			       "the keystroke after a delay does not start at that step") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, late) == PNP_VM_RUNNING && counter.reports == 2U,
+			       "a late step does not release the key") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, late) == PNP_VM_WAITING &&
+				       pnp_vm_deadline(vm) == late + 20,
+			       "a delay after a late step does not count from that step") &&
+	       vm_check_expect(
+		       message,
+		       pnp_vm_step(vm, later) == PNP_VM_WAITING && counter.reports == 3U &&
+			       pnp_vm_deadline(vm) == later + PNP_VM_KEY_DOWN_MS,
+		       "a late step at the end of a delay does not count from its own time");
+}
+
+/*
+ * Whether the gap that an image starts just before the last time ends at the
+ * last time. The first of the given steps runs at the given time, the others
+ * at the time before the last one, and the image lets a key go in the last of
+ * them. The next step presses a key: it must wait for the gap and send
+ * nothing.
+ */
+static bool vm_check_gap_ends(char message[VM_CHECK_MESSAGE_SIZE], struct pnp_vm *vm,
+			      uint8_t *image, size_t size, int64_t first, int steps,
+			      const char *text)
+{
+	const int64_t before = INT64_MAX - 1;
+	struct vm_check_counter counter = {0};
+	uint32_t sent;
+
+	if (!vm_check_expect(message,
+			     pnp_vm_init(vm, &vm_check_counting_port, &counter, image, size) == 0,
+			     "pnp_vm_init() refuses a good image")) {
+		return false;
+	}
+
+	(void)pnp_vm_step(vm, first);
+	for (int step = 1; step < steps; step++) {
+		(void)pnp_vm_step(vm, before);
+	}
+
+	sent = counter.reports;
+
+	return vm_check_expect(message,
+			       pnp_vm_step(vm, before) == PNP_VM_WAITING &&
+				       pnp_vm_deadline(vm) == INT64_MAX && counter.reports == sent,
+			       text);
+}
+
+/*
+ * At the last time that can be told a wait ends there, and the payload goes
+ * on. A gap that would end after the last time ends at it.
+ */
+static bool vm_check_clock(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_counter counter = {0};
+	/* A keystroke, a delay of 20 ms, a keystroke. */
+	uint8_t image[6] = {0x04, 0x00, 0x00, 0x14, 0x05, 0x00};
+	/* A keystroke after a keystroke. */
+	uint8_t stroke[4] = {0x04, 0x00, 0x05, 0x00};
+	const int64_t last = INT64_MAX;
+
+	return vm_check_expect(message,
+			       pnp_vm_init(vm, &vm_check_counting_port, &counter, image,
+					   sizeof(image)) == 0,
+			       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, last - 1) == PNP_VM_WAITING &&
+				       pnp_vm_deadline(vm) == last,
+			       "a release that is due after the last time is not due at it") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, last) == PNP_VM_RUNNING && counter.reports == 2U,
+			       "a key is not released at the last time") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, last) == PNP_VM_WAITING &&
+				       pnp_vm_deadline(vm) == last && counter.reports == 2U,
+			       "a delay at the last time does not end at it") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, last) == PNP_VM_WAITING && counter.reports == 3U,
+			       "a gap at the last time does not end at it") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, last) == PNP_VM_RUNNING && counter.reports == 4U,
+			       "a key is not released at the last time") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, last) == PNP_VM_DONE &&
+				       pnp_vm_fault(vm) == PNP_VM_FAULT_NONE,
+			       "a payload does not end at the last time") &&
+	       vm_check_gap_ends(message, vm, stroke, sizeof(stroke), last - 1 - PNP_VM_KEY_DOWN_MS,
+				 2, "the gap after a keystroke does not end at the last time");
+}
+
+/*
+ * A key that goes down with a modifier that is not held yet: the press sends
+ * the modifier and then the key within one step, and the release sends the
+ * key and then the modifier within one step.
+ */
+static bool vm_check_pairs(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_counter counter = {0};
+	/* An uppercase H: the usage of h with the left shift. */
+	uint8_t image[2] = {0x0B, 0x02};
+
+	return vm_check_expect(message,
+			       pnp_vm_init(vm, &vm_check_counting_port, &counter, image,
+					   sizeof(image)) == 0,
+			       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 0) == PNP_VM_WAITING && counter.reports == 2U,
+			       "the press of H is not two reports in one step") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, PNP_VM_KEY_DOWN_MS) == PNP_VM_RUNNING &&
+				       counter.reports == 4U,
+			       "the release of H is not two reports in one step");
+}
+
 bool vm_check_interface(char message[VM_CHECK_MESSAGE_SIZE])
 {
 	message[0] = '\0';
 
-	return vm_check_arguments(message) && vm_check_mode_first(message);
+	return vm_check_arguments(message) && vm_check_mode_first(message) &&
+	       vm_check_deadlines(message) && vm_check_delay(message) && vm_check_clock(message) &&
+	       vm_check_pairs(message);
 }

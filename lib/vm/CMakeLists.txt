@@ -5,5 +5,6 @@ zephyr_library()
 zephyr_library_sources(
   vm_decode.c
   vm_exec.c
+  vm_kbd.c
   vm_reserved.c
 )

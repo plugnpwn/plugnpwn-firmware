@@ -1042,6 +1042,25 @@ WRONG = (
         wrong("not-a-boundary", "f8f8 0300 f6e9 0400", boundaries=[0, 2, 4]),
         "an instruction runs at unit 3, which is no boundary",
     ),
+    # The green LED, the exfiltration of TRUE, attack mode HID.
+    (wrong("led-low", "ebed", leds=[2]), "LED command 0: 1, expected 2"),
+    (wrong("led-high", "ebed", leds=[0]), "LED command 0: 1, expected 0"),
+    (wrong("led-unexpected", "ebed", leds=[]), "LED command 0: 1, none expected"),
+    (wrong("exfil-low", "f6e9 6842", exfil=["2"]), "exfiltrated value 0: 1, expected 2"),
+    (wrong("exfil-high", "f6e9 6842", exfil=["0"]), "exfiltrated value 0: 1, expected 0"),
+    (wrong("exfil-unexpected", "f6e9 6842", exfil=[]), "exfiltrated value 0: 1, none expected"),
+    (
+        wrong("statement-text-low", "f1f1 f1f1", attackmodes=["1 vid=3412"]),
+        'attack mode statement 0: "1", expected "1 vid=3412"',
+    ),
+    (
+        wrong("statement-text-high", "f1f1 f1f1", attackmodes=["0"]),
+        'attack mode statement 0: "1", expected "0"',
+    ),
+    (
+        wrong("statement-unexpected", "f1f1 f1f1", attackmodes=[]),
+        'attack mode statement 0: "1", none expected',
+    ),
 )
 
 

@@ -1382,6 +1382,115 @@ static bool vm_check_traced(char message[VM_CHECK_MESSAGE_SIZE])
 		       "the instructions are not traced once each, in the order of the run");
 }
 
+/* A port without a function. */
+static const struct pnp_vm_port vm_check_empty_port = {
+	.report = NULL,
+};
+
+/* A machine without a port, or with a port without a function, runs its payload to the end. */
+static bool vm_check_alone(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	static const struct pnp_vm_port *const ports[] = {NULL, &vm_check_empty_port};
+	static const char *const names[] = {"without a port", "with a port without a function"};
+	struct pnp_vm *vm = &vm_check_machine;
+	/*
+	 * A keystroke, a hold, a delay of 20 ms, a release, the reset, the green
+	 * LED, the exfiltration of a reserved variable, attack mode HID, the
+	 * system LEDs off, and a delay of the jitter maximum, 20 ms.
+	 */
+	uint8_t image[] = {0x04, 0x02, 0xFF, 0xF8, 0x05, 0x00, 0x00, 0x14, 0xEE, 0xE8,
+			   0x05, 0x00, 0x04, 0xED, 0xEB, 0xED, 0xF6, 0xE9, 0x80, 0x42,
+			   0xF1, 0xF1, 0xF1, 0xF1, 0x02, 0xED, 0xE7, 0xE9, 0xA3, 0x42};
+
+	for (size_t i = 0U; i < VM_CHECK_ARRAY_SIZE(ports); i++) {
+		enum pnp_vm_status status = PNP_VM_RUNNING;
+		const char *wrong = NULL;
+		int64_t now = 0;
+
+		if (!vm_check_expect(message,
+				     pnp_vm_init(vm, ports[i], NULL, image, sizeof(image)) == 0,
+				     "pnp_vm_init() refuses a good image")) {
+			return false;
+		}
+
+		for (int step = 0; step < 100 && status != PNP_VM_DONE; step++) {
+			status = pnp_vm_step(vm, now);
+			if (status == PNP_VM_WAITING) {
+				now = pnp_vm_deadline(vm);
+			}
+		}
+
+		if (status != PNP_VM_DONE) {
+			wrong = "does not finish";
+		} else if (pnp_vm_fault(vm) != PNP_VM_FAULT_NONE) {
+			wrong = "ends with a fault";
+		} else if (now != PNP_VM_KEY_DOWN_MS + PNP_VM_KEY_GAP_MS + 40) {
+			wrong = "keeps no time";
+		} else if (pnp_vm_reserved(vm, PNP_VM_ID_SYSTEM_LEDS_ENABLED) != 0U) {
+			wrong = "does not keep what its payload writes";
+		}
+
+		if (wrong != NULL) {
+			(void)snprintf(message, VM_CHECK_MESSAGE_SIZE, "a machine %s %s", names[i],
+				       wrong);
+			return false;
+		}
+	}
+
+	return true;
+}
+
+/*
+ * One step of a payload: what it returns, and whether pnp_vm_mode_first()
+ * still says what it said before the payload ran.
+ */
+static bool vm_check_mode_step(char message[VM_CHECK_MESSAGE_SIZE], struct pnp_vm *vm, int64_t now,
+			       enum pnp_vm_status status, bool mode)
+{
+	enum pnp_vm_status got = pnp_vm_step(vm, now);
+
+	if (got != status) {
+		(void)snprintf(message, VM_CHECK_MESSAGE_SIZE, "a step returns %u, expected %u",
+			       (unsigned int)got, (unsigned int)status);
+		return false;
+	}
+
+	return vm_check_expect(message, pnp_vm_mode_first(vm) == mode,
+			       "what pnp_vm_mode_first() says changes while the payload runs");
+}
+
+/*
+ * What pnp_vm_mode_first() says belongs to the image: it does not change
+ * while the payload runs, after a restart or after the end, whatever
+ * instruction comes next.
+ */
+static bool vm_check_mode_kept(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	/* Attack mode HID, a keystroke, restart. */
+	uint8_t first[] = {0xF1, 0xF1, 0xF1, 0xF1, 0x04, 0x00, 0xEA, 0xF1};
+	/* A keystroke, attack mode HID, stop. */
+	uint8_t later[] = {0x04, 0x00, 0xF1, 0xF1, 0xF1, 0xF1, 0xEB, 0xF1};
+
+	return vm_check_expect(message, pnp_vm_init(vm, NULL, NULL, first, sizeof(first)) == 0,
+			       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message, pnp_vm_mode_first(vm),
+			       "a payload does not start with its attack mode") &&
+	       vm_check_mode_step(message, vm, 0, PNP_VM_RUNNING, true) &&
+	       vm_check_mode_step(message, vm, 0, PNP_VM_WAITING, true) &&
+	       vm_check_mode_step(message, vm, PNP_VM_KEY_DOWN_MS, PNP_VM_RUNNING, true) &&
+	       vm_check_mode_step(message, vm, PNP_VM_KEY_DOWN_MS, PNP_VM_RESTART, true) &&
+	       vm_check_mode_step(message, vm, PNP_VM_KEY_DOWN_MS, PNP_VM_RUNNING, true) &&
+	       vm_check_expect(message, pnp_vm_init(vm, NULL, NULL, later, sizeof(later)) == 0,
+			       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message, !pnp_vm_mode_first(vm),
+			       "a payload starts with an attack mode statement that comes later") &&
+	       vm_check_mode_step(message, vm, 0, PNP_VM_WAITING, false) &&
+	       vm_check_mode_step(message, vm, PNP_VM_KEY_DOWN_MS, PNP_VM_RUNNING, false) &&
+	       vm_check_mode_step(message, vm, PNP_VM_KEY_DOWN_MS, PNP_VM_RUNNING, false) &&
+	       vm_check_mode_step(message, vm, PNP_VM_KEY_DOWN_MS, PNP_VM_DONE, false);
+}
+
 bool vm_check_interface(char message[VM_CHECK_MESSAGE_SIZE])
 {
 	message[0] = '\0';
@@ -1389,5 +1498,6 @@ bool vm_check_interface(char message[VM_CHECK_MESSAGE_SIZE])
 	return vm_check_arguments(message) && vm_check_mode_first(message) &&
 	       vm_check_deadlines(message) && vm_check_delay(message) && vm_check_clock(message) &&
 	       vm_check_pairs(message) && vm_check_kept(message) && vm_check_reads(message) &&
-	       vm_check_depth(message) && vm_check_traced(message);
+	       vm_check_depth(message) && vm_check_traced(message) && vm_check_alone(message) &&
+	       vm_check_mode_kept(message);
 }

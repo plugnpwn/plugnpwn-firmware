@@ -214,6 +214,13 @@ static enum pnp_vm_status vm_delay(struct pnp_vm *vm, int64_t now, uint32_t at, 
 	return PNP_VM_WAITING;
 }
 
+static void vm_led(const struct pnp_vm *vm, enum pnp_vm_led led)
+{
+	if (vm->port != NULL && vm->port->led != NULL) {
+		vm->port->led(vm->ctx, led);
+	}
+}
+
 /*
  * Adds a key and modifiers to the hold table and tells the host. A key that
  * comes with modifiers that are not held yet goes down after them.
@@ -411,6 +418,60 @@ static enum pnp_vm_status vm_execute(struct pnp_vm *vm, int64_t now)
 		vm_reserved_write(vm, PNP_VM_ID_BUTTON_USER_DEFINED, 1U);
 		vm->pc = target;
 		return PNP_VM_RUNNING;
+	case VM_ATTACKMODE: {
+		struct pnp_vm_attackmode mode;
+
+		memset(&mode, 0, sizeof(mode));
+		/* The low four bits of the mode word are the mode. */
+		mode.mode = (enum pnp_vm_mode)(vm_first(vm, at) & 0x0FU);
+		vm_attackmode(vm, at, &mode);
+		if (vm->unsupported) {
+			break;
+		}
+
+		if (vm->port != NULL && vm->port->attackmode != NULL) {
+			vm->port->attackmode(vm->ctx, &mode);
+		}
+
+		return PNP_VM_RUNNING;
+	}
+	case VM_LED_OFF:
+		vm_led(vm, PNP_VM_LED_OFF);
+		return PNP_VM_RUNNING;
+	case VM_LED_GREEN:
+		vm_led(vm, PNP_VM_LED_GREEN);
+		return PNP_VM_RUNNING;
+	case VM_LED_RED:
+		vm_led(vm, PNP_VM_LED_RED);
+		return PNP_VM_RUNNING;
+	case VM_SYSTEM_LEDS_ON:
+	case VM_SYSTEM_LEDS_OFF:
+		vm_reserved_write(vm, PNP_VM_ID_SYSTEM_LEDS_ENABLED,
+				  (kind == VM_SYSTEM_LEDS_ON) ? 1U : 0U);
+		return PNP_VM_RUNNING;
+	case VM_BUTTON_ON:
+	case VM_BUTTON_OFF:
+		vm_reserved_write(vm, PNP_VM_ID_BUTTON_ENABLED, (kind == VM_BUTTON_ON) ? 1U : 0U);
+		return PNP_VM_RUNNING;
+	case VM_EXFIL:
+		value = vm_slot_read(vm, at + 1U);
+		if (vm->unsupported) {
+			break;
+		}
+
+		if (vm->port != NULL && vm->port->exfil != NULL) {
+			vm->port->exfil(vm->ctx, value);
+		}
+
+		return PNP_VM_RUNNING;
+	case VM_STOP:
+		return vm_end(vm, PNP_VM_FAULT_NONE, false);
+	case VM_RESTART:
+		/* Control starts over; registers, variables and held keys stay as they are. */
+		vm->pc = vm->start;
+		vm->depth = 0U;
+		vm->flag = false;
+		return PNP_VM_RESTART;
 	case VM_HANDLER_CLOSE:
 	case VM_UNKNOWN:
 		/* Nothing to do here: the unit is passed over. */

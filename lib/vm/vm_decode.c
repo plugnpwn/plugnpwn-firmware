@@ -6,6 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "vm_priv.h"
 
@@ -179,6 +180,48 @@ static uint32_t vm_attackmode_end(const struct pnp_vm *vm, uint32_t at)
 	}
 
 	return 0U;
+}
+
+static void vm_attackmode_string(struct pnp_vm *vm, const struct vm_part *part,
+				 struct pnp_vm_string *string)
+{
+	/* A second string of one kind replaces the first, down to its last character. */
+	memset(string, 0, sizeof(*string));
+	string->present = true;
+
+	for (uint32_t i = 0U; i < part->count && i < PNP_VM_STRING_MAX; i++) {
+		string->text[i] = vm_slot_read(vm, part->first + i);
+		string->length++;
+	}
+}
+
+/*
+ * Resolves the operands of the attack mode statement at a boundary. The
+ * statement is complete: its width was taken before.
+ */
+void vm_attackmode(struct pnp_vm *vm, uint32_t at, struct pnp_vm_attackmode *mode)
+{
+	uint16_t bracket = vm_word(vm, at);
+	struct vm_part part;
+	uint32_t p = at + 1U;
+
+	while (vm_attackmode_part(vm, p, &part) && part.word != bracket) {
+		if (part.word == VM_WORD_VID) {
+			mode->has_vid = true;
+			mode->vid = vm_slot_read(vm, part.first);
+		} else if (part.word == VM_WORD_PID) {
+			mode->has_pid = true;
+			mode->pid = vm_slot_read(vm, part.first);
+		} else if (part.word == VM_WORD_MANUFACTURER) {
+			vm_attackmode_string(vm, &part, &mode->manufacturer);
+		} else if (part.word == VM_WORD_PRODUCT) {
+			vm_attackmode_string(vm, &part, &mode->product);
+		} else if (part.word == VM_WORD_SERIAL) {
+			vm_attackmode_string(vm, &part, &mode->serial);
+		}
+
+		p = part.next;
+	}
 }
 
 /*

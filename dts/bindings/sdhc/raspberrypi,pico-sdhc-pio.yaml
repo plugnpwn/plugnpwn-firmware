@@ -1,0 +1,48 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Raspberry Pi Pico SD host controller on PIO
+
+  Runs the native SD bus on two state machines of a PIO block and two DMA
+  channels, with one or four data lines at Default Speed. The node is a child
+  of the PIO block, whose GPIO base must be 0.
+
+  The pins come from the groups clk-pins, cmd-pins and dat-pins of the
+  default pin control state. The DAT pins are consecutive, DAT0 first, one
+  per data line. CMD and DAT need pull-ups, and CLK keeps its input enabled:
+  the host reads CLK back through the pad.
+
+  The host cannot switch the card's supply. A card that was put into SPI mode
+  stays in it until its power is removed, and identification then fails.
+
+compatible: "raspberrypi,pico-sdhc-pio"
+
+include: [sdhc.yaml, "raspberrypi,pico-pio-device.yaml"]
+
+properties:
+  bus-width:
+    type: int
+    default: 4
+    enum:
+      - 1
+      - 4
+    description: |
+      Number of data lines wired to the card. The default is 4 because SD and
+      microSD sockets carry all four data lines, and boards usually wire them
+      all. Set 1 on a board that wires only DAT0; dat-pins then holds that one
+      pin.
+
+  cd-gpios:
+    type: phandle-array
+    description: Card detect input, active when a card is present.
+
+  clocks:
+    required: true
+
+  dmas:
+    required: true
+    description: Channels for the data, named tx and rx.
+
+  dma-names:
+    required: true

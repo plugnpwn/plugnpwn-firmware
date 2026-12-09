@@ -38,4 +38,35 @@
 			slew-rate = <0>;
 		};
 	};
+
+	/* The pads' pull-ups are the bus pull-ups: the board has none of its own. */
+	sdhc0_default: sdhc0_default {
+		clk-pins {
+			pinmux = <PIO0_P17>;
+			/* The host reads CLK back through the pad. */
+			input-enable;
+			input-schmitt-enable;
+			bias-disable;
+			drive-strength = <4>;
+			slew-rate = <0>;
+		};
+
+		cmd-pins {
+			pinmux = <PIO0_P18>;
+			input-enable;
+			input-schmitt-enable;
+			bias-pull-up;
+			drive-strength = <4>;
+			slew-rate = <0>;
+		};
+
+		dat-pins {
+			pinmux = <PIO0_P20>, <PIO0_P21>, <PIO0_P22>, <PIO0_P23>;
+			input-enable;
+			input-schmitt-enable;
+			bias-pull-up;
+			drive-strength = <4>;
+			slew-rate = <0>;
+		};
+	};
 };

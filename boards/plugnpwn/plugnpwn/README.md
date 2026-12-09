@@ -15,6 +15,7 @@ plugnpwn/rp2350a/m33_0
 The devicetree enables the console UART, the GPIO port, the PWM block for the
 two-colour status LED (aliases `pwm-led0`, red, and `pwm-led1`, green), the USB
 device controller, the watchdog, the random number generator and timer 0.
+The microSD socket is an SD host on PIO 0 (alias `sdhc0`, disk `SD`).
 
 ## Building
 

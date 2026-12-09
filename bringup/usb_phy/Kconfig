@@ -1,0 +1,38 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+choice BRINGUP_USB_PHY_START_MODE
+	prompt "Mode at start"
+	default BRINGUP_USB_PHY_START_MODE_RELEASE
+	help
+	  The mode the image enters at start, so that a board can run a long
+	  test without a serial adapter. A key on the console changes the mode
+	  at any time.
+
+config BRINGUP_USB_PHY_START_MODE_RELEASE
+	bool "release: no line driven"
+
+config BRINGUP_USB_PHY_START_MODE_J
+	bool "j: differential mode, D+ high and D- low"
+
+config BRINGUP_USB_PHY_START_MODE_K
+	bool "k: differential mode, D+ low and D- high"
+
+config BRINGUP_USB_PHY_START_MODE_SE0
+	bool "se0: single-ended mode, both lines driven low"
+
+config BRINGUP_USB_PHY_START_MODE_ALTERNATE
+	bool "alternate: j and k in turn"
+
+endchoice
+
+config BRINGUP_USB_PHY_HALF_PERIOD_US
+	int "Half period of the alternating mode, in microseconds"
+	default 500
+	range 1 1000000
+	help
+	  How long j and k each last in the alternating mode. A kernel timer
+	  switches them, so the time is rounded up to whole ticks of the
+	  system clock (SYS_CLOCK_TICKS_PER_SEC).
+
+source "Kconfig.zephyr"

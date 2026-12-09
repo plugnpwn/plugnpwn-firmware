@@ -1,0 +1,29 @@
+/*
+ * Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
+ * The image shows a driven line on the board's one LED, GP25, through PWM
+ * slice 4: the board leaves the PWM controller and the LED node disabled.
+ */
+&pwm {
+	status = "okay";
+};
+
+&{/pwm_leds} {
+	status = "okay";
+};
+
+/*
+ * The board leaves the console's receive pin, GP1, without a pull, and the pin
+ * control driver switches its hysteresis off. Without a serial adapter the pin
+ * would float, and a character decoded from noise would change the mode during
+ * a test: the pull-up holds the line at its idle level, with hysteresis on.
+ */
+&uart0_default {
+	group2 {
+		input-schmitt-enable;
+		bias-pull-up;
+	};
+};

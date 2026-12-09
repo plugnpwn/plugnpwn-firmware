@@ -1,0 +1,18 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+sample:
+  name: usb_phy
+  description: Drives the USB data lines from the transceiver's direct-control registers
+tests:
+  bringup.usb_phy:
+    # The lines need an instrument on a board: there is nothing to run here.
+    build_only: true
+    tags:
+      - bringup
+    platform_allow:
+      - plugnpwn/rp2350a/m33_0
+      - rpi_pico2/rp2350a/m33_0
+    integration_platforms:
+      - plugnpwn/rp2350a/m33_0
+      - rpi_pico2/rp2350a/m33_0

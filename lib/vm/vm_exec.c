@@ -54,7 +54,8 @@ static void vm_trace(const struct pnp_vm *vm, enum pnp_vm_trace what, uint32_t a
 }
 
 /*
- * Ends the payload. Where the machine cannot carry out an instruction, the
+ * Ends the payload. Where a limit of the machine stops it, at a call beyond
+ * the last frame or at an instruction that the machine cannot carry out, the
  * keyboard is reset as well: no key stays down behind a payload that was to
  * go on.
  */
@@ -214,6 +215,7 @@ static enum pnp_vm_status vm_execute(struct pnp_vm *vm, int64_t now)
 	uint32_t at = vm->pc;
 	enum vm_kind kind = vm_classify(vm, at);
 	uint32_t width = vm_width(vm, at, kind);
+	uint32_t target;
 	uint16_t value;
 
 	if (width == 0U) {
@@ -275,6 +277,74 @@ static enum pnp_vm_status vm_execute(struct pnp_vm *vm, int64_t now)
 
 		vm_slot_write(vm, at + 1U, value);
 		return PNP_VM_RUNNING;
+	case VM_BLOCK_OPEN:
+		value = vm_slot_read(vm, at + 1U);
+		if (vm->unsupported) {
+			break;
+		}
+
+		if (value == 0U) {
+			/* A false block: go on after its close. */
+			target =
+				vm_find_close(vm, at + width, VM_BLOCK_CLOSE, vm_word(vm, at + 2U));
+			if (target == 0U) {
+				return vm_end(vm, PNP_VM_FAULT_BLOCK, false);
+			}
+
+			vm->pc = target;
+		}
+
+		return PNP_VM_RUNNING;
+	case VM_BLOCK_CLOSE:
+		/* The close of the function that is running ends it; any other close is passed. */
+		if (vm->depth > 0U && vm->frames[vm->depth - 1U].id == vm_word(vm, at + 1U)) {
+			vm->depth--;
+			vm->pc = vm->frames[vm->depth].resume;
+		}
+
+		return PNP_VM_RUNNING;
+	case VM_JUMP:
+		target = vm_word(vm, at + 1U);
+		if (target > vm->units) {
+			return vm_end(vm, PNP_VM_FAULT_TARGET, false);
+		}
+
+		vm->pc = target;
+		return PNP_VM_RUNNING;
+	case VM_CALL:
+		target = vm_word(vm, at + 1U);
+		if (target > vm->units) {
+			return vm_end(vm, PNP_VM_FAULT_TARGET, false);
+		}
+
+		if (vm->depth == PNP_VM_CALL_DEPTH) {
+			return vm_end(vm, PNP_VM_FAULT_STACK, true);
+		}
+
+		/* The unit before a function's body is the id of its block. */
+		vm->frames[vm->depth].resume = (uint16_t)(at + width);
+		vm->frames[vm->depth].id = (target > 0U) ? vm_word(vm, target - 1U) : 0U;
+		vm->depth++;
+		vm->pc = target;
+		return PNP_VM_RUNNING;
+	case VM_RETURN:
+		if (vm->depth > 0U) {
+			vm->depth--;
+			vm->pc = vm->frames[vm->depth].resume;
+		}
+
+		return PNP_VM_RUNNING;
+	case VM_HANDLER_OPEN:
+		/* The handler's definition: say that there is one and pass over its body. */
+		target = vm_find_close(vm, at + width, VM_HANDLER_CLOSE, vm_word(vm, at + 1U));
+		if (target == 0U) {
+			return vm_end(vm, PNP_VM_FAULT_BLOCK, false);
+		}
+
+		vm_reserved_write(vm, PNP_VM_ID_BUTTON_USER_DEFINED, 1U);
+		vm->pc = target;
+		return PNP_VM_RUNNING;
+	case VM_HANDLER_CLOSE:
 	case VM_UNKNOWN:
 		/* Nothing to do here: the unit is passed over. */
 		return PNP_VM_RUNNING;

@@ -237,6 +237,33 @@ uint32_t vm_width(const struct pnp_vm *vm, uint32_t at, enum vm_kind kind)
 	return (at + width <= vm->units) ? width : 0U;
 }
 
+/*
+ * Walks forward from a boundary, one instruction at a time, to the close of
+ * the given kind that carries the given id. Returns the unit after that
+ * close, or 0 when the image ends first.
+ */
+uint32_t vm_find_close(const struct pnp_vm *vm, uint32_t from, enum vm_kind close, uint16_t id)
+{
+	uint32_t p = from;
+
+	while (p < vm->units) {
+		enum vm_kind kind = vm_classify(vm, p);
+		uint32_t width = vm_width(vm, p, kind);
+
+		if (width == 0U) {
+			break;
+		}
+
+		if (kind == close && vm_word(vm, p + 1U) == id) {
+			return p + width;
+		}
+
+		p += width;
+	}
+
+	return 0U;
+}
+
 uint32_t pnp_vm_width(const struct pnp_vm *vm, uint32_t at)
 {
 	if (at >= vm->units) {

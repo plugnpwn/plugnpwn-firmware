@@ -19,6 +19,8 @@ The machine checks an image and frames every instruction of the format. It execu
 - keystrokes and delays, with the timing of the keyboard; a key that goes down together
   with modifiers comes in a report after theirs, and goes up in a report before theirs
 - assignments with their operators, on registers and reserved variables
+- blocks, jumps and functions; the definition of the button handler is passed over, and
+  sets the reserved variable that tells of it
 
 An instruction that the machine does not execute ends the payload with the fault
 `PNP_VM_FAULT_UNSUPPORTED`; the payload never runs on as if the instruction had no effect.
@@ -118,24 +120,28 @@ that is missing here belongs to a part of the machine that is not built yet.
 
 | # | Point | Rule | Why |
 |---|---|---|---|
-| R1 | How long the modifier flag (`E6 E9`) lasts | Until an instruction that presses or releases a key. A delay or a computation between the flag and the unit `00 nn` leaves it set | A source may put a wait between the two, and the compiler keeps their order |
+| R1 | How long the modifier flag (`E6 E9`) lasts | Until an instruction that presses or releases a key. A delay, a computation or a branch between the flag and the unit `00 nn` leaves it set | A source may put a wait between the two, and the compiler keeps their order |
 | R2 | `00 00` while the flag is set | A wait of zero; the flag stays set | The modifiers of such a unit are `01` to `0F` |
 | R3 | A raw key unit with usage 0 (`E9 E8 00 mm`) | A keystroke of the modifiers alone | It is what the unit says |
 | R4 | Short waits | No delay has a minimum | The image decides: the reference documents a minimum of 20 ms as a rule of the source, and nothing says that a device lengthens a shorter wait |
 | R5 | What an operand slot may hold | One rule for every slot of every instruction: a register, a constant or a reserved variable | A slot has one shape |
+| R6 | Jump and call targets, and the close that ends a call | A target may be anywhere. A call takes the unit before its target as its block id, or 0 for a call to unit 0: a close with that id ends the call while it is the innermost one, and any other close is passed over | Nothing in the machine assumes an order. In a compiled image a function's body comes right after the open of its block, whose last unit is the block id |
+| R7 | The depth of calls | 64 frames (`CONFIG_PNP_VM_CALL_DEPTH`). A call beyond ends the payload and lets every key and modifier go | A program whose calls are dropped must not go on typing |
 | R8 | Division by zero | The quotient is 0 and the remainder is the left value; the payload goes on | Every operation has a result |
 | R9 | A shift by 16 or more | 0 | Values are 16 bits wide |
 | R10 | An assignment that names what is not there | A slot outside the pool reads 0 and a write to it is dropped; an operator unit that is no operator copies the left value | Existing images carry such assignments |
 | R11 | A unit that is no instruction, and a pool bracket among the instructions | Passed over, one unit; there is no second pool | A unit that means nothing must not stop a payload |
-| R12 | An image that breaks off | An instruction whose operands run past the end and a pool without its close end the payload | The format's own way out is the end |
+| R12 | An image that breaks off | An instruction whose operands run past the end, a pool without its close, a false block or a handler definition without its close, and a jump or call beyond the image end the payload. A return without a call is passed over | The format's own way out is the end |
 | R13 | An image of odd length | Refused. Units are read from the first byte and never re-aligned | No decoder can find a lost byte |
 | R14 | The largest image | 65,535 units. From 26,434 registers on, a pool has registers that no slot can name: their index reads as a constant or a reserved variable | A target is one word, and the unit count itself means the end; a slot is read by its shape |
 | R15 | An image of no bytes | Refused | It holds no payload |
 | R19 | Writes to reserved ids | A write to a constant, to a read-only variable or to an id that names nothing is dropped; an id that names nothing reads 0 | Such an id cannot hold a value |
 | R22 | A keystroke unit with a modifier byte of `E8` or above | There is none: such a unit is an instruction word | The classification of a unit comes first |
+| R25 | How a false block and a handler's body find their close | By walking forward one instruction at a time | The two bytes of a close may also stand in an operand |
 | R26 | The gap before a key goes down | The release of every keystroke starts a gap of `CONFIG_PNP_VM_KEY_GAP_MS`. The gap starts with the last report of the step. A keystroke waits for the end of the gap before it does anything else and reads its operand after the gap. One whose operands run past the end of the image does not wait: the payload ends at once (R12) | A host sees each released key up for at least the gap |
 | R28 | A random value that nobody supplies | The instruction is not executed; the payload ends as unsupported, and every key and modifier is let go | A draw that reads 0 would type the wrong key or wait the wrong time, and nothing would show it. The application of the product supplies every draw; the rule covers a caller that does not |
 | R29 | An attack mode statement that no compiler writes | A unit that is no part of it is passed over | The statement must still frame |
+| R30 | A payload that never ends | The machine has no step limit; the caller stops it | A loop is a payload like any other |
 | R31 | The order of the keys and the modifiers | A keystroke whose key goes down together with modifiers sends two reports: the modifiers, then the key as well. Its release sends two: without the key, then without the modifiers. A keystroke without modifiers and a keystroke of modifiers alone send one report each way. Both reports of a pair come from one step | The reference implementation sends an uppercase letter as four reports: the shift, the shift with the letter, the shift, and an empty one |
 
 ## Testing

@@ -96,6 +96,7 @@ static inline uint16_t vm_word(const struct pnp_vm *vm, uint32_t at)
 /* vm_decode.c */
 enum vm_kind vm_classify(const struct pnp_vm *vm, uint32_t at);
 uint32_t vm_width(const struct pnp_vm *vm, uint32_t at, enum vm_kind kind);
+uint32_t vm_find_close(const struct pnp_vm *vm, uint32_t from, enum vm_kind close, uint16_t id);
 
 /* vm_reserved.c */
 void vm_reserved_init(struct pnp_vm *vm);

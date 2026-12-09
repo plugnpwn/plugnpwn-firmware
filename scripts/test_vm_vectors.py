@@ -1037,6 +1037,11 @@ WRONG = (
         wrong("reserved-unlisted", "e801 a342 6842 0000", reserved={}),
         "reserved variable 42a3: 1, expected 14",
     ),
+    # A jump into the operand of the instruction after it.
+    (
+        wrong("not-a-boundary", "f8f8 0300 f6e9 0400", boundaries=[0, 2, 4]),
+        "an instruction runs at unit 3, which is no boundary",
+    ),
 )
 
 

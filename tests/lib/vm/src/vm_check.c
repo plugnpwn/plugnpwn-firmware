@@ -1262,11 +1262,125 @@ static bool vm_check_reads(char message[VM_CHECK_MESSAGE_SIZE])
 			       "a read does not take the value that the caller supplies");
 }
 
+/*
+ * As many calls as the machine has frames can be open at once. The next call
+ * ends the payload and resets the keyboard.
+ */
+static bool vm_check_depth(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_counter counter = {0};
+	/* A call of the first unit, which is the call itself. */
+	uint8_t image[4] = {0xF7, 0xF7, 0x00, 0x00};
+
+	if (!vm_check_expect(
+		    message,
+		    pnp_vm_init(vm, &vm_check_counting_port, &counter, image, sizeof(image)) == 0,
+		    "pnp_vm_init() refuses a good image")) {
+		return false;
+	}
+
+	for (int call = 0; call < PNP_VM_CALL_DEPTH; call++) {
+		if (!vm_check_expect(message, pnp_vm_step(vm, 0) == PNP_VM_RUNNING,
+				     "a call that has a frame does not run")) {
+			return false;
+		}
+	}
+
+	return vm_check_expect(message, counter.reports == 0U, "a call sends a report") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 0) == PNP_VM_DONE &&
+				       pnp_vm_fault(vm) == PNP_VM_FAULT_STACK,
+			       "a call without a frame does not end the payload") &&
+	       vm_check_expect(message, counter.reports == 1U,
+			       "a call without a frame does not reset the keyboard");
+}
+
+struct vm_check_traced {
+	uint32_t count;
+	/* The unit of the instruction traced last. */
+	uint32_t last;
+	bool strayed;
+};
+
+/* The run of the image below: the unit and the word of each instruction. */
+static const uint32_t vm_check_order[][2] = {
+	{0U, 0xF7F7U}, {3U, 0xFDFDU}, {2U, 0x1400U}, {3U, 0xFDFDU},
+	{4U, 0x0004U}, {5U, 0x0005U}, {6U, 0xEFEFU},
+};
+
+static void vm_check_trace_order(void *ctx, enum pnp_vm_trace what, uint32_t at, uint32_t value)
+{
+	struct vm_check_traced *traced = ctx;
+
+	if (what != PNP_VM_TRACE_INSTRUCTION) {
+		/* A delay or a keystroke names the unit of the instruction that started it. */
+		if (traced->count == 0U || at != traced->last) {
+			traced->strayed = true;
+		}
+
+		return;
+	}
+
+	if (traced->count >= VM_CHECK_ARRAY_SIZE(vm_check_order) ||
+	    vm_check_order[traced->count][0] != at || vm_check_order[traced->count][1] != value) {
+		traced->strayed = true;
+	}
+
+	traced->last = at;
+	traced->count++;
+}
+
+static const struct pnp_vm_port vm_check_tracing_port = {
+	.trace = vm_check_trace_order,
+};
+
+/*
+ * Every instruction that starts is traced once, in the order of the run: one
+ * that waits for the gap when it starts, and none that a false block passes
+ * over. A delay or a keystroke names the unit of its instruction.
+ */
+static bool vm_check_traced(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_traced traced = {0};
+	/*
+	 * A call of unit 3, a delay of 20 ms, a return, two keystrokes of which
+	 * the second waits for the gap, and a false block around a keystroke.
+	 */
+	uint8_t image[] = {0xF7, 0xF7, 0x03, 0x00, 0x00, 0x14, 0xFD, 0xFD, 0x04, 0x00, 0x05, 0x00,
+			   0xEF, 0xEF, 0x67, 0x42, 0x00, 0x01, 0x06, 0x00, 0x1F, 0xF4, 0x00, 0x01};
+	enum pnp_vm_status status = PNP_VM_RUNNING;
+	int64_t now = 0;
+
+	if (!vm_check_expect(
+		    message,
+		    pnp_vm_init(vm, &vm_check_tracing_port, &traced, image, sizeof(image)) == 0,
+		    "pnp_vm_init() refuses a good image")) {
+		return false;
+	}
+
+	for (int step = 0; step < 20 && status != PNP_VM_DONE; step++) {
+		status = pnp_vm_step(vm, now);
+		if (status == PNP_VM_WAITING) {
+			now = pnp_vm_deadline(vm);
+		}
+	}
+
+	return vm_check_expect(message, status == PNP_VM_DONE,
+			       "a payload with a call does not end") &&
+	       vm_check_expect(
+		       message,
+		       !traced.strayed && traced.count == VM_CHECK_ARRAY_SIZE(vm_check_order),
+		       "the instructions are not traced once each, in the order of the run");
+}
+
 bool vm_check_interface(char message[VM_CHECK_MESSAGE_SIZE])
 {
 	message[0] = '\0';
 
 	return vm_check_arguments(message) && vm_check_mode_first(message) &&
 	       vm_check_deadlines(message) && vm_check_delay(message) && vm_check_clock(message) &&
-	       vm_check_pairs(message) && vm_check_kept(message) && vm_check_reads(message);
+	       vm_check_pairs(message) && vm_check_kept(message) && vm_check_reads(message) &&
+	       vm_check_depth(message) && vm_check_traced(message);
 }

@@ -144,6 +144,7 @@ that is missing here belongs to a part of the machine that is not built yet.
 | R19 | Writes to reserved ids | A write to a constant, to a read-only variable or to an id that names nothing is dropped; an id that names nothing reads 0 | Such an id cannot hold a value |
 | R21 | A payload whose first instruction is not an attack mode statement | It runs as a keyboard from its start: `pnp_vm_mode_first()` tells the caller, which presents the keyboard before the first step. A later statement changes the mode | The reference implementation of the language starts as a keyboard when the first command is not an attack mode statement; a comment leaves nothing in an image |
 | R22 | A keystroke unit with a modifier byte of `E8` or above | There is none: such a unit is an instruction word | The classification of a unit comes first |
+| R23 | Where the map of the random keys is | The last 36 entries of the pool. The word `EE EE` before them is a cross-check and may be missing. Not built yet: until then the caller supplies the key | An existing image has that word elsewhere in its pool |
 | R24 | A keystroke while six keys are held | Its modifiers are sent, its key is not. When they are not held yet, its press still sends two reports (R31), and the two are the same | A report holds six keys; a seventh held key is dropped in the same way |
 | R25 | How a false block and a handler's body find their close | By walking forward one instruction at a time | The two bytes of a close may also stand in an operand |
 | R26 | The gap before a key goes down | Every instruction that lets keys go starts a gap of `CONFIG_PNP_VM_KEY_GAP_MS`, also when it lets nothing go: the release of a keystroke, a release, an up instruction and the keyboard reset. The gap starts with the last report of the step. An instruction that presses (a keystroke, a hold, a down instruction) waits for the end of the gap before it does anything else, also when what it presses is down already, and reads its operand after the gap. One whose operands run past the end of the image does not wait: the payload ends at once (R12) | A host sees each released key up for at least the gap |
@@ -158,7 +159,9 @@ that is missing here belongs to a part of the machine that is not built yet.
 The test vectors are in JSON files under [`tests/vectors/vm`](../../tests/vectors/vm), many
 to a file. A vector, a case of its file, is an image with what the machine must do with it.
 The module text of [`scripts/vm_vectors.py`](../../scripts/vm_vectors.py) describes the
-format. There is one file per group of instructions.
+format. There is one file per group of instructions, and `compiled.json`: images that
+compilers produced from short sources, each image once, with the results of the byte-code
+model of PlugnPwn Studio.
 
 One comparison in C, [`tests/lib/vm/src/vm_check.c`](../../tests/lib/vm/src/vm_check.c),
 runs a case with a virtual clock and compares what the case states: the keyboard reports

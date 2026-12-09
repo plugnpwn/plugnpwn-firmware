@@ -48,4 +48,5 @@ line on the console.
 |---|---|---|
 | [`boot_marker`](boot_marker/README.md) | Every start of the chip: a pin pulse before any driver runs, then one line with the reset cause and the power manager's registers | `plugnpwn/rp2350a/m33_0`, `rpi_pico2/rp2350a/m33_0` |
 | [`led_test`](led_test/README.md) | Each half of the two-colour LED alone, at full duty and at one tenth of the period | `plugnpwn/rp2350a/m33_0`, `rpi_pico2/rp2350a/m33_0` |
+| [`usb_device`](usb_device/README.md) | A full-speed USB device with fixed descriptors: one line per bus event and the device state on the LED, for enumeration, the configured and idle bus, and the suspended state | `plugnpwn/rp2350a/m33_0`, `rpi_pico2/rp2350a/m33_0` |
 | [`xosc_marker`](xosc_marker/README.md) | The moment the firmware enables the crystal oscillator, as a rising edge on a marker pin, to measure its start-up time on an oscilloscope | `plugnpwn/rp2350a/m33_0`, `rpi_pico2/rp2350a/m33_0` |

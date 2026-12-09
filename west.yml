@@ -16,4 +16,5 @@ manifest:
         # strictly needed by the application.
         name-allowlist:
           - cmsis_6      # required by the ARM port for Cortex-M
+          - fatfs        # FAT file system, to read files from the SD card
           - hal_rpi_pico # required by the plugnpwn board (RP2350 based)

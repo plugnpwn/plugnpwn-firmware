@@ -29,6 +29,7 @@
 		watchdog0 = &wdt0;
 		pwm-led0 = &led_red;
 		pwm-led1 = &led_green;
+		sdhc0 = &sdhc0;
 		/*
 		 * The die temperature sensor stays disabled; left in place, the
 		 * SoC file's alias for it would name a node without a device.
@@ -110,6 +111,40 @@
 
 &rng {
 	status = "okay";
+};
+
+/* Channels 0 and 1 move the card's data; nothing else uses the controller. */
+&dma {
+	status = "okay";
+};
+
+/* The microSD socket; CD reads low while a card is in it. */
+&pio0 {
+	status = "okay";
+
+	sdhc0: sdhc {
+		compatible = "raspberrypi,pico-sdhc-pio";
+		pinctrl-0 = <&sdhc0_default>;
+		pinctrl-names = "default";
+		clocks = <&clocks RPI_PICO_CLKID_CLK_SYS>;
+		/* The slot cells stay 0: the driver paces each channel itself. */
+		dmas = <&dma 0 0 0>, <&dma 1 0 0>;
+		dma-names = "tx", "rx";
+		cd-gpios = <&gpio0 19 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+		bus-width = <4>;
+		/* Default Speed: 150 MHz / 8 */
+		max-bus-freq = <18750000>;
+		min-bus-freq = <400000>;
+		/* The stack sleeps this twice before the first command. */
+		power-delay-ms = <1>;
+		status = "okay";
+
+		mmc {
+			compatible = "zephyr,sdmmc-disk";
+			disk-name = "SD";
+			status = "okay";
+		};
+	};
 };
 
 /*

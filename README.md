@@ -37,8 +37,8 @@ run on the device, and the application does not use it yet.
 
 It also has a driver for an SD host controller that runs the native SD bus on the
 RP2350's PIO and DMA, under `drivers/sdhc/`. Its bus formats and its request logic are
-tested in emulation, against a model of a card. The driver builds; it has not run on the
-device.
+tested in emulation, against a model of a card. The board describes the device's microSD
+socket with it. The driver builds; it has not run on the device.
 
 ## Building
 

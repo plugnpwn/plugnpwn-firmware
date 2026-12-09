@@ -27,6 +27,11 @@ jobs:
         with:
           python-version: 3.12
 
+      - name: Test the scripts
+        working-directory: plugnpwn-firmware
+        timeout-minutes: 10
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
       - name: Setup Zephyr project
         uses: zephyrproject-rtos/action-zephyr-setup@be8136a8bba01580485d98b7ad2d32477c36a49a # v1.0.15
         with:

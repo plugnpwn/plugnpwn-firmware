@@ -1,0 +1,41 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+config PNP_VM
+	bool "PnP Script virtual machine"
+	help
+	  The interpreter of PnP Script byte code. It takes an image in memory
+	  and runs it one step at a time. It calls no driver and no kernel
+	  service: what a payload does reaches the device through the functions
+	  that the caller supplies.
+
+if PNP_VM
+
+config PNP_VM_CALL_DEPTH
+	int "Number of call frames"
+	default 64
+	range 1 1024
+	help
+	  How many function calls of a payload can be open at once. A call
+	  beyond this number ends the payload. Each frame takes four bytes of
+	  the machine's state.
+
+config PNP_VM_KEY_DOWN_MS
+	int "Time between the press and the release of a keystroke [ms]"
+	default 5
+	range 1 1000
+	help
+	  How long the machine waits after the report that presses a key
+	  before it sends the report that releases it.
+
+config PNP_VM_KEY_GAP_MS
+	int "Time between a release and the next press [ms]"
+	default 5
+	range 1 1000
+	help
+	  How long the machine waits after the end of a keystroke, a release,
+	  an up instruction or the keyboard reset before it carries out an
+	  instruction that presses a key or a modifier. Each of them starts
+	  the wait, also when it lets nothing go.
+
+endif # PNP_VM

@@ -1,0 +1,20 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+common:
+  tags: vm
+  integration_platforms:
+    - qemu_cortex_m3
+    - plugnpwn/rp2350a/m33_0
+tests:
+  lib.vm: {}
+  # Other values of the three options: the checks of the interface run, the vectors do not.
+  lib.vm.options:
+    extra_configs:
+      - CONFIG_PNP_VM_CALL_DEPTH=5
+      - CONFIG_PNP_VM_KEY_DOWN_MS=7
+      - CONFIG_PNP_VM_KEY_GAP_MS=3
+  # The most call frames that the option allows: the suite still fits every platform's RAM.
+  lib.vm.deepest:
+    extra_configs:
+      - CONFIG_PNP_VM_CALL_DEPTH=1024

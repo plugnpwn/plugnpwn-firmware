@@ -1,0 +1,132 @@
+/*
+ * Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
+ * Runs PnP Script images on the virtual machine and compares what the machine
+ * does with what a test vector expects. The cases are C tables that
+ * scripts/vm_vectors.py writes from the vector files.
+ */
+
+#ifndef PLUGNPWN_TESTS_LIB_VM_VM_CHECK_H_
+#define PLUGNPWN_TESTS_LIB_VM_VM_CHECK_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <plugnpwn/vm.h>
+
+/* The expectations that a case can have, as bits of its member checks. */
+#define VM_CHECK_TIME        (1U << 0)
+#define VM_CHECK_STROKES     (1U << 1)
+#define VM_CHECK_DELAY       (1U << 2)
+#define VM_CHECK_REPORTS     (1U << 3)
+#define VM_CHECK_REGISTERS   (1U << 4)
+#define VM_CHECK_BOUNDARIES  (1U << 5)
+#define VM_CHECK_RESERVED    (1U << 6)
+#define VM_CHECK_WRITES      (1U << 7)
+#define VM_CHECK_LEDS        (1U << 8)
+#define VM_CHECK_EXFIL       (1U << 9)
+#define VM_CHECK_ATTACKMODES (1U << 10)
+
+/* How a run ends. */
+enum vm_check_end {
+	/* The payload ended. */
+	VM_CHECK_DONE,
+	/* The case's step limit was reached first. */
+	VM_CHECK_RUNNING,
+	/* The payload restarted itself once more than the case follows. */
+	VM_CHECK_RESTART,
+	/* The machine refused the image. */
+	VM_CHECK_REFUSED,
+};
+
+/* A reserved variable with a value. */
+struct vm_check_pair {
+	uint16_t id;
+	uint16_t value;
+};
+
+/* A keyboard report with the time at which it is sent, in milliseconds. */
+struct vm_check_report {
+	int64_t time;
+	uint8_t report[PNP_VM_REPORT_SIZE];
+};
+
+struct vm_check_case {
+	const char *name;
+	/* The image; NULL when it has no byte. */
+	const uint8_t *image;
+	uint32_t size;
+	/* The most steps to run, and the number of restarts to follow. */
+	uint32_t steps;
+	uint32_t restarts;
+	/* The reserved variables that the caller supplies. */
+	const struct vm_check_pair *inputs;
+	uint16_t input_count;
+	/* Which of the expectations below the case has. */
+	uint16_t checks;
+	/* How the run ends: an enum vm_check_end and an enum pnp_vm_fault. */
+	uint8_t end;
+	uint8_t fault;
+	/* The time at the end, in milliseconds from the start. */
+	int64_t time;
+	/* The sum of the delays. */
+	uint64_t delay_ms;
+	/* The keystrokes: usage, with the modifiers in the high byte. */
+	const uint16_t *strokes;
+	uint32_t stroke_count;
+	/* The keyboard reports. */
+	const struct vm_check_report *reports;
+	uint32_t report_count;
+	/* The registers at the end. */
+	const uint16_t *registers;
+	uint32_t register_count;
+	/*
+	 * The instruction boundaries from the first instruction on, and the number
+	 * of units when the image frames to its end.
+	 */
+	const uint16_t *boundaries;
+	uint32_t boundary_count;
+	/* The reserved variables whose value at the end is not their first value. */
+	const struct vm_check_pair *reserved;
+	uint32_t reserved_count;
+	/* The writes of reserved variables that the caller is told. */
+	const struct vm_check_pair *writes;
+	uint32_t write_count;
+	/* The LED commands: enum pnp_vm_led. */
+	const uint8_t *leds;
+	uint32_t led_count;
+	/* The exfiltrated values. */
+	const uint16_t *exfil;
+	uint32_t exfil_count;
+	/* The attack mode statements, each as text; see vm_check.c for the form. */
+	const char *const *attackmodes;
+	uint32_t attackmode_count;
+};
+
+/* The cases, and a buffer of the size of their largest image for the image of a run. */
+extern const struct vm_check_case vm_check_cases[];
+extern const size_t vm_check_case_count;
+extern uint8_t vm_check_buffer[];
+extern const size_t vm_check_buffer_size;
+
+/* Size of the buffer that takes the description of a difference. */
+#define VM_CHECK_MESSAGE_SIZE 160
+
+/*
+ * Runs one case. Returns true when the machine did what the case expects.
+ * Otherwise message holds the first difference.
+ */
+bool vm_check_run(const struct vm_check_case *c, char message[VM_CHECK_MESSAGE_SIZE]);
+
+/*
+ * Checks the interface where no vector reaches, such as what its functions do
+ * with wrong arguments. Returns true when all of it holds. Otherwise message
+ * says what does not.
+ */
+bool vm_check_interface(char message[VM_CHECK_MESSAGE_SIZE]);
+
+#endif /* PLUGNPWN_TESTS_LIB_VM_VM_CHECK_H_ */

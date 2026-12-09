@@ -19,10 +19,10 @@ Early development: there is no release, and nothing in this repository has run o
 device yet.
 
 The repository was started from Zephyr's [example application][example-application]. It
-still holds that template's example application, board, drivers, library and tests, and
-they are what the commands below build and run. The project's own board and code will
-replace them step by step, and at each step this section will say what works and whether
-it ran on the device or only in emulation.
+still holds that template's example application, board and drivers, and the application is
+what the build command below builds. The project's own board and code will replace them
+step by step, and at each step this section will say what works and whether it ran on the
+device or only in emulation.
 
 So far the repository has the board definition of the device, `plugnpwn/rp2350a/m33_0`
 (see [its page](boards/plugnpwn/plugnpwn/README.md)). The example application builds for
@@ -30,6 +30,10 @@ it; it has not run on the device.
 
 It also has bring-up images, small applications for the first power-up of the board, under
 `bringup/` (see [their page](bringup/README.md)). They build; none has run on the device.
+
+The virtual machine that will run payloads is a library under `lib/vm/`.
+[Its page](lib/vm/README.md) says what it executes so far and how it is tested. It has not
+run on the device, and the application does not use it yet.
 
 ## Building
 
@@ -84,9 +88,9 @@ and pull request.
 | `bringup/` | Bring-up images: small applications for the first power-up of a board |
 | `boards/` | Board definitions |
 | `drivers/`, `dts/bindings/` | Drivers and their devicetree bindings |
-| `lib/` | Libraries |
+| `lib/` | Libraries: the PnP Script virtual machine |
 | `include/plugnpwn/` | Public headers of the board, drivers and libraries |
-| `tests/` | Test suites |
+| `tests/` | Test suites and the test vectors |
 | `scripts/` | Host tools |
 
 ## Writing payloads

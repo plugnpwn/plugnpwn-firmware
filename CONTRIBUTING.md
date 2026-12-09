@@ -136,8 +136,8 @@ syntax of the file and after a `#!` line if it has one:
 # SPDX-License-Identifier: Apache-2.0
 ```
 
-The exception is a `VERSION` file, which holds only its version fields, as Zephyr's own
-`VERSION` files do.
+The exceptions are a `VERSION` file, which holds only its version fields, as Zephyr's own
+`VERSION` files do, and a JSON file, which has no place for a comment.
 
 ## Workflows
 

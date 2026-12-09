@@ -1,0 +1,501 @@
+{
+ "about": "How an image is accepted and framed: the pool, the width of every instruction, what is passed over, an image that breaks off, and the instructions that need the device, which are not built yet: the payload ends at them as unsupported.",
+ "cases": [
+  {
+   "name": "image/odd-length",
+   "what": "An image of odd length is refused.",
+   "ruling": "R13",
+   "image": "0400 05",
+   "expect": {
+    "end": "refused none"
+   }
+  },
+  {
+   "name": "image/empty",
+   "what": "An image of no bytes is refused.",
+   "ruling": "R15",
+   "image": "",
+   "expect": {
+    "end": "refused none"
+   }
+  },
+  {
+   "name": "image/unknown-units",
+   "what": "A unit that is no instruction is passed over, one unit at a time.",
+   "ruling": "R11",
+   "image": "ffff e802 eeee e800",
+   "expect": {
+    "end": "done none",
+    "time": 0,
+    "boundaries": [0, 1, 2, 3, 4]
+   }
+  },
+  {
+   "name": "pool/only",
+   "what": "An image that is only a pool ends at once and keeps its registers.",
+   "image": "e8e8 0100 0200 e8e8",
+   "expect": {
+    "end": "done none",
+    "registers": ["1", "2"],
+    "boundaries": [4]
+   }
+  },
+  {
+   "name": "pool/empty",
+   "what": "The first bracket after the opening one closes the pool: this pool holds no register.",
+   "image": "e8e8 e8e8 ffff",
+   "expect": {
+    "end": "done none",
+    "registers": [],
+    "boundaries": [2, 3]
+   }
+  },
+  {
+   "name": "pool/unterminated",
+   "what": "A pool without its closing bracket leaves no instruction.",
+   "ruling": "R12",
+   "image": "e8e8 0000 ffff",
+   "expect": {
+    "end": "done pool"
+   }
+  },
+  {
+   "name": "pool/bracket-alone",
+   "what": "An opening bracket alone is a pool without its closing bracket.",
+   "ruling": "R12",
+   "image": "e8e8",
+   "expect": {
+    "end": "done pool"
+   }
+  },
+  {
+   "name": "pool/second-bracket",
+   "what": "A pool bracket among the instructions is passed over: there is no second pool.",
+   "ruling": "R11",
+   "image": "e8e8 0100 e8e8 e8e8 ffff e8e8",
+   "expect": {
+    "end": "done none",
+    "registers": ["1"],
+    "boundaries": [3, 4, 5, 6]
+   }
+  },
+  {
+   "name": "pool/bracket-behind-a-keystroke",
+   "what": "Only the first unit of an image opens a pool: a bracket behind a keystroke is passed over.",
+   "ruling": "R11",
+   "image": "0400 e8e8 ffff",
+   "steps": 0,
+   "expect": {
+    "end": "running none",
+    "boundaries": [0, 1, 2, 3]
+   }
+  },
+  {
+   "name": "pool/bracket-behind-an-unknown-unit",
+   "what": "Only the first unit of an image opens a pool: a bracket behind a unit that is no instruction is passed over.",
+   "ruling": "R11",
+   "image": "ffff e8e8 0400",
+   "steps": 0,
+   "expect": {
+    "end": "running none",
+    "boundaries": [0, 1, 2, 3]
+   }
+  },
+  {
+   "name": "frame/keys-and-delays",
+   "what": "The widths of the keystroke, the three delays, the flag and the two keystrokes with an operand.",
+   "image": "0400 0014 e8e9 0100 0200 e7e9 0001 e6e9 e9e8 0400 e9e9 0001",
+   "steps": 0,
+   "expect": {
+    "end": "running none",
+    "boundaries": [0, 1, 2, 5, 7, 8, 10, 12]
+   }
+  },
+  {
+   "name": "frame/classification",
+   "what": "A keystroke, a delay and an instruction word that names no instruction are one unit wide each.",
+   "image": "e704 04e7 00e8 e800 00ff",
+   "steps": 0,
+   "expect": {
+    "end": "running none",
+    "boundaries": [0, 1, 2, 3, 4, 5]
+   }
+  },
+  {
+   "name": "frame/hold-family",
+   "what": "Hold, release and the down and up instructions take one key unit; the reset takes none.",
+   "image": "fff8 0400 eee8 0400 0aea 0400 0bea 0400 0cea 0002 0fea 0002 0dea 0402 0eea 0402 04ed",
+   "steps": 0,
+   "expect": {
+    "end": "running none",
+    "boundaries": [0, 2, 4, 6, 8, 10, 12, 14, 16, 17]
+   }
+  },
+  {
+   "name": "frame/assignments",
+   "what": "An assignment is four units when its right slot is 00 00 and five otherwise, also when the right slot is 01 00, register 256.",
+   "image": "e8e8 0000 0000 e8e8 e801 0001 0002 0000 e801 0001 0002 0002 e802 e801 0001 0002 0100 e802",
+   "steps": 0,
+   "expect": {
+    "end": "running none",
+    "boundaries": [4, 8, 13, 18]
+   }
+  },
+  {
+   "name": "frame/control",
+   "what": "The widths of the block open and close, the jump, the call, the return and the handler's open and close.",
+   "image": "efef 6742 0001 1ff4 0001 f8f8 0000 f7f7 0000 fdfd eaee 0002 ebf4 0002",
+   "steps": 0,
+   "expect": {
+    "end": "running none",
+    "boundaries": [0, 3, 5, 7, 9, 10, 12, 14]
+   }
+  },
+  {
+   "name": "frame/commands",
+   "what": "The LED, on and off, stop and restart commands are one unit; exfiltration takes one slot.",
+   "image": "eaed ebed eced 01ed 02ed ecee ebee f6e9 0001 ebf1 eaf1",
+   "steps": 0,
+   "expect": {
+    "end": "running none",
+    "boundaries": [0, 1, 2, 3, 4, 5, 6, 7, 9, 10, 11]
+   }
+  },
+  {
+   "name": "frame/device",
+   "what": "The waits and the device commands are one unit; the restore of the lock state takes three more.",
+   "image": "eaea eeea efea 01ea 02ea 03ea 04ea 05ea 06ea 07ea 08ea 09ea eaeb ebeb 0000 0000 0000 f8e9 f9e9 eae9 ebe9",
+   "steps": 0,
+   "expect": {
+    "end": "running none",
+    "boundaries": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 17, 18, 19, 20, 21]
+   }
+  },
+  {
+   "name": "frame/attackmode",
+   "what": "An attack mode statement runs from its mode word to the same word again, over its ids and its strings.",
+   "image": "f3f3 f5f5 0001 f6f6 0002 f9f9 0003 0004 f9f9 fafa 0005 fafa fbfb fbfb f3f3 ffff",
+   "steps": 0,
+   "expect": {
+    "end": "running none",
+    "boundaries": [0, 15, 16]
+   }
+  },
+  {
+   "name": "frame/attackmode-modes",
+   "what": "Each of the four mode words opens a statement and closes its own.",
+   "image": "f0f0 f0f0 f1f1 f1f1 f2f2 f2f2 f3f3 f3f3",
+   "steps": 0,
+   "expect": {
+    "end": "running none",
+    "boundaries": [0, 2, 4, 6, 8]
+   }
+  },
+  {
+   "name": "frame/attackmode-string",
+   "what": "Inside a string every unit is a character, the statement's own mode word and the words of an id and of another string included: only the string's word closes it.",
+   "image": "f1f1 f9f9 f1f1 f5f5 fafa f9f9 f1f1 ffff",
+   "steps": 0,
+   "expect": {
+    "end": "running none",
+    "boundaries": [0, 7, 8]
+   }
+  },
+  {
+   "name": "frame/attackmode-other-mode",
+   "what": "Another mode word inside a statement does not close it.",
+   "ruling": "R29",
+   "image": "f1f1 f2f2 f1f1 ffff",
+   "steps": 0,
+   "expect": {
+    "end": "running none",
+    "boundaries": [0, 3, 4]
+   }
+  },
+  {
+   "name": "frame/attackmode-vendor-id-operand",
+   "what": "The unit after the word of a vendor id is its operand, also when it is the statement's own mode word: the statement ends at the next one.",
+   "image": "f1f1 f5f5 f1f1 f1f1 ffff",
+   "steps": 0,
+   "expect": {
+    "end": "running none",
+    "boundaries": [0, 4, 5]
+   }
+  },
+  {
+   "name": "frame/attackmode-product-id-operand",
+   "what": "The unit after the word of a product id is its operand, also when it is the word of a string: no string starts there.",
+   "image": "f1f1 f6f6 f9f9 f1f1 ffff",
+   "steps": 0,
+   "expect": {
+    "end": "running none",
+    "boundaries": [0, 4, 5]
+   }
+  },
+  {
+   "name": "frame/operand",
+   "what": "An operand is never read as an instruction.",
+   "image": "e9e8 e9e8 fff8 efef ffff",
+   "steps": 0,
+   "expect": {
+    "end": "running none",
+    "boundaries": [0, 2, 4, 5]
+   }
+  },
+  {
+   "name": "frame/truncated-operand",
+   "what": "An instruction whose operand is missing ends the framing.",
+   "ruling": "R12",
+   "image": "ffff e9e8",
+   "expect": {
+    "end": "done truncated",
+    "boundaries": [0, 1]
+   }
+  },
+  {
+   "name": "frame/truncated-assignment",
+   "what": "An assignment that runs past the end is not executed.",
+   "ruling": "R12",
+   "image": "e8e8 0000 e8e8 e801 0001",
+   "expect": {
+    "end": "done truncated",
+    "registers": ["0"],
+    "boundaries": [3]
+   }
+  },
+  {
+   "name": "frame/truncated-operator",
+   "what": "An assignment that lacks its operator unit is not executed.",
+   "ruling": "R12",
+   "image": "e8e8 0000 e8e8 e801 0001 0001 0001",
+   "expect": {
+    "end": "done truncated",
+    "registers": ["0"],
+    "boundaries": [3]
+   }
+  },
+  {
+   "name": "frame/truncated-right-slot",
+   "what": "An assignment that ends after its left slot runs past the end.",
+   "ruling": "R12",
+   "image": "e801 0001 0002",
+   "expect": {
+    "end": "done truncated",
+    "boundaries": [0]
+   }
+  },
+  {
+   "name": "frame/truncated-lock-state",
+   "what": "The restore of the lock state without its three units runs past the end.",
+   "ruling": "R12",
+   "image": "ebeb 0000",
+   "expect": {
+    "end": "done truncated",
+    "boundaries": [0]
+   }
+  },
+  {
+   "name": "frame/truncated-attackmode-id",
+   "what": "A statement whose id has no operand runs past the end.",
+   "ruling": "R12",
+   "image": "f1f1 f5f5",
+   "expect": {
+    "end": "done truncated",
+    "boundaries": [0]
+   }
+  },
+  {
+   "name": "frame/truncated-attackmode-string",
+   "what": "A string without its closing word runs past the end.",
+   "ruling": "R12",
+   "image": "f1f1 f9f9 0003",
+   "expect": {
+    "end": "done truncated",
+    "boundaries": [0]
+   }
+  },
+  {
+   "name": "frame/attackmode-not-closed",
+   "what": "A statement without its closing word runs past the end.",
+   "ruling": "R12",
+   "image": "f1f1 f5f5 0001",
+   "expect": {
+    "end": "done truncated",
+    "boundaries": [0]
+   }
+  },
+  {
+   "name": "frame/attackmode-not-closed-behind-a-unit",
+   "what": "A statement that runs past the end is found also where it does not start the image.",
+   "ruling": "R12",
+   "image": "ffff f1f1 f5f5 0001",
+   "expect": {
+    "end": "done truncated",
+    "boundaries": [0, 1]
+   }
+  },
+  {
+   "name": "device/wait-eaea",
+   "what": "An instruction that needs the device, here the wait EA EA, is not built yet: the payload ends at it.",
+   "image": "ffff eaea ffff",
+   "expect": {
+    "end": "done unsupported",
+    "time": 0,
+    "boundaries": [0, 1, 2, 3]
+   }
+  },
+  {
+   "name": "device/wait-eeea",
+   "what": "The wait EE EA needs the device and is not built yet: the payload ends at it.",
+   "image": "eeea",
+   "expect": {
+    "end": "done unsupported",
+    "time": 0
+   }
+  },
+  {
+   "name": "device/wait-efea",
+   "what": "The wait EF EA needs the device and is not built yet: the payload ends at it.",
+   "image": "efea",
+   "expect": {
+    "end": "done unsupported",
+    "time": 0
+   }
+  },
+  {
+   "name": "device/wait-01ea",
+   "what": "The wait 01 EA needs the device and is not built yet: the payload ends at it.",
+   "image": "01ea",
+   "expect": {
+    "end": "done unsupported",
+    "time": 0
+   }
+  },
+  {
+   "name": "device/wait-02ea",
+   "what": "The wait 02 EA needs the device and is not built yet: the payload ends at it.",
+   "image": "02ea",
+   "expect": {
+    "end": "done unsupported",
+    "time": 0
+   }
+  },
+  {
+   "name": "device/wait-03ea",
+   "what": "The wait 03 EA needs the device and is not built yet: the payload ends at it.",
+   "image": "03ea",
+   "expect": {
+    "end": "done unsupported",
+    "time": 0
+   }
+  },
+  {
+   "name": "device/wait-04ea",
+   "what": "The wait 04 EA needs the device and is not built yet: the payload ends at it.",
+   "image": "04ea",
+   "expect": {
+    "end": "done unsupported",
+    "time": 0
+   }
+  },
+  {
+   "name": "device/wait-05ea",
+   "what": "The wait 05 EA needs the device and is not built yet: the payload ends at it.",
+   "image": "05ea",
+   "expect": {
+    "end": "done unsupported",
+    "time": 0
+   }
+  },
+  {
+   "name": "device/wait-06ea",
+   "what": "The wait 06 EA needs the device and is not built yet: the payload ends at it.",
+   "image": "06ea",
+   "expect": {
+    "end": "done unsupported",
+    "time": 0
+   }
+  },
+  {
+   "name": "device/wait-07ea",
+   "what": "The wait 07 EA needs the device and is not built yet: the payload ends at it.",
+   "image": "07ea",
+   "expect": {
+    "end": "done unsupported",
+    "time": 0
+   }
+  },
+  {
+   "name": "device/wait-08ea",
+   "what": "The wait 08 EA needs the device and is not built yet: the payload ends at it.",
+   "image": "08ea",
+   "expect": {
+    "end": "done unsupported",
+    "time": 0
+   }
+  },
+  {
+   "name": "device/wait-09ea",
+   "what": "The wait 09 EA needs the device and is not built yet: the payload ends at it.",
+   "image": "09ea",
+   "expect": {
+    "end": "done unsupported",
+    "time": 0
+   }
+  },
+  {
+   "name": "device/save-lock-state",
+   "what": "Saving the lock state needs the device and is not built yet: the payload ends at it.",
+   "image": "eaeb",
+   "expect": {
+    "end": "done unsupported",
+    "time": 0
+   }
+  },
+  {
+   "name": "device/restore-lock-state",
+   "what": "The restore of the lock state needs the device and is not built yet: the payload ends at it.",
+   "image": "ebeb 0000 0000 0000",
+   "expect": {
+    "end": "done unsupported",
+    "boundaries": [0, 4]
+   }
+  },
+  {
+   "name": "device/hide-payload",
+   "what": "Hiding the payload needs the device and is not built yet: the payload ends at it.",
+   "image": "f8e9",
+   "expect": {
+    "end": "done unsupported",
+    "time": 0
+   }
+  },
+  {
+   "name": "device/restore-payload",
+   "what": "Restoring the payload needs the device and is not built yet: the payload ends at it.",
+   "image": "f9e9",
+   "expect": {
+    "end": "done unsupported",
+    "time": 0
+   }
+  },
+  {
+   "name": "device/save-attackmode",
+   "what": "Saving the attack mode needs the device and is not built yet: the payload ends at it.",
+   "image": "eae9",
+   "expect": {
+    "end": "done unsupported",
+    "time": 0
+   }
+  },
+  {
+   "name": "device/restore-attackmode",
+   "what": "Restoring the attack mode needs the device and is not built yet: the payload ends at it.",
+   "image": "ebe9",
+   "expect": {
+    "end": "done unsupported",
+    "time": 0
+   }
+  }
+ ]
+}

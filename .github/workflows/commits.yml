@@ -37,7 +37,7 @@ jobs:
           persist-credentials: false
 
       - name: Test the commit check
-        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+        run: python3 -m unittest discover -s scripts -p 'test_check_commits.py' -v
 
       - name: Check the commit messages
         env:

@@ -16,15 +16,18 @@ the library.
 
 The machine checks an image and frames every instruction of the format. It executes:
 
-- keystrokes and delays with their values in the instruction, with the timing of the
-  keyboard; a key that goes down together with modifiers comes in a report after theirs,
-  and goes up in a report before theirs
+- keystrokes and delays, with the timing of the keyboard; a key that goes down together
+  with modifiers comes in a report after theirs, and goes up in a report before theirs
+- assignments with their operators, on registers and reserved variables
 
 An instruction that the machine does not execute ends the payload with the fault
 `PNP_VM_FAULT_UNSUPPORTED`; the payload never runs on as if the instruction had no effect.
 Not built yet: the execution of the button handler, the draw of random values, and the
 instructions that need the device: the waits, the commands for the lock-key state, hiding
-and restoring the payload, saving and restoring the attack mode.
+and restoring the payload, saving and restoring the attack mode. Jitter is not built
+either: while `$_JITTER_ENABLED` is not 0, the gap before every key press is to grow by a
+random number of milliseconds from 0 to `$_JITTER_MAX`, both included. The machine keeps
+the two variables and does not vary the gap yet.
 
 The machine has run on a host and in QEMU, against the test vectors below. It has not run
 on the device, and the application under `app/` does not use it yet.
@@ -99,7 +102,9 @@ little-endian number.
   targets, block ids and the operator of an assignment.
 - Jump and call targets are words that count units from the start of the image. Register
   indices and block ids are big-endian.
-- A value is a 16-bit number without a sign, from 0 to 65,535.
+- A value is a 16-bit number without a sign, from 0 to 65,535: arithmetic wraps around,
+  and a comparison, a division, a remainder or a shift to the right reads its operands as
+  such numbers.
 
 [`vm_decode.c`](vm_decode.c) holds the table of the instruction words and their widths,
 [`vm_reserved.c`](vm_reserved.c) the table of the reserved variables: which of them a
@@ -113,17 +118,23 @@ that is missing here belongs to a part of the machine that is not built yet.
 
 | # | Point | Rule | Why |
 |---|---|---|---|
-| R1 | How long the modifier flag (`E6 E9`) lasts | Until an instruction that presses or releases a key. A delay between the flag and the unit `00 nn` leaves it set | A source may put a wait between the two, and the compiler keeps their order |
+| R1 | How long the modifier flag (`E6 E9`) lasts | Until an instruction that presses or releases a key. A delay or a computation between the flag and the unit `00 nn` leaves it set | A source may put a wait between the two, and the compiler keeps their order |
 | R2 | `00 00` while the flag is set | A wait of zero; the flag stays set | The modifiers of such a unit are `01` to `0F` |
 | R3 | A raw key unit with usage 0 (`E9 E8 00 mm`) | A keystroke of the modifiers alone | It is what the unit says |
 | R4 | Short waits | No delay has a minimum | The image decides: the reference documents a minimum of 20 ms as a rule of the source, and nothing says that a device lengthens a shorter wait |
+| R5 | What an operand slot may hold | One rule for every slot of every instruction: a register, a constant or a reserved variable | A slot has one shape |
+| R8 | Division by zero | The quotient is 0 and the remainder is the left value; the payload goes on | Every operation has a result |
+| R9 | A shift by 16 or more | 0 | Values are 16 bits wide |
+| R10 | An assignment that names what is not there | A slot outside the pool reads 0 and a write to it is dropped; an operator unit that is no operator copies the left value | Existing images carry such assignments |
 | R11 | A unit that is no instruction, and a pool bracket among the instructions | Passed over, one unit; there is no second pool | A unit that means nothing must not stop a payload |
 | R12 | An image that breaks off | An instruction whose operands run past the end and a pool without its close end the payload | The format's own way out is the end |
 | R13 | An image of odd length | Refused. Units are read from the first byte and never re-aligned | No decoder can find a lost byte |
 | R14 | The largest image | 65,535 units. From 26,434 registers on, a pool has registers that no slot can name: their index reads as a constant or a reserved variable | A target is one word, and the unit count itself means the end; a slot is read by its shape |
 | R15 | An image of no bytes | Refused | It holds no payload |
+| R19 | Writes to reserved ids | A write to a constant, to a read-only variable or to an id that names nothing is dropped; an id that names nothing reads 0 | Such an id cannot hold a value |
 | R22 | A keystroke unit with a modifier byte of `E8` or above | There is none: such a unit is an instruction word | The classification of a unit comes first |
-| R26 | The gap before a key goes down | The release of every keystroke starts a gap of `CONFIG_PNP_VM_KEY_GAP_MS`. The gap starts with the last report of the step. A keystroke waits for the end of the gap before it does anything else. One whose operands run past the end of the image does not wait: the payload ends at once (R12) | A host sees each released key up for at least the gap |
+| R26 | The gap before a key goes down | The release of every keystroke starts a gap of `CONFIG_PNP_VM_KEY_GAP_MS`. The gap starts with the last report of the step. A keystroke waits for the end of the gap before it does anything else and reads its operand after the gap. One whose operands run past the end of the image does not wait: the payload ends at once (R12) | A host sees each released key up for at least the gap |
+| R28 | A random value that nobody supplies | The instruction is not executed; the payload ends as unsupported, and every key and modifier is let go | A draw that reads 0 would type the wrong key or wait the wrong time, and nothing would show it. The application of the product supplies every draw; the rule covers a caller that does not |
 | R29 | An attack mode statement that no compiler writes | A unit that is no part of it is passed over | The statement must still frame |
 | R31 | The order of the keys and the modifiers | A keystroke whose key goes down together with modifiers sends two reports: the modifiers, then the key as well. Its release sends two: without the key, then without the modifiers. A keystroke without modifiers and a keystroke of modifiers alone send one report each way. Both reports of a pair come from one step | The reference implementation sends an uppercase letter as four reports: the shift, the shift with the letter, the shift, and an empty one |
 

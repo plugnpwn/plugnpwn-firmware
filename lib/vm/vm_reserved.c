@@ -70,6 +70,23 @@ static const struct vm_reserved vm_reserved[PNP_VM_RESERVED_COUNT] = {
 	{0xFF, VM_READ_ONLY | VM_DRAWN, 0U}, /* $_RANDOM_LETTER_KEYCODE */
 };
 
+/* The constants: ids on the reserved page with a fixed value. */
+struct vm_constant {
+	uint8_t low;
+	uint8_t value;
+};
+
+static const struct vm_constant vm_constants[] = {
+	{0x67, 0U}, /* FALSE */
+	{0x68, 1U}, /* TRUE */
+	{0x69, 1U}, /* WINDOWS */
+	{0x70, 2U}, /* MACOS */
+	{0x71, 3U}, /* LINUX */
+	{0x72, 4U}, /* ANDROID */
+	{0x73, 5U}, /* IOS */
+	{0x74, 6U}, /* CHROMEOS */
+};
+
 /* The index of a reserved variable, or a negative number for any other id. */
 static int vm_reserved_find(uint16_t id)
 {
@@ -90,6 +107,98 @@ void vm_reserved_init(struct pnp_vm *vm)
 {
 	for (int i = 0; i < PNP_VM_RESERVED_COUNT; i++) {
 		vm->reserved[i] = vm_reserved[i].initial;
+	}
+}
+
+uint16_t vm_reserved_read(struct pnp_vm *vm, uint16_t id)
+{
+	uint16_t value;
+	int i;
+
+	for (size_t c = 0U; c < VM_ARRAY_SIZE(vm_constants); c++) {
+		if (id == (uint16_t)((VM_RESERVED_PAGE << 8) | vm_constants[c].low)) {
+			return vm_constants[c].value;
+		}
+	}
+
+	i = vm_reserved_find(id);
+	if (i < 0) {
+		/* An id that names nothing reads as zero. */
+		return 0U;
+	}
+
+	if (vm->port != NULL && vm->port->reserved_get != NULL &&
+	    vm->port->reserved_get(vm->ctx, id, &value)) {
+		return value;
+	}
+
+	if ((vm_reserved[i].flags & VM_DRAWN) != 0U) {
+		/* Nobody draws the value: the instruction cannot run. */
+		vm->unsupported = true;
+		return 0U;
+	}
+
+	return vm->reserved[i];
+}
+
+void vm_reserved_write(struct pnp_vm *vm, uint16_t id, uint16_t value)
+{
+	int i = vm_reserved_find(id);
+
+	/* A write to a constant, to a read-only variable or to no variable is dropped. */
+	if (i < 0 || (vm_reserved[i].flags & VM_READ_ONLY) != 0U) {
+		return;
+	}
+
+	vm->reserved[i] = value;
+
+	if (vm->port != NULL && vm->port->reserved_set != NULL) {
+		vm->port->reserved_set(vm->ctx, id, value);
+	}
+}
+
+/* Whether the operand slot at a unit names a reserved id and not a register. */
+static bool vm_slot_is_reserved(const struct pnp_vm *vm, uint32_t at)
+{
+	return vm_second(vm, at) == VM_RESERVED_PAGE && vm_first(vm, at) >= VM_RESERVED_MIN;
+}
+
+/* The register that the operand slot at a unit names; 0 when it names none. */
+static uint32_t vm_slot_register(const struct pnp_vm *vm, uint32_t at)
+{
+	/* A register index is big-endian. Register k is unit k of the image. */
+	uint32_t index = ((uint32_t)vm_first(vm, at) << 8) | vm_second(vm, at);
+
+	return (index <= vm->registers) ? index : 0U;
+}
+
+uint16_t vm_slot_read(struct pnp_vm *vm, uint32_t at)
+{
+	uint32_t index;
+
+	if (vm_slot_is_reserved(vm, at)) {
+		return vm_reserved_read(vm, vm_word(vm, at));
+	}
+
+	index = vm_slot_register(vm, at);
+
+	/* A slot that names no register of the pool reads as zero. */
+	return (index != 0U) ? vm_word(vm, index) : 0U;
+}
+
+void vm_slot_write(struct pnp_vm *vm, uint32_t at, uint16_t value)
+{
+	uint32_t index;
+
+	if (vm_slot_is_reserved(vm, at)) {
+		vm_reserved_write(vm, vm_word(vm, at), value);
+		return;
+	}
+
+	index = vm_slot_register(vm, at);
+	if (index != 0U) {
+		vm->image[2U * index] = (uint8_t)value;
+		vm->image[2U * index + 1U] = (uint8_t)(value >> 8);
 	}
 }
 

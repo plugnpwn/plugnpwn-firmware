@@ -1012,6 +1012,31 @@ WRONG = (
         ),
         "2 reports, expected 3",
     ),
+    # Assignments: the jitter maximum, 20 at first, becomes TRUE.
+    (
+        wrong("write-value-low", "e801 a342 6842 0000", writes=["42a3 2"]),
+        "write 0: 42a3 = 1, expected 42a3 = 2",
+    ),
+    (
+        wrong("write-value-high", "e801 a342 6842 0000", writes=["42a3 0"]),
+        "write 0: 42a3 = 1, expected 42a3 = 0",
+    ),
+    (
+        wrong("write-id-low", "e801 a342 6842 0000", writes=["42a4 1"]),
+        "write 0: 42a3 = 1, expected 42a4 = 1",
+    ),
+    (
+        wrong("write-id-high", "e801 a342 6842 0000", writes=["42a2 1"]),
+        "write 0: 42a3 = 1, expected 42a2 = 1",
+    ),
+    (
+        wrong("write-unexpected", "e801 a342 6842 0000", writes=[]),
+        "write 0: 42a3 = 1, none expected",
+    ),
+    (
+        wrong("reserved-unlisted", "e801 a342 6842 0000", reserved={}),
+        "reserved variable 42a3: 1, expected 14",
+    ),
 )
 
 
@@ -1444,6 +1469,15 @@ class TraceTest(unittest.TestCase):
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         self.assertEqual(traces(result.stdout)[1], ["# two", "E refused none 0 0", "."])
 
+    def test_every_run_starts_from_the_image_as_read(self) -> None:
+        # The payload adds 1 to its register: a run of the image as the run
+        # before it left it would end with 2 there.
+        result = self.trace("job again\nimage e8e80000e8e8e801000100016842e802\nrun\nrun\n")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        first, again = traces(result.stdout)
+        self.assertEqual(again, first)
+        self.assertEqual(what_a_trace_says(first)["registers"], (1,))
+
     def test_step_limit(self) -> None:
         # Three units that are no instruction: the payload ends at the fourth step.
         result = self.trace(
@@ -1462,6 +1496,14 @@ class TraceTest(unittest.TestCase):
         # often the id comes, and more often than a job holds inputs.
         result = self.trace("job input\nimage ffff\n" + "input 42a3 1\n" * 100 + "run\n")
         self.assertEqual((result.returncode, result.stderr), (0, ""))
+        # The register takes the jitter maximum, which the caller supplies.
+        image = "image e8e80000e8e8e8010001a3420000\n"
+        twice = self.trace(f"job input\n{image}input 42a3 1\ninput 42a3 2\nrun\n")
+        once = self.trace(f"job input\n{image}input 42a3 2\nrun\n")
+        self.assertEqual((twice.returncode, twice.stderr), (0, ""))
+        self.assertEqual(twice.stdout, once.stdout)
+        said = what_a_trace_says(traces(once.stdout)[0])
+        self.assertEqual((said["end"], said["fault"], said["registers"]), ("done", "none", (2,)))
 
     def test_lines_that_are_refused(self) -> None:
         # The lines after it are still read; the job keeps its limits and its

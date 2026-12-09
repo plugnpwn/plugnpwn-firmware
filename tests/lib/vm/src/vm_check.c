@@ -1184,11 +1184,89 @@ static bool vm_check_pairs(char message[VM_CHECK_MESSAGE_SIZE])
 			       "the release of H is not two reports in one step");
 }
 
+/* The kept values of the reserved variables can be read from outside. */
+static bool vm_check_kept(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	/* A pool with one register that holds 5, and its copy to the jitter maximum. */
+	uint8_t image[] = {0xE8, 0xE8, 0x05, 0x00, 0xE8, 0xE8, 0xE8,
+			   0x01, 0xA3, 0x42, 0x00, 0x01, 0x00, 0x00};
+
+	return vm_check_expect(message, pnp_vm_init(vm, NULL, NULL, image, sizeof(image)) == 0,
+			       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message, pnp_vm_start(vm) == 3U,
+			       "an image does not start after its pool") &&
+	       vm_check_expect(message, pnp_vm_reserved(vm, PNP_VM_ID_JITTER_MAX) == 20U,
+			       "the jitter maximum does not start at 20") &&
+	       vm_check_expect(message, pnp_vm_reserved(vm, PNP_VM_ID_BUTTON_ENABLED) == 1U,
+			       "the button does not start enabled") &&
+	       /* An id that names nothing, a constant, and a variable's low byte on other pages. */
+	       vm_check_expect(message,
+			       pnp_vm_reserved(vm, 0x4275U) == 0U &&
+				       pnp_vm_reserved(vm, 0x4268U) == 0U &&
+				       pnp_vm_reserved(vm, 0x00A3U) == 0U &&
+				       pnp_vm_reserved(vm, 0x43A3U) == 0U,
+			       "an id that is no reserved variable has a value") &&
+	       vm_check_expect(message, pnp_vm_step(vm, 0) == PNP_VM_RUNNING,
+			       "an assignment does not run") &&
+	       vm_check_expect(message, pnp_vm_reserved(vm, PNP_VM_ID_JITTER_MAX) == 5U,
+			       "a write to a reserved variable is not kept");
+}
+
+struct vm_check_reads {
+	uint32_t count;
+};
+
+/* Supplies 5 at the first read, 6 at the second and so on. */
+static bool vm_check_count_read(void *ctx, uint16_t id, uint16_t *value)
+{
+	struct vm_check_reads *reads = ctx;
+
+	(void)id;
+	reads->count++;
+	*value = (uint16_t)(4U + reads->count);
+
+	return true;
+}
+
+static const struct pnp_vm_port vm_check_reading_port = {
+	.reserved_get = vm_check_count_read,
+};
+
+/* The caller is asked at every read of a reserved variable, also within one instruction. */
+static bool vm_check_reads(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_reads reads = {0};
+	/*
+	 * A pool of two registers. The first becomes the sum of two reads of the
+	 * random number, the second a third read.
+	 */
+	uint8_t image[] = {0xE8, 0xE8, 0x00, 0x00, 0x00, 0x00, 0xE8, 0xE8, 0xE8,
+			   0x01, 0x00, 0x01, 0xA8, 0x42, 0xA8, 0x42, 0xE8, 0x02,
+			   0xE8, 0x01, 0x00, 0x02, 0xA8, 0x42, 0x00, 0x00};
+
+	return vm_check_expect(
+		       message,
+		       pnp_vm_init(vm, &vm_check_reading_port, &reads, image, sizeof(image)) == 0,
+		       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 0) == PNP_VM_RUNNING &&
+				       pnp_vm_step(vm, 0) == PNP_VM_RUNNING,
+			       "an assignment does not run") &&
+	       vm_check_expect(message, reads.count == 3U,
+			       "the caller is not asked at every read of a reserved variable") &&
+	       vm_check_expect(message,
+			       image[2] == 11U && image[3] == 0U && image[4] == 7U &&
+				       image[5] == 0U,
+			       "a read does not take the value that the caller supplies");
+}
+
 bool vm_check_interface(char message[VM_CHECK_MESSAGE_SIZE])
 {
 	message[0] = '\0';
 
 	return vm_check_arguments(message) && vm_check_mode_first(message) &&
 	       vm_check_deadlines(message) && vm_check_delay(message) && vm_check_clock(message) &&
-	       vm_check_pairs(message);
+	       vm_check_pairs(message) && vm_check_kept(message) && vm_check_reads(message);
 }

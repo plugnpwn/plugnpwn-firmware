@@ -74,8 +74,9 @@ enum vm_kind {
 /* The word of the register pool's bracket. */
 #define VM_WORD_POOL VM_WORD(0xE8, 0xE8)
 
-/* The high byte of the id of a reserved variable. */
+/* The second byte of an operand slot that names a reserved id, and its lowest first byte. */
 #define VM_RESERVED_PAGE 0x42U
+#define VM_RESERVED_MIN  0x67U
 
 static inline uint8_t vm_first(const struct pnp_vm *vm, uint32_t at)
 {
@@ -98,6 +99,10 @@ uint32_t vm_width(const struct pnp_vm *vm, uint32_t at, enum vm_kind kind);
 
 /* vm_reserved.c */
 void vm_reserved_init(struct pnp_vm *vm);
+uint16_t vm_reserved_read(struct pnp_vm *vm, uint16_t id);
+void vm_reserved_write(struct pnp_vm *vm, uint16_t id, uint16_t value);
+uint16_t vm_slot_read(struct pnp_vm *vm, uint32_t at);
+void vm_slot_write(struct pnp_vm *vm, uint32_t at, uint16_t value);
 
 /* vm_kbd.c */
 void vm_kbd_report(struct pnp_vm *vm, uint8_t usage, uint8_t modifiers);

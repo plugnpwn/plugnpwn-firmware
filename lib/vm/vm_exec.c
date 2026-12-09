@@ -23,6 +23,26 @@ enum vm_state {
 	VM_ENDED,
 };
 
+/* The words of the operators of an assignment. */
+#define VM_OP_ADD           VM_WORD(0xE8, 0x02)
+#define VM_OP_SUBTRACT      VM_WORD(0xE8, 0x03)
+#define VM_OP_MULTIPLY      VM_WORD(0xE8, 0x04)
+#define VM_OP_DIVIDE        VM_WORD(0xE8, 0x05)
+#define VM_OP_EQUAL         VM_WORD(0xE8, 0x06)
+#define VM_OP_NOT_EQUAL     VM_WORD(0xE8, 0x07)
+#define VM_OP_LESS          VM_WORD(0xE8, 0x08)
+#define VM_OP_GREATER       VM_WORD(0xE8, 0x09)
+#define VM_OP_BIT_AND       VM_WORD(0xE8, 0x0A)
+#define VM_OP_BIT_OR        VM_WORD(0xE8, 0x0B)
+#define VM_OP_SHIFT_RIGHT   VM_WORD(0xE8, 0x0C)
+#define VM_OP_SHIFT_LEFT    VM_WORD(0xE8, 0x0D)
+#define VM_OP_MODULO        VM_WORD(0xE8, 0x0E)
+#define VM_OP_POWER         VM_WORD(0x0F, 0xE8)
+#define VM_OP_LESS_EQUAL    VM_WORD(0xE8, 0xA8)
+#define VM_OP_GREATER_EQUAL VM_WORD(0xE8, 0xA9)
+#define VM_OP_AND           VM_WORD(0xE8, 0xAA)
+#define VM_OP_OR            VM_WORD(0xE8, 0xBB)
+
 /* The highest modifier byte that a unit 00 nn can carry as a keystroke. */
 #define VM_SHORT_MODIFIERS_MAX 0x0FU
 
@@ -50,6 +70,74 @@ static enum pnp_vm_status vm_end(struct pnp_vm *vm, enum pnp_vm_fault fault, boo
 	return PNP_VM_DONE;
 }
 
+static uint16_t vm_power(uint16_t base, uint16_t exponent)
+{
+	uint32_t result = 1U;
+	uint32_t square = base;
+
+	/* By repeated squaring, modulo 65,536. */
+	for (uint32_t left = exponent; left != 0U; left >>= 1) {
+		if ((left & 1U) != 0U) {
+			result = (result * square) & 0xFFFFU;
+		}
+
+		square = (square * square) & 0xFFFFU;
+	}
+
+	return (uint16_t)result;
+}
+
+/* Values are 16 bits wide and wrap. A word that is no operator copies the left value. */
+static uint16_t vm_operate(uint16_t operator, uint16_t left, uint16_t right)
+{
+	uint32_t a = left;
+	uint32_t b = right;
+
+	switch (operator) {
+	case VM_OP_ADD:
+		return (uint16_t)(a + b);
+	case VM_OP_SUBTRACT:
+		return (uint16_t)(a - b);
+	case VM_OP_MULTIPLY:
+		return (uint16_t)(a * b);
+	case VM_OP_DIVIDE:
+		/* A zero divisor gives zero. */
+		return (uint16_t)((b != 0U) ? (a / b) : 0U);
+	case VM_OP_MODULO:
+		/* A zero divisor gives the left value. */
+		return (uint16_t)((b != 0U) ? (a % b) : a);
+	case VM_OP_POWER:
+		return vm_power(left, right);
+	case VM_OP_EQUAL:
+		return (a == b) ? 1U : 0U;
+	case VM_OP_NOT_EQUAL:
+		return (a != b) ? 1U : 0U;
+	case VM_OP_LESS:
+		return (a < b) ? 1U : 0U;
+	case VM_OP_GREATER:
+		return (a > b) ? 1U : 0U;
+	case VM_OP_LESS_EQUAL:
+		return (a <= b) ? 1U : 0U;
+	case VM_OP_GREATER_EQUAL:
+		return (a >= b) ? 1U : 0U;
+	case VM_OP_AND:
+		return (a != 0U && b != 0U) ? 1U : 0U;
+	case VM_OP_OR:
+		return (a != 0U || b != 0U) ? 1U : 0U;
+	case VM_OP_BIT_AND:
+		return (uint16_t)(a & b);
+	case VM_OP_BIT_OR:
+		return (uint16_t)(a | b);
+	case VM_OP_SHIFT_RIGHT:
+		/* A shift by the width of a value or more gives zero. */
+		return (uint16_t)((b < 16U) ? (a >> b) : 0U);
+	case VM_OP_SHIFT_LEFT:
+		return (uint16_t)((b < 16U) ? (a << b) : 0U);
+	default:
+		return left;
+	}
+}
+
 /* Whether the unit 00 nn at a boundary is a keystroke of modifiers alone. */
 static bool vm_short_is_stroke(const struct pnp_vm *vm, uint32_t at)
 {
@@ -64,6 +152,7 @@ static bool vm_presses(const struct pnp_vm *vm, uint32_t at, enum vm_kind kind)
 	switch (kind) {
 	case VM_KEY:
 	case VM_INJECT:
+	case VM_INJECT_VAR:
 		return true;
 	case VM_SHORT:
 		return vm_short_is_stroke(vm, at);
@@ -125,6 +214,7 @@ static enum pnp_vm_status vm_execute(struct pnp_vm *vm, int64_t now)
 	uint32_t at = vm->pc;
 	enum vm_kind kind = vm_classify(vm, at);
 	uint32_t width = vm_width(vm, at, kind);
+	uint16_t value;
 
 	if (width == 0U) {
 		return vm_end(vm, PNP_VM_FAULT_TRUNCATED, false);
@@ -137,6 +227,7 @@ static enum pnp_vm_status vm_execute(struct pnp_vm *vm, int64_t now)
 	}
 
 	vm_trace(vm, PNP_VM_TRACE_INSTRUCTION, at, vm_word(vm, at));
+	vm->unsupported = false;
 	vm->pc = at + width;
 
 	switch (kind) {
@@ -152,11 +243,38 @@ static enum pnp_vm_status vm_execute(struct pnp_vm *vm, int64_t now)
 		/* Two words, the high one first; the high word counts 65,535 ms. */
 		return vm_delay(vm, now, at,
 				(uint32_t)vm_word(vm, at + 1U) * 65535U + vm_word(vm, at + 2U));
+	case VM_DELAY_VAR:
+		value = vm_slot_read(vm, at + 1U);
+		if (vm->unsupported) {
+			break;
+		}
+
+		return vm_delay(vm, now, at, value);
 	case VM_FLAG:
 		vm->flag = true;
 		return PNP_VM_RUNNING;
 	case VM_INJECT:
 		return vm_stroke(vm, now, at, vm_first(vm, at + 1U), vm_second(vm, at + 1U));
+	case VM_INJECT_VAR:
+		/* The low byte of the value is the usage, the high byte the modifiers. */
+		value = vm_slot_read(vm, at + 1U);
+		if (vm->unsupported) {
+			break;
+		}
+
+		return vm_stroke(vm, now, at, (uint8_t)value, (uint8_t)(value >> 8));
+	case VM_ASSIGN:
+		value = vm_slot_read(vm, at + 2U);
+		if (width == 5U) {
+			value = vm_operate(vm_word(vm, at + 4U), value, vm_slot_read(vm, at + 3U));
+		}
+
+		if (vm->unsupported) {
+			break;
+		}
+
+		vm_slot_write(vm, at + 1U, value);
+		return PNP_VM_RUNNING;
 	case VM_UNKNOWN:
 		/* Nothing to do here: the unit is passed over. */
 		return PNP_VM_RUNNING;

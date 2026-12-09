@@ -10,7 +10,7 @@ manifest:
   projects:
     - name: zephyr
       remote: plugnpwn
-      revision: 703cc753df4e4e1a6a7c000a38f7443a7454229c # plugnpwn-v4.5-1
+      revision: 5102cbf172d5b633b8747a757ec64fc71197dd69 # plugnpwn-v4.5-2
       import:
         # By using name-allowlist we can clone only the modules that are
         # strictly needed by the application.

@@ -5,8 +5,9 @@
 
 /*
  * Runs PnP Script images on the virtual machine and compares what the machine
- * does with what a test vector expects. The cases are C tables that
- * scripts/vm_vectors.py writes from the vector files.
+ * does with what a test vector expects. Plain C: the test suite and the host
+ * program use the same file. The cases are C tables that scripts/vm_vectors.py
+ * writes from the vector files.
  */
 
 #ifndef PLUGNPWN_TESTS_LIB_VM_VM_CHECK_H_

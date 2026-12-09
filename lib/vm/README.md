@@ -23,8 +23,8 @@ Not built yet: the execution of the button handler, the draw of random values, a
 instructions that need the device: the waits, the commands for the lock-key state, hiding
 and restoring the payload, saving and restoring the attack mode.
 
-The machine has run in QEMU, against the test vectors below. It has not run on the device,
-and the application under `app/` does not use it yet.
+The machine has run on a host and in QEMU, against the test vectors below. It has not run
+on the device, and the application under `app/` does not use it yet.
 
 ## Using it
 
@@ -128,13 +128,21 @@ format. There is one file per group of instructions.
 One comparison in C, [`tests/lib/vm/src/vm_check.c`](../../tests/lib/vm/src/vm_check.c),
 runs a case with a virtual clock and compares what the case states: the keyboard reports
 with their times, the calls to the caller and the state at the end. The same file checks
-the interface directly, without a vector. A ztest suite uses it:
+the interface directly, without a vector. Two programs use it:
 
 ```sh
+python3 scripts/vm_vectors.py run --sanitize
 west twister -T tests/lib/vm --integration
 ```
 
-It builds the cases into the suite and runs it in QEMU. It builds the suite twice more, once
-with another call depth and other key times and once with the most call frames that the
-option allows: there only the checks of the interface run, since a vector may depend on the
+The first builds the machine with the C compiler of the host, without Zephyr, and runs
+every case with the address and undefined-behaviour sanitisers. It stops a run that has not
+ended after 300 seconds, or after the seconds that `--timeout` gives. The second builds the
+same cases into a ztest suite and runs it in QEMU. It builds the suite twice more, once with
+another call depth and other key times and once with the most call frames that the option
+allows: there only the checks of the interface run, since a vector may depend on the
 defaults.
+
+With `--build-dir <directory>` the host program stays in that directory; `vm_host trace`
+then prints, step by step, what the machine does with an image
+([`tests/host/vm/trace.c`](../../tests/host/vm/trace.c) describes its input).

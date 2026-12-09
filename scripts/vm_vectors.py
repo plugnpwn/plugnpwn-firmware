@@ -1,12 +1,12 @@
 # Copyright (c) 2026 Anastasios Kaltakis
 # SPDX-License-Identifier: Apache-2.0
 
-"""Turn the test vectors of the PnP Script virtual machine into C tables.
+"""Turn the test vectors of the PnP Script virtual machine into C tables, and run them.
 
 A vector is an image with what the machine must do with it. The vectors are
-in JSON files under ``tests/vectors/vm``, many to a file; the test suite
-compares the machine with them through the tables that this script writes
-(``tests/lib/vm/src/vm_check.h`` declares the tables).
+in JSON files under ``tests/vectors/vm``, many to a file; the test suite and
+the host program compare the machine with them through the tables that this
+script writes (``tests/lib/vm/src/vm_check.h`` declares the tables).
 
 A vector file::
 
@@ -102,24 +102,69 @@ not compared:
 Usage::
 
     python3 scripts/vm_vectors.py generate --output <file.c> <vectors.json>...
+    python3 scripts/vm_vectors.py run [--cc <compiler>] [--sanitize]
+                                      [--build-dir <directory>]
+                                      [--timeout <seconds>] [<vectors.json>...]
 
-The exit status is 0 when the tables were written, and 2 on a usage error, on
-a vector file that cannot be read or is not well formed and on tables that
-cannot be written; the message about a vector file names the file and, when
-the fault lies in a case, the case.
+``generate`` writes the tables. ``run`` builds the machine, the comparison and
+the tables with the C compiler of the host, without Zephyr, and runs every
+case: the program is ``tests/host/vm``. Without a vector file it takes all of
+``tests/vectors/vm``. The compiler is the one that ``--cc`` names, else the
+one in the environment variable ``CC``, else ``cc``; it may come with
+arguments, as in ``ccache gcc``. ``--sanitize`` adds the address and
+undefined-behaviour sanitisers. The program stays in the build directory when
+``--build-dir`` names one. A program that has not ended after the seconds of
+``--timeout``, a whole number from 1 to 86400 and 300 unless given, is
+stopped.
+
+The exit status is 0 when the tables were written or every case passed; 1
+when the program could not be built or started, did not end in time, was
+stopped by a signal or failed a case; and 2 on a usage error, on a vector
+file that cannot be read or is not well formed, on tables that cannot be
+written to ``--output`` and when there is no case to run. The message about
+a vector file names the file and, when the fault lies in a case, the case.
 """
 
 import argparse
 import dataclasses
 import itertools
 import json
+import os
 import re
+import shlex
+import subprocess
 import sys
+import tempfile
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 PROG = "vm_vectors.py"
+
+# The top of the repository, and what the host program is built from.
+ROOT = Path(__file__).resolve().parent.parent
+VECTORS = ROOT / "tests" / "vectors" / "vm"
+HOST_SOURCES = ("lib/vm/*.c", "tests/lib/vm/src/vm_check.c", "tests/host/vm/*.c")
+HOST_INCLUDES = ("include", "tests/lib/vm/src")
+HOST_FLAGS = (
+    "-std=c11",
+    "-Wall",
+    "-Wextra",
+    "-Wpedantic",
+    "-Wshadow",
+    "-Wconversion",
+    "-Wno-sign-conversion",
+    "-Werror",
+    # No common symbols: the address sanitiser does not guard one.
+    "-fno-common",
+    "-O1",
+    "-g",
+)
+SANITIZE_FLAGS = ("-fsanitize=address,undefined", "-fno-sanitize-recover=undefined")
+# The most seconds that the host program may take, and the most that --timeout
+# takes: a day.
+DEFAULT_TIMEOUT = 300
+TIMEOUT_MAX = 86400
 
 DEFAULT_STEPS = 200000
 REPORT_SIZE = 8
@@ -675,10 +720,94 @@ def generate(cases: Sequence[Case]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def compiler_command(text: str) -> list[str]:
+    """The words of a compiler as it is named: a program, and the arguments it comes with."""
+    try:
+        words = shlex.split(text)
+    except ValueError as error:
+        raise VectorError(f"the compiler {text!r}: {error}") from error
+    if not words:
+        raise VectorError(f"the compiler {text!r}: no program")
+    return words
+
+
+def host_command(compiler: Sequence[str], sanitize: bool, tables: Path, program: Path) -> list[str]:
+    """The command that builds the host program with the tables of some cases."""
+    sources = [str(source) for pattern in HOST_SOURCES for source in sorted(ROOT.glob(pattern))]
+    return [
+        *compiler,
+        *HOST_FLAGS,
+        *(SANITIZE_FLAGS if sanitize else ()),
+        *(f"-I{ROOT / directory}" for directory in HOST_INCLUDES),
+        *sources,
+        str(tables),
+        "-o",
+        str(program),
+    ]
+
+
+def run(
+    cases: Sequence[Case], compiler: Sequence[str], sanitize: bool, directory: Path, seconds: int
+) -> int:
+    """Build the host program in a directory and run it; its exit status says how it went."""
+    tables = directory / "vm_cases.c"
+    program = directory / "vm_host"
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        tables.write_text(generate(cases), encoding="utf-8")
+    except OSError as error:
+        print(f"{PROG}: cannot write the tables of the host program: {error}", file=sys.stderr)
+        return 1
+    try:
+        built = subprocess.run(host_command(compiler, sanitize, tables, program), check=False)
+    except OSError as error:
+        print(f"{PROG}: cannot run the compiler {compiler[0]!r}: {error}", file=sys.stderr)
+        return 1
+    if built.returncode != 0:
+        print(f"{PROG}: the host program was not built", file=sys.stderr)
+        return 1
+    try:
+        # By its whole path: a name without a directory is looked for elsewhere.
+        ended = subprocess.run([str(program.resolve())], check=False, timeout=seconds)
+    except subprocess.TimeoutExpired:
+        print(
+            f"{PROG}: the host program did not end within the limit of {seconds} s",
+            file=sys.stderr,
+        )
+        return 1
+    except OSError as error:
+        print(f"{PROG}: cannot run the host program: {error}", file=sys.stderr)
+        return 1
+    if ended.returncode < 0:
+        # The program says nothing of its own then.
+        print(
+            f"{PROG}: the host program was stopped by signal {-ended.returncode}",
+            file=sys.stderr,
+        )
+    return 0 if ended.returncode == 0 else 1
+
+
+def _seconds(text: str) -> int:
+    """The time limit of the command line: ASCII digits, and no more than a day."""
+    digits = text.lstrip("0")
+    if (
+        not text.isascii()
+        or not text.isdigit()
+        or not digits
+        or len(digits) > len(str(TIMEOUT_MAX))
+        or int(digits) > TIMEOUT_MAX
+    ):
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a whole number of seconds from 1 to {TIMEOUT_MAX}"
+        )
+    return int(digits)
+
+
 def _parse_arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog=PROG,
-        description="Turn the test vectors of the PnP Script virtual machine into C tables.",
+        description="Turn the test vectors of the PnP Script virtual machine into C tables, "
+        "and run them on the host.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     generate_command = commands.add_parser(
@@ -690,6 +819,39 @@ def _parse_arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     generate_command.add_argument(
         "vectors", nargs="+", metavar="<vectors.json>", help="a vector file"
     )
+    run_command = commands.add_parser(
+        "run", help="build the machine for the host and run the cases of some vector files"
+    )
+    run_command.add_argument(
+        "--cc",
+        metavar="<compiler>",
+        help="the C compiler, with its arguments if any "
+        "(default: the environment variable CC, else cc)",
+    )
+    run_command.add_argument(
+        "--sanitize",
+        action="store_true",
+        help="build with the address and undefined-behaviour sanitisers",
+    )
+    run_command.add_argument(
+        "--build-dir",
+        metavar="<directory>",
+        help="where to build, and keep, the program (default: a temporary directory)",
+    )
+    run_command.add_argument(
+        "--timeout",
+        type=_seconds,
+        default=DEFAULT_TIMEOUT,
+        metavar="<seconds>",
+        help=f"the most seconds that the program may take, from 1 to {TIMEOUT_MAX} "
+        f"(default: {DEFAULT_TIMEOUT})",
+    )
+    run_command.add_argument(
+        "vectors",
+        nargs="*",
+        metavar="<vectors.json>",
+        help="a vector file (default: every file of tests/vectors/vm)",
+    )
     return parser.parse_args(argv)
 
 
@@ -697,12 +859,28 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run the command line and return the exit status."""
     arguments = _parse_arguments(argv)
     try:
-        cases = load(Path(path) for path in arguments.vectors)
-        Path(arguments.output).write_text(generate(cases), encoding="utf-8")
+        if arguments.command == "generate":
+            cases = load(Path(path) for path in arguments.vectors)
+            Path(arguments.output).write_text(generate(cases), encoding="utf-8")
+            return 0
+        paths = [Path(path) for path in arguments.vectors] or sorted(VECTORS.glob("*.json"))
+        cases = load(paths)
+        if not cases:
+            raise VectorError("no case to run")
+        compiler = compiler_command(arguments.cc or os.environ.get("CC") or "cc")
+        if arguments.build_dir is not None:
+            directory = Path(arguments.build_dir)
+            return run(cases, compiler, arguments.sanitize, directory, arguments.timeout)
+        try:
+            temporary = tempfile.TemporaryDirectory()
+        except OSError as error:
+            print(f"{PROG}: cannot make a directory for the host program: {error}", file=sys.stderr)
+            return 1
+        with temporary as name:
+            return run(cases, compiler, arguments.sanitize, Path(name), arguments.timeout)
     except (VectorError, OSError) as error:
         print(f"{PROG}: {error}", file=sys.stderr)
         return 2
-    return 0
 
 
 if __name__ == "__main__":

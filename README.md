@@ -72,11 +72,14 @@ west build -b custom_plank -d build/custom_plank app
 
 ```sh
 west twister -T app -T bringup -T tests --integration
+python3 scripts/vm_vectors.py run --sanitize
 ```
 
 Twister builds the application and the bring-up images for their integration platforms and
-runs the test suites under `tests/` in QEMU. CI runs the same builds and tests on every push
-and pull request.
+runs the test suites under `tests/` in QEMU. The second command builds the virtual machine
+with the C compiler of the host, without Zephyr, and runs its test vectors with the address
+and undefined-behaviour sanitisers. CI runs the same builds and tests on every push and
+pull request.
 
 ## Layout
 
@@ -90,7 +93,7 @@ and pull request.
 | `drivers/`, `dts/bindings/` | Drivers and their devicetree bindings |
 | `lib/` | Libraries: the PnP Script virtual machine |
 | `include/plugnpwn/` | Public headers of the board, drivers and libraries |
-| `tests/` | Test suites and the test vectors |
+| `tests/` | Test suites, the test vectors and the host test program |
 | `scripts/` | Host tools |
 
 ## Writing payloads

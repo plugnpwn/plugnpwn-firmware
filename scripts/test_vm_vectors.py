@@ -24,6 +24,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import vm_vectors
 from vm_vectors import Case, VectorError
@@ -858,6 +859,688 @@ class VectorFilesTest(unittest.TestCase):
                 if "ruling" in document:
                     with self.subTest(file=path.name, name=document["name"]):
                         self.assertIn(document["ruling"], rules)
+
+
+# Two cases that the machine passes, and one whose expectation is wrong. Their
+# images hold units that are no instruction: the machine passes over them.
+TWO_UNITS = {
+    "name": "frame/two-units",
+    "image": "ffff ffff",
+    "expect": {"end": "done none", "time": 0, "boundaries": [0, 1, 2]},
+}
+ODD_LENGTH = {"name": "image/odd-length", "image": "ffff ff", "expect": {"end": "refused none"}}
+WRONG_FRAME = {
+    "name": "frame/wrong-frame",
+    "image": "ffff ffff",
+    "expect": {"end": "done none", "boundaries": [0, 2]},
+}
+
+
+def wrong(name: str, image: str, **expect: Any) -> dict[str, Any]:
+    """A case that expects a clean end, with expectations added or changed."""
+    return {"name": f"wrong/{name}", "image": image, "expect": {"end": "done none", **expect}}
+
+
+# Vectors that are wrong, each with the difference that the comparison must find. A
+# comparison that lets one of them pass would let a machine that is wrong pass as well.
+WRONG = (
+    # How a run ends, the frame of an image, and what an image holds at the end.
+    (
+        wrong("end", "ffff", end="running none"),
+        "ended as done with fault none, expected running with fault none",
+    ),
+    (
+        wrong("fault", "e8e8 0000"),
+        "ended as done with fault pool, expected done with fault none",
+    ),
+    (
+        wrong("fault-missing", "ffff", end="done pool"),
+        "ended as done with fault none, expected done with fault pool",
+    ),
+    (
+        wrong("refused", "ffff ff"),
+        "ended as refused with fault none, expected done with fault none",
+    ),
+    (wrong("time-late", "ffff", time=1), "ended at 0 ms, expected 1 ms"),
+    (wrong("delay-missing", "ffff", delay_ms=1), "delays of 0 ms, expected 1 ms"),
+    (wrong("stroke-missing", "ffff", strokes=["4"]), "0 keystrokes, expected 1"),
+    (wrong("report-missing", "ffff", reports=["0 0000040000000000"]), "0 reports, expected 1"),
+    (wrong("write-missing", "ffff", writes=["4281 1"]), "0 writes, expected 1"),
+    (wrong("led-missing", "ffff", leds=[1]), "0 LED commands, expected 1"),
+    (wrong("exfil-missing", "ffff", exfil=["1"]), "0 exfiltrated values, expected 1"),
+    (
+        wrong("statement-missing", "ffff", attackmodes=["1"]),
+        "0 attack mode statements, expected 1",
+    ),
+    (
+        wrong("boundary-first", "e8e8 e8e8 ffff", boundaries=[0, 1, 2, 3]),
+        "boundary 0: unit 2, expected 0",
+    ),
+    (wrong("boundary-early", "ffff ffff", boundaries=[0, 2]), "boundary 1: unit 1, expected 2"),
+    (wrong("boundary-late", "f6e9 6842", boundaries=[0, 1, 2]), "boundary 1: unit 2, expected 1"),
+    (
+        wrong("boundary-missing", "ffff ffff", boundaries=[0, 1]),
+        "boundary 2: unit 2, none expected",
+    ),
+    (
+        wrong("boundary-beyond", "ffff", boundaries=[0, 1, 2]),
+        "the framing ends at unit 1, expected 2 next",
+    ),
+    (
+        wrong("register-count", "e8e8 0500 e8e8", registers=["5", "0"]),
+        "registers: the pool has 1, the case lists 2",
+    ),
+    (
+        wrong("register-missing", "e8e8 0500 0600 e8e8", registers=["5"]),
+        "registers: the pool has 2, the case lists 1",
+    ),
+    (
+        wrong("register-without-pool", "ffff ffff", registers=["ffff"]),
+        "registers: the pool has 0, the case lists 1",
+    ),
+    (wrong("register-low", "e8e8 0500 e8e8", registers=["4"]), "register 1: 5, expected 4"),
+    (wrong("register-high", "e8e8 0500 e8e8", registers=["6"]), "register 1: 5, expected 6"),
+    (
+        wrong("reserved-low", "ffff", reserved={"4280": "0"}),
+        "reserved variable 4280: 1, expected 0",
+    ),
+    (
+        wrong("reserved-high", "ffff", reserved={"4280": "2"}),
+        "reserved variable 4280: 1, expected 2",
+    ),
+    (
+        wrong("reserved-unknown", "ffff", reserved={"4267": "0"}),
+        "the case states 4267, which is no reserved variable",
+    ),
+    # The other ends and faults, each by its name in the message.
+    (
+        wrong("restart-missing", "ffff", end="restart none"),
+        "ended as done with fault none, expected restart with fault none",
+    ),
+    (
+        wrong("truncated-missing", "ffff", end="done truncated"),
+        "ended as done with fault none, expected done with fault truncated",
+    ),
+    (
+        wrong("block-missing", "ffff", end="done block"),
+        "ended as done with fault none, expected done with fault block",
+    ),
+    (
+        wrong("target-missing", "ffff", end="done target"),
+        "ended as done with fault none, expected done with fault target",
+    ),
+    (
+        wrong("stack-missing", "ffff", end="done stack"),
+        "ended as done with fault none, expected done with fault stack",
+    ),
+    (
+        wrong("unsupported-missing", "ffff", end="done unsupported"),
+        "ended as done with fault none, expected done with fault unsupported",
+    ),
+)
+
+
+class RunTest(ScratchTestCase):
+    """The command that builds the machine for the host and runs cases."""
+
+    # Both sanitisers, and a stop at the first undefined behaviour: without the
+    # stop the program reports the behaviour and still ends with 0.
+    SANITIZERS = ["-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"]
+
+    def run_script(
+        self, *arguments: str, directory: Path | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "run", *arguments],
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=directory,
+        )
+
+    def test_command_of_the_compiler(self) -> None:
+        tables, program = Path("tables.c"), Path("program")
+        plain = vm_vectors.host_command(["a-compiler", "--an-argument"], False, tables, program)
+        sanitized = vm_vectors.host_command(["a-compiler", "--an-argument"], True, tables, program)
+        self.assertEqual(plain[:2], ["a-compiler", "--an-argument"])
+        self.assertEqual(plain[-3:], ["tables.c", "-o", "program"])
+        for flag in (
+            "-std=c11",
+            "-Wall",
+            "-Wextra",
+            "-Wpedantic",
+            "-Wshadow",
+            "-Wconversion",
+            "-Werror",
+            "-fno-common",
+        ):
+            with self.subTest(flag=flag):
+                self.assertIn(flag, plain)
+        self.assertEqual(
+            [argument for argument in sanitized if argument not in plain], self.SANITIZERS
+        )
+        sources = [Path(argument).name for argument in plain if argument.endswith(".c")]
+        self.assertIn("vm_exec.c", sources)
+        self.assertIn("vm_check.c", sources)
+        # The test suite's own main() needs Zephyr: it is not a part of the host program.
+        self.assertEqual(sources.count("main.c"), 1)
+
+    def test_words_of_a_compiler(self) -> None:
+        self.assertEqual(vm_vectors.compiler_command("cc"), ["cc"])
+        self.assertEqual(vm_vectors.compiler_command("ccache gcc"), ["ccache", "gcc"])
+        self.assertEqual(vm_vectors.compiler_command("'/a path/cc' -O0"), ["/a path/cc", "-O0"])
+        for text in (" ", "cc '"):
+            with self.subTest(text=text), self.assertRaises(VectorError):
+                vm_vectors.compiler_command(text)
+
+    def test_cases_of_the_repository_when_no_file_is_named(self) -> None:
+        files = sorted(VECTORS.glob("*.json"))
+        self.assertTrue(files)
+        with mock.patch.object(vm_vectors, "run", return_value=0) as ran:
+            self.assertEqual(vm_vectors.main(["run"]), 0)
+        self.assertEqual(ran.call_args.args[0], vm_vectors.load(files))
+
+    @unittest.skipUnless(COMPILER, "no C compiler on this host")
+    def test_cases_that_pass(self) -> None:
+        vectors = self.write("vectors.json", vector_file(TWO_UNITS, ODD_LENGTH))
+        result = self.run_script(str(vectors))
+        self.assertEqual(
+            (result.returncode, result.stdout, result.stderr),
+            (0, "2 vectors and the interface: 0 failed\n", ""),
+        )
+
+    @unittest.skipUnless(COMPILER, "no C compiler on this host")
+    def test_case_that_fails(self) -> None:
+        vectors = self.write("vectors.json", vector_file(TWO_UNITS, WRONG_FRAME))
+        result = self.run_script(str(vectors))
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(
+            result.stdout,
+            "FAIL frame/wrong-frame: boundary 1: unit 1, expected 2\n"
+            "2 vectors and the interface: 1 failed\n",
+        )
+
+    @unittest.skipUnless(COMPILER, "no C compiler on this host")
+    def test_wrong_vectors_fail(self) -> None:
+        vectors = self.write("vectors.json", vector_file(*(document for document, _ in WRONG)))
+        # With the sanitisers: a difference takes paths that a run without one never does.
+        result = self.run_script("--sanitize", str(vectors))
+        self.assertEqual((result.returncode, result.stderr), (1, ""))
+        lines = result.stdout.splitlines()
+        for document, message in WRONG:
+            with self.subTest(name=document["name"]):
+                self.assertIn(f"FAIL {document['name']}: {message}", lines)
+        self.assertEqual(lines[-1], f"{len(WRONG)} vectors and the interface: {len(WRONG)} failed")
+        self.assertEqual(len(lines), len(WRONG) + 1)
+
+    @unittest.skipUnless(COMPILER, "no C compiler on this host")
+    def test_build_directory_of_one_dot(self) -> None:
+        vectors = self.write("vectors.json", vector_file(TWO_UNITS))
+        directory = self.scratch / "build"
+        directory.mkdir()
+        result = self.run_script("--build-dir", ".", str(vectors), directory=directory)
+        self.assertEqual(
+            (result.returncode, result.stdout, result.stderr),
+            (0, "1 vectors and the interface: 0 failed\n", ""),
+        )
+        self.assertTrue((directory / "vm_host").is_file())
+
+    @unittest.skipUnless(COMPILER, "no C compiler on this host")
+    def test_build_directory_keeps_the_program(self) -> None:
+        vectors = self.write("vectors.json", vector_file(TWO_UNITS))
+        directory = self.scratch / "build" / "host"
+        result = self.run_script("--build-dir", str(directory), str(vectors))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((directory / "vm_host").is_file())
+        self.assertEqual(
+            (directory / "vm_cases.c").read_text(encoding="utf-8"),
+            vm_vectors.generate(parse(TWO_UNITS)),
+        )
+
+    def test_directory_that_cannot_be_made(self) -> None:
+        vectors = self.write("vectors.json", vector_file(TWO_UNITS))
+        # A build directory below a file, and one that is a file: not even a user
+        # who may write anywhere can make them.
+        for directory in (vectors / "build", vectors):
+            with self.subTest(directory=directory):
+                result = self.run_script("--build-dir", str(directory), str(vectors))
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+                self.assertTrue(
+                    result.stderr.startswith(
+                        "vm_vectors.py: cannot write the tables of the host program: "
+                    ),
+                    result.stderr,
+                )
+        # No temporary directory.
+        errors = io.StringIO()
+        with (
+            mock.patch.object(
+                vm_vectors.tempfile, "TemporaryDirectory", side_effect=OSError("no room")
+            ),
+            contextlib.redirect_stderr(errors),
+        ):
+            self.assertEqual(vm_vectors.main(["run", str(vectors)]), 1)
+        self.assertEqual(
+            errors.getvalue(),
+            "vm_vectors.py: cannot make a directory for the host program: no room\n",
+        )
+
+    def test_compiler_that_is_not_there(self) -> None:
+        vectors = self.write("vectors.json", vector_file(TWO_UNITS))
+        compiler = self.scratch / "no-compiler"
+        result = self.run_script("--cc", str(compiler), str(vectors))
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn(f"vm_vectors.py: cannot run the compiler '{compiler}'", result.stderr)
+
+    def test_compiler_of_the_environment(self) -> None:
+        vectors = self.write("vectors.json", vector_file(TWO_UNITS))
+        compiler = self.scratch / "no-compiler"
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "run", str(vectors)],
+            env={**os.environ, "CC": str(compiler)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"vm_vectors.py: cannot run the compiler '{compiler}'", result.stderr)
+
+    def test_compiler_that_fails(self) -> None:
+        vectors = self.write("vectors.json", vector_file(TWO_UNITS))
+        compiler = self.write("refuse", "#!/bin/sh\nexit 1\n")
+        compiler.chmod(0o755)
+        result = self.run_script("--cc", str(compiler), str(vectors))
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertEqual(result.stderr, "vm_vectors.py: the host program was not built\n")
+
+    def test_compiler_with_an_argument(self) -> None:
+        vectors = self.write("vectors.json", vector_file(TWO_UNITS))
+        # A compiler that notes its first argument and builds nothing.
+        compiler = self.write("note", '#!/bin/sh\nprintf "%s" "$1" > "$0.first"\nexit 1\n')
+        compiler.chmod(0o755)
+        result = self.run_script("--cc", f"{compiler} --an-argument", str(vectors))
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual((self.scratch / "note.first").read_text(encoding="utf-8"), "--an-argument")
+
+    def test_compiler_of_the_environment_with_an_argument(self) -> None:
+        vectors = self.write("vectors.json", vector_file(TWO_UNITS))
+        # A compiler that notes its first argument and builds nothing.
+        compiler = self.write("note", '#!/bin/sh\nprintf "%s" "$1" > "$0.first"\nexit 1\n')
+        compiler.chmod(0o755)
+        environment = {**os.environ, "CC": f"{compiler} --of-the-environment"}
+        # The compiler of --cc comes before the one of the environment.
+        for options, first in (
+            ((), "--of-the-environment"),
+            (("--cc", f"{compiler} --of-the-option"), "--of-the-option"),
+        ):
+            with self.subTest(options=options):
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPT), "run", *options, str(vectors)],
+                    env=environment,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual((self.scratch / "note.first").read_text(encoding="utf-8"), first)
+
+    def test_sanitisers_reach_the_compiler(self) -> None:
+        vectors = self.write("vectors.json", vector_file(TWO_UNITS))
+        # A compiler that notes its arguments, one to a line, and builds nothing.
+        compiler = self.write("note", '#!/bin/sh\nprintf "%s\\n" "$@" > "$0.arguments"\nexit 1\n')
+        compiler.chmod(0o755)
+        for options, sanitizers in (((), []), (("--sanitize",), self.SANITIZERS)):
+            # In a temporary directory, and in a build directory.
+            for directory in ((), ("--build-dir", str(self.scratch / "build"))):
+                with self.subTest(options=options, directory=directory):
+                    result = self.run_script(
+                        "--cc", str(compiler), *options, *directory, str(vectors)
+                    )
+                    self.assertEqual(result.returncode, 1)
+                    noted = (self.scratch / "note.arguments").read_text(encoding="utf-8")
+                    self.assertEqual(
+                        [argument for argument in noted.splitlines() if "sanitize" in argument],
+                        sanitizers,
+                    )
+
+    def test_program_that_cannot_be_started(self) -> None:
+        vectors = self.write("vectors.json", vector_file(TWO_UNITS))
+        for name, writes in (
+            # A compiler that writes no program, and one that writes a file that
+            # cannot be run.
+            ("nothing", ""),
+            ("unrunnable", 'while [ "$1" != "-o" ]; do shift; done\nprintf "" > "$2"\n'),
+        ):
+            with self.subTest(name=name):
+                compiler = self.write(name, f"#!/bin/sh\n{writes}exit 0\n")
+                compiler.chmod(0o755)
+                result = self.run_script("--cc", str(compiler), str(vectors))
+                self.assertEqual((result.returncode, result.stdout), (1, ""))
+                self.assertTrue(
+                    result.stderr.startswith("vm_vectors.py: cannot run the host program: "),
+                    result.stderr,
+                )
+
+    def test_program_that_is_stopped(self) -> None:
+        vectors = self.write("vectors.json", vector_file(TWO_UNITS))
+        # A compiler whose program stops itself with a signal.
+        compiler = self.write(
+            "stopper",
+            '#!/bin/sh\nwhile [ "$1" != "-o" ]; do shift; done\n'
+            "printf '#!/bin/sh\\nkill -SEGV $$\\n' > \"$2\"\nchmod +x \"$2\"\n",
+        )
+        compiler.chmod(0o755)
+        result = self.run_script("--cc", str(compiler), str(vectors))
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertEqual(
+            result.stderr, "vm_vectors.py: the host program was stopped by signal 11\n"
+        )
+
+    def test_program_that_does_not_end(self) -> None:
+        vectors = self.write("vectors.json", vector_file(TWO_UNITS))
+        # A compiler whose program sleeps.
+        compiler = self.write(
+            "sleeper",
+            '#!/bin/sh\nwhile [ "$1" != "-o" ]; do shift; done\n'
+            "printf '#!/bin/sh\\nexec sleep 60\\n' > \"$2\"\nchmod +x \"$2\"\n",
+        )
+        compiler.chmod(0o755)
+        result = self.run_script("--cc", str(compiler), "--timeout", "1", str(vectors))
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertEqual(
+            result.stderr, "vm_vectors.py: the host program did not end within the limit of 1 s\n"
+        )
+
+    def test_time_limit(self) -> None:
+        vectors = self.write("vectors.json", vector_file(TWO_UNITS))
+        for options, seconds in (
+            ((), 300),
+            (("--timeout", "7"), 7),
+            (("--timeout", "007"), 7),
+            (("--timeout", "86400"), 86400),
+        ):
+            with self.subTest(options=options):
+                with mock.patch.object(vm_vectors, "run", return_value=0) as ran:
+                    self.assertEqual(vm_vectors.main(["run", *options, str(vectors)]), 0)
+                self.assertEqual(ran.call_args.args[4], seconds)
+
+    def test_time_limit_that_is_none(self) -> None:
+        vectors = self.write("vectors.json", vector_file(TWO_UNITS))
+        # Digits of ASCII only, which int() alone does not require, and a day at
+        # most: a limit beyond what a float holds would stop the script.
+        for seconds in (
+            "0",
+            "000",
+            "-1",
+            "soon",
+            "1.5",
+            " 5",
+            "1_0",
+            "\N{FULLWIDTH DIGIT FIVE}",
+            "86401",
+            "1" + "0" * 400,
+        ):
+            with self.subTest(seconds=seconds):
+                result = self.run_script("--timeout", seconds, str(vectors))
+                self.assertEqual((result.returncode, result.stdout), (2, ""))
+                self.assertIn("usage: vm_vectors.py", result.stderr)
+                self.assertIn(
+                    f"argument --timeout: {seconds!r} is not a whole number of seconds from 1 "
+                    "to 86400",
+                    result.stderr,
+                )
+
+    def test_no_case(self) -> None:
+        vectors = self.write("vectors.json", vector_file())
+        result = self.run_script(str(vectors))
+        self.assertEqual(
+            (result.returncode, result.stdout, result.stderr),
+            (2, "", "vm_vectors.py: no case to run\n"),
+        )
+
+    def test_malformed_vector(self) -> None:
+        vectors = self.write("vectors.json", vector_file(case(image="040")))
+        result = self.run_script(str(vectors))
+        self.assertEqual((result.returncode, result.stdout), (2, ""))
+        self.assertEqual(
+            result.stderr, f"vm_vectors.py: {vectors}: group/case: image: half a byte\n"
+        )
+
+
+def traces(output: str) -> list[list[str]]:
+    """The output of the trace, one list of lines per run, from "# <name>" to "."."""
+    runs: list[list[str]] = []
+    for line in output.splitlines():
+        if line.startswith("# "):
+            runs.append([])
+        runs[-1].append(line)
+    return runs
+
+
+def what_a_trace_says(lines: list[str]) -> dict[str, Any]:
+    """The lines of one run, in the members of a vector; "instructions" is the I lines."""
+    events: dict[str, list[list[str]]] = {kind: [] for kind in "BIDSRLXAWGVE"}
+    for line in lines[1:-1]:
+        kind, _, rest = line.partition(" ")
+        events[kind].append(rest.split())
+    (end,) = events["E"]
+    said: dict[str, Any] = {
+        "end": end[0],
+        "fault": end[1],
+        "time": int(end[2]),
+        "steps": int(end[3]),
+        "instructions": [(int(unit), int(word, 16)) for unit, word in events["I"]],
+        "delay_ms": sum(int(ms) for (ms,) in events["D"]),
+        "strokes": tuple(int(key, 16) for (key,) in events["S"]),
+        "reports": tuple((int(time), bytes.fromhex(report)) for time, report in events["R"]),
+        "leds": tuple(int(led, 16) for (led,) in events["L"]),
+        "exfil": tuple(int(value, 16) for (value,) in events["X"]),
+        "attackmodes": tuple(" ".join(words) for words in events["A"]),
+        "writes": tuple((int(key, 16), int(value, 16)) for key, value in events["W"]),
+        "boundaries": None,
+        "registers": None,
+        "reserved": {},
+    }
+    # A machine that refused its image frames nothing and holds nothing.
+    if events["B"]:
+        (units,) = events["B"]
+        said["boundaries"] = tuple(int(unit) for unit in units)
+        (registers,) = events["G"]
+        said["registers"] = tuple(int(value, 16) for value in registers)
+        (values,) = events["V"]
+        said["reserved"] = {
+            int(key, 16): int(value, 16) for key, value in (pair.split("=") for pair in values)
+        }
+    return said
+
+
+@unittest.skipUnless(COMPILER, "no C compiler on this host")
+class TraceTest(unittest.TestCase):
+    """The trace of the host program that the script builds: it prints what the machine does."""
+
+    program: Path
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        build = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(build.cleanup)
+        directory = Path(build.name)
+        vectors = directory / "vectors.json"
+        vectors.write_text(vector_file(TWO_UNITS), encoding="utf-8")
+        # With the sanitisers: they see what the trace does with its memory as well.
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPT),
+                "run",
+                "--sanitize",
+                "--build-dir",
+                build.name,
+                str(vectors),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        cls.program = directory / "vm_host"
+        if not cls.program.is_file():
+            raise AssertionError(f"the host program was not built: {result.stderr}")
+
+    def trace(self, jobs: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [str(self.program), "trace"], input=jobs, capture_output=True, text=True, check=False
+        )
+
+    def test_lines_of_a_run(self) -> None:
+        # A pool of one register, then two units that are no instruction.
+        result = self.trace("job one\nimage e8e80500e8e8ffffffff\nrun\n")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        lines = result.stdout.splitlines()
+        self.assertEqual(
+            [line for line in lines if not line.startswith("V ")],
+            ["# one", "B 3 4 5", "I 3 ffff", "I 4 ffff", "G 5", "E done none 0 3", "."],
+        )
+        # One value per reserved variable, after the registers.
+        self.assertRegex(lines[5], r"^V( 42[0-9a-f]{2}=[0-9a-f]{1,4}){44}$")
+
+    def test_job_without_an_image(self) -> None:
+        # A job starts without the image of the job before it.
+        result = self.trace("job one\nimage e8e80500e8e8ffffffff\nrun\njob two\nrun\n")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(traces(result.stdout)[1], ["# two", "E refused none 0 0", "."])
+
+    def test_step_limit(self) -> None:
+        # Three units that are no instruction: the payload ends at the fourth step.
+        result = self.trace(
+            "job limits\nimage ffffffffffff\nsteps 2\nrun\nsteps 0\nrun\n"
+            "steps 4294967295\nrestarts 4294967295\nrun\n"
+        )
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(
+            [run[-2] for run in traces(result.stdout)],
+            ["E running none 0 2", "E running none 0 0", "E done none 0 4"],
+        )
+
+    def test_input_given_again(self) -> None:
+        # A later input of an id replaces the earlier one, as the input of a case
+        # replaces that of its file: the job holds one value per id, however
+        # often the id comes, and more often than a job holds inputs.
+        result = self.trace("job input\nimage ffff\n" + "input 42a3 1\n" * 100 + "run\n")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+
+    def test_lines_that_are_refused(self) -> None:
+        # The lines after it are still read; the job keeps its limits and its
+        # inputs, and an image that cannot be read leaves it without one.
+        refused, done = "E refused none 0 0", "E done none 0 2"
+        for line, message, end in (
+            ("image 0g00", "x: bad image", refused),
+            ("image 040", "x: bad image", refused),
+            ("input 42a3", "x: bad input", done),
+            ("input 42a3 1 2", "x: bad input", done),
+            ("input 42a3 10000", "x: bad input", done),
+            ("input 142a3 1", "x: bad input", done),
+            ("input 0x42a3 1", "x: bad input", done),
+            ("input 42a3 -1", "x: bad input", done),
+            ("steps", "x: bad steps", done),
+            ("steps 1OO", "x: bad steps", done),
+            ("steps -5", "x: bad steps", done),
+            ("steps +5", "x: bad steps", done),
+            ("steps 4294967296", "x: bad steps", done),
+            ("restarts x", "x: bad restarts", done),
+            ("restarts 1.5", "x: bad restarts", done),
+            ("stop", "unknown command: stop", done),
+            # The message gives the line whole; run takes no argument, and a line
+            # of a space is not empty.
+            ("stop now", "unknown command: stop now", done),
+            ("run now", "unknown command: run now", done),
+            (" run", "unknown command:  run", done),
+            (" ", "unknown command:  ", done),
+        ):
+            with self.subTest(line=line):
+                result = self.trace(f"job x\nimage ffff\n{line}\nrun\n")
+                self.assertEqual((result.returncode, result.stderr), (1, f"{message}\n"))
+                self.assertEqual(traces(result.stdout)[0][-2], end)
+        # An empty line is passed over.
+        result = self.trace("job x\n\nimage ffff\n\nrun\n")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(traces(result.stdout)[0][-2], done)
+
+    def test_lines_leave_at_once(self) -> None:
+        # Each line leaves the program when it is printed, also into a pipe: the
+        # trace of a job can be read while the program waits for the next job,
+        # and is not lost when the program is stopped.
+        read, write = os.pipe()
+        self.addCleanup(os.close, read)
+        self.addCleanup(os.close, write)
+        os.write(write, b"job one\nimage ffff\nrun\n")
+        output = b""
+        with subprocess.Popen(
+            [str(self.program), "trace"], stdin=read, stdout=subprocess.PIPE
+        ) as program:
+            # The program waits for the next job: take what it printed, for up to
+            # 20 seconds, then stop it.
+            for _ in range(100):
+                try:
+                    output = program.communicate(timeout=0.2)[0]
+                except subprocess.TimeoutExpired as waiting:
+                    output = waiting.stdout or b""
+                if output.endswith(b"\n.\n"):
+                    break
+            program.kill()
+        self.assertEqual([run[-2] for run in traces(output.decode())], ["E done none 0 2"])
+
+    def test_vectors(self) -> None:
+        cases = vm_vectors.load(sorted(VECTORS.glob("*.json")))
+        self.assertTrue(cases)
+        # Each case runs twice as it is, then once with a limit of one step.
+        jobs = []
+        for case in cases:
+            jobs += [f"job {case.name}", f"image {case.image.hex()}"]
+            jobs += [f"input {key:x} {value:x}" for key, value in case.inputs]
+            jobs += [f"steps {case.steps}", f"restarts {case.restarts}", "run", "run"]
+            jobs += ["steps 1", "run"]
+        result = self.trace("\n".join(jobs) + "\n")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        runs = traces(result.stdout)
+        self.assertEqual(len(runs), 3 * len(cases))
+        for index, case in enumerate(cases):
+            first, again, short = runs[3 * index : 3 * index + 3]
+            with self.subTest(name=case.name):
+                self.assertEqual(first[0], f"# {case.name}")
+                # Every run starts from the image as the job read it.
+                self.assertEqual(again, first)
+                said = what_a_trace_says(first)
+                self.assertEqual((said["end"], said["fault"]), (case.end, case.fault))
+                for member in (
+                    "time",
+                    "delay_ms",
+                    "strokes",
+                    "reports",
+                    "registers",
+                    "boundaries",
+                    "writes",
+                    "leds",
+                    "exfil",
+                    "attackmodes",
+                ):
+                    if getattr(case, member) is not None:
+                        self.assertEqual(said[member], getattr(case, member), member)
+                for key, value in case.reserved or ():
+                    self.assertEqual(said["reserved"][key], value, f"reserved {key:x}")
+                # An instruction is traced with its unit and its word, and starts at
+                # a boundary, the first one at the first.
+                for unit, word in said["instructions"]:
+                    self.assertLess(unit, len(case.image) // 2)
+                    self.assertEqual(
+                        word, int.from_bytes(case.image[2 * unit : 2 * unit + 2], "little")
+                    )
+                    if case.boundaries is not None:
+                        self.assertIn(unit, case.boundaries)
+                if case.boundaries is not None and said["instructions"]:
+                    self.assertEqual(said["instructions"][0][0], case.boundaries[0])
+                # A run that the step limit stops before its end is still running.
+                if said["steps"] > 1:
+                    self.assertEqual(what_a_trace_says(short)["end"], "running")
 
 
 if __name__ == "__main__":

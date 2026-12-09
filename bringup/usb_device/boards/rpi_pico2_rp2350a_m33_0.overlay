@@ -1,0 +1,17 @@
+/*
+ * Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
+ * The board describes its one LED, on GPIO25, as the PWM LED of pwm-led0, but
+ * leaves the PWM block and the pwm-leds node disabled. It has no pwm-led1, so
+ * that LED shows the device state alone.
+ */
+&pwm {
+	status = "okay";
+};
+
+&{/pwm_leds} {
+	status = "okay";
+};

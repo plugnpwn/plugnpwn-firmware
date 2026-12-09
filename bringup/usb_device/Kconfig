@@ -1,0 +1,45 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+config BRINGUP_USB_VID
+	hex "USB vendor ID"
+	default 0x1209
+	range 0x0000 0xffff
+	help
+	  The vendor ID in the device descriptor. The default pair, 1209:0001,
+	  is a test pair of pid.codes. It is meant for private, in-house
+	  testing; it is not unique, so another device on the same host may
+	  carry it; and it must never be on a device that is sold, given away
+	  or manufactured.
+
+config BRINGUP_USB_PID
+	hex "USB product ID"
+	default 0x0001
+	range 0x0000 0xffff
+	help
+	  The product ID in the device descriptor. The default pair, 1209:0001,
+	  is a test pair of pid.codes. It is meant for private, in-house
+	  testing; it is not unique, so another device on the same host may
+	  carry it; and it must never be on a device that is sold, given away
+	  or manufactured.
+
+config BRINGUP_USB_MAX_POWER_MA
+	int "Bus current that the configuration asks for, in mA"
+	default 200
+	range 2 500
+	help
+	  The current that the configuration descriptor asks the host for.
+	  The descriptor counts units of 2 mA, so the value must be even: an
+	  odd value stops the build. 100 tries a request that a port granting
+	  no more than 100 mA accepts.
+
+config BRINGUP_USB_DEVICE_LED
+	bool "Show the device state on the LED"
+	default y
+	help
+	  Green at full duty while the device is configured, red at full duty
+	  after a controller or stack error or a failed set-up, everything off
+	  while suspended. Without it the LED stays off in every state, for a
+	  current measurement without the LED.
+
+source "Kconfig.zephyr"

@@ -1,0 +1,33 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+sample:
+  name: usb_device
+  description: A USB device with fixed descriptors that reports every bus event and its state
+tests:
+  bringup.usb_device:
+    # The bus events need a board and a host: there is nothing to run here.
+    build_only: true
+    tags:
+      - bringup
+    platform_allow:
+      - plugnpwn/rp2350a/m33_0
+      - rpi_pico2/rp2350a/m33_0
+    integration_platforms:
+      - plugnpwn/rp2350a/m33_0
+      - rpi_pico2/rp2350a/m33_0
+  bringup.usb_device.virtual:
+    # The virtual controller pair of the board files: registration and enable,
+    # no enumeration.
+    tags:
+      - bringup
+    platform_allow:
+      - qemu_cortex_m3
+    integration_platforms:
+      - qemu_cortex_m3
+    harness: console
+    harness_config:
+      type: one_line
+      ordered: true
+      regex:
+        - "usb_device: build=\\S+ id=1209:0001 max_power_ma=\\d+ init=0 enable=0 enabled_at_us=\\d+"

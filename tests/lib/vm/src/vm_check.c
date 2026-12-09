@@ -1,0 +1,1503 @@
+/*
+ * Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <errno.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include <plugnpwn/vm.h>
+
+#include "vm_check.h"
+
+/* Room for a 64-bit number in decimal, and for a keyboard report in hexadecimal. */
+#define VM_CHECK_DECIMAL_SIZE 21
+#define VM_CHECK_REPORT_TEXT  (2 * PNP_VM_REPORT_SIZE + 1)
+
+/*
+ * Room for an attack mode statement as text: three strings of 32 characters.
+ * scripts/vm_vectors.py refuses an expected statement that does not fit, so
+ * its limit follows this size.
+ */
+#define VM_CHECK_STATEMENT_SIZE 560
+
+/* The word of the unit E8 E8, which brackets the register pool. */
+#define VM_CHECK_BRACKET 0xE8E8U
+
+/* The number of elements of an array. */
+#define VM_CHECK_ARRAY_SIZE(array) (sizeof(array) / sizeof((array)[0]))
+
+/*
+ * The reserved variables. When a case has the member reserved, every one of
+ * them is compared at the end of the run: with the value that the case
+ * states for it, or else with its value after pnp_vm_init().
+ */
+static const uint16_t vm_check_ids[PNP_VM_RESERVED_COUNT] = {
+	0x4280, 0x4281, 0x4284, 0x4285, 0x4286, 0x4287, 0x4288, 0x4289, 0x4290, 0x4291, 0x4292,
+	0x4293, 0x4294, 0x4295, 0x4296, 0x4297, 0x4298, 0x4299, 0x429A, 0x429B, 0x429C, 0x429D,
+	0x429F, 0x42A0, 0x42A2, 0x42A3, 0x42A4, 0x42A8, 0x42F0, 0x42F1, 0x42F2, 0x42F3, 0x42F4,
+	0x42F5, 0x42F6, 0x42F7, 0x42F8, 0x42F9, 0x42FA, 0x42FB, 0x42FC, 0x42FD, 0x42FE, 0x42FF,
+};
+
+/* One run of a case. */
+struct vm_check {
+	const struct vm_check_case *c;
+	char *message;
+	bool failed;
+	/* The machine of the run, its copy of the image and the registers of that image. */
+	const struct pnp_vm *vm;
+	const uint8_t *image;
+	uint32_t registers;
+	/* The time: the run starts at 0, and every wait ends at once. */
+	int64_t now;
+	/* An instruction has started. */
+	bool started;
+	/* What the machine has done so far. */
+	uint64_t delay_ms;
+	uint32_t strokes;
+	uint32_t reports;
+	uint32_t writes;
+	uint32_t leds;
+	uint32_t exfil;
+	uint32_t attackmodes;
+};
+
+/* Keeps the first difference of a run: it is the one worth reading. */
+static void vm_check_fail(struct vm_check *check, const char *format, ...)
+{
+	va_list args;
+
+	if (check->failed) {
+		return;
+	}
+
+	check->failed = true;
+	va_start(args, format);
+	(void)vsnprintf(check->message, VM_CHECK_MESSAGE_SIZE, format, args);
+	va_end(args);
+}
+
+/* A 64-bit number as text, without asking the C library for 64-bit formats. */
+static const char *vm_check_decimal(uint64_t value, char text[VM_CHECK_DECIMAL_SIZE])
+{
+	char *digit = &text[VM_CHECK_DECIMAL_SIZE - 1];
+
+	*digit = '\0';
+	do {
+		digit--;
+		*digit = (char)('0' + (value % 10U));
+		value /= 10U;
+	} while (value != 0U);
+
+	return digit;
+}
+
+static const char *vm_check_report_text(const uint8_t report[PNP_VM_REPORT_SIZE],
+					char text[VM_CHECK_REPORT_TEXT])
+{
+	static const char digits[] = "0123456789abcdef";
+
+	for (size_t i = 0U; i < PNP_VM_REPORT_SIZE; i++) {
+		text[2U * i] = digits[report[i] >> 4];
+		text[2U * i + 1U] = digits[report[i] & 0x0FU];
+	}
+
+	text[2U * PNP_VM_REPORT_SIZE] = '\0';
+
+	return text;
+}
+
+/* A unit of an image as a word. */
+static uint16_t vm_check_word(const uint8_t *image, uint32_t at)
+{
+	return (uint16_t)(image[2U * at] | (image[2U * at + 1U] << 8));
+}
+
+static void vm_check_port_report(void *ctx, const uint8_t report[PNP_VM_REPORT_SIZE])
+{
+	struct vm_check *check = ctx;
+	const struct vm_check_case *c = check->c;
+	uint32_t n = check->reports++;
+	char got[VM_CHECK_REPORT_TEXT];
+	char want[VM_CHECK_REPORT_TEXT];
+	char at[VM_CHECK_DECIMAL_SIZE];
+	char due[VM_CHECK_DECIMAL_SIZE];
+
+	if ((c->checks & VM_CHECK_REPORTS) == 0U) {
+		return;
+	}
+
+	if (n >= c->report_count) {
+		vm_check_fail(check, "report %u: %s at %s ms, none expected", (unsigned int)n,
+			      vm_check_report_text(report, got),
+			      vm_check_decimal((uint64_t)check->now, at));
+		return;
+	}
+
+	if (c->reports[n].time != check->now ||
+	    memcmp(c->reports[n].report, report, PNP_VM_REPORT_SIZE) != 0) {
+		vm_check_fail(check, "report %u: %s at %s ms, expected %s at %s ms",
+			      (unsigned int)n, vm_check_report_text(report, got),
+			      vm_check_decimal((uint64_t)check->now, at),
+			      vm_check_report_text(c->reports[n].report, want),
+			      vm_check_decimal((uint64_t)c->reports[n].time, due));
+	}
+}
+
+static void vm_check_port_led(void *ctx, enum pnp_vm_led led)
+{
+	struct vm_check *check = ctx;
+	const struct vm_check_case *c = check->c;
+	uint32_t n = check->leds++;
+
+	if ((c->checks & VM_CHECK_LEDS) == 0U) {
+		return;
+	}
+
+	if (n >= c->led_count) {
+		vm_check_fail(check, "LED command %u: %u, none expected", (unsigned int)n,
+			      (unsigned int)led);
+	} else if (c->leds[n] != (uint8_t)led) {
+		vm_check_fail(check, "LED command %u: %u, expected %u", (unsigned int)n,
+			      (unsigned int)led, (unsigned int)c->leds[n]);
+	}
+}
+
+static void vm_check_port_exfil(void *ctx, uint16_t value)
+{
+	struct vm_check *check = ctx;
+	const struct vm_check_case *c = check->c;
+	uint32_t n = check->exfil++;
+
+	if ((c->checks & VM_CHECK_EXFIL) == 0U) {
+		return;
+	}
+
+	if (n >= c->exfil_count) {
+		vm_check_fail(check, "exfiltrated value %u: %x, none expected", (unsigned int)n,
+			      (unsigned int)value);
+	} else if (c->exfil[n] != value) {
+		vm_check_fail(check, "exfiltrated value %u: %x, expected %x", (unsigned int)n,
+			      (unsigned int)value, (unsigned int)c->exfil[n]);
+	}
+}
+
+/* Adds formatted text to a string and returns the new length. */
+static size_t vm_check_append(char *text, size_t size, size_t used, const char *format, ...)
+{
+	va_list args;
+	int added;
+
+	if (used >= size) {
+		return used;
+	}
+
+	va_start(args, format);
+	added = vsnprintf(&text[used], size - used, format, args);
+	va_end(args);
+
+	return (added > 0) ? used + (size_t)added : used;
+}
+
+static size_t vm_check_append_string(char *text, size_t size, size_t used, const char *name,
+				     const struct pnp_vm_string *string)
+{
+	if (!string->present) {
+		return used;
+	}
+
+	used = vm_check_append(text, size, used, " %s=", name);
+	for (size_t i = 0U; i < string->length; i++) {
+		used = vm_check_append(text, size, used, "%s%x", (i == 0U) ? "" : ",",
+				       (unsigned int)string->text[i]);
+	}
+
+	return used;
+}
+
+/* Whether a string keeps to its length: no character stands beyond it. */
+static bool vm_check_string_ends(const struct pnp_vm_string *string)
+{
+	for (size_t i = string->length; i < PNP_VM_STRING_MAX; i++) {
+		if (string->text[i] != 0U) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+/*
+ * An attack mode statement as text: the mode as a number, then what the
+ * statement carries, in this order and in hexadecimal:
+ *
+ *   3 vid=3412 pid=7856 man=41,42 prod=43 serial=31,32
+ */
+static void vm_check_port_attackmode(void *ctx, const struct pnp_vm_attackmode *mode)
+{
+	static char text[VM_CHECK_STATEMENT_SIZE];
+	struct vm_check *check = ctx;
+	const struct vm_check_case *c = check->c;
+	uint32_t n = check->attackmodes++;
+	size_t used;
+
+	if (!vm_check_string_ends(&mode->manufacturer) || !vm_check_string_ends(&mode->product) ||
+	    !vm_check_string_ends(&mode->serial)) {
+		vm_check_fail(check, "attack mode statement %u: a string goes on beyond its length",
+			      (unsigned int)n);
+		return;
+	}
+
+	if ((c->checks & VM_CHECK_ATTACKMODES) == 0U) {
+		return;
+	}
+
+	used = vm_check_append(text, sizeof(text), 0U, "%u", (unsigned int)mode->mode);
+	if (mode->has_vid) {
+		used = vm_check_append(text, sizeof(text), used, " vid=%x",
+				       (unsigned int)mode->vid);
+	}
+
+	if (mode->has_pid) {
+		used = vm_check_append(text, sizeof(text), used, " pid=%x",
+				       (unsigned int)mode->pid);
+	}
+
+	used = vm_check_append_string(text, sizeof(text), used, "man", &mode->manufacturer);
+	used = vm_check_append_string(text, sizeof(text), used, "prod", &mode->product);
+	(void)vm_check_append_string(text, sizeof(text), used, "serial", &mode->serial);
+
+	if (n >= c->attackmode_count) {
+		vm_check_fail(check, "attack mode statement %u: \"%.60s\", none expected",
+			      (unsigned int)n, text);
+	} else if (strcmp(c->attackmodes[n], text) != 0) {
+		vm_check_fail(check, "attack mode statement %u: \"%.60s\", expected \"%.60s\"",
+			      (unsigned int)n, text, c->attackmodes[n]);
+	}
+}
+
+static bool vm_check_port_reserved_get(void *ctx, uint16_t id, uint16_t *value)
+{
+	const struct vm_check *check = ctx;
+	const struct vm_check_case *c = check->c;
+
+	for (uint32_t i = 0U; i < c->input_count; i++) {
+		if (c->inputs[i].id == id) {
+			*value = c->inputs[i].value;
+			return true;
+		}
+	}
+
+	return false;
+}
+
+static void vm_check_port_reserved_set(void *ctx, uint16_t id, uint16_t value)
+{
+	struct vm_check *check = ctx;
+	const struct vm_check_case *c = check->c;
+	uint32_t n = check->writes++;
+
+	if (pnp_vm_reserved(check->vm, id) != value) {
+		vm_check_fail(check, "write %u: %x = %x is told before it is kept", (unsigned int)n,
+			      (unsigned int)id, (unsigned int)value);
+		return;
+	}
+
+	if ((c->checks & VM_CHECK_WRITES) == 0U) {
+		return;
+	}
+
+	if (n >= c->write_count) {
+		vm_check_fail(check, "write %u: %x = %x, none expected", (unsigned int)n,
+			      (unsigned int)id, (unsigned int)value);
+	} else if (c->writes[n].id != id || c->writes[n].value != value) {
+		vm_check_fail(check, "write %u: %x = %x, expected %x = %x", (unsigned int)n,
+			      (unsigned int)id, (unsigned int)value, (unsigned int)c->writes[n].id,
+			      (unsigned int)c->writes[n].value);
+	}
+}
+
+/*
+ * Every instruction that runs is traced with its unit and its word, and must
+ * start at a boundary, the first one at the first.
+ */
+static void vm_check_instruction(struct vm_check *check, uint32_t at, uint32_t word)
+{
+	const struct vm_check_case *c = check->c;
+	uint32_t low = 0U;
+	uint32_t high = c->boundary_count;
+	bool first = !check->started;
+
+	check->started = true;
+
+	if (at >= c->size / 2U || word != vm_check_word(check->image, at)) {
+		vm_check_fail(check, "the instruction at unit %u is traced with the word %x",
+			      (unsigned int)at, (unsigned int)word);
+		return;
+	}
+
+	/* A case without a boundary has failed at its framing. */
+	if ((c->checks & VM_CHECK_BOUNDARIES) == 0U || c->boundary_count == 0U) {
+		return;
+	}
+
+	if (first && at != c->boundaries[0]) {
+		vm_check_fail(check, "the first instruction is at unit %u, expected %u",
+			      (unsigned int)at, (unsigned int)c->boundaries[0]);
+		return;
+	}
+
+	while (low < high) {
+		uint32_t middle = low + (high - low) / 2U;
+
+		if (c->boundaries[middle] == at) {
+			return;
+		}
+
+		if (c->boundaries[middle] < at) {
+			low = middle + 1U;
+		} else {
+			high = middle;
+		}
+	}
+
+	vm_check_fail(check, "an instruction runs at unit %u, which is no boundary",
+		      (unsigned int)at);
+}
+
+static void vm_check_stroke(struct vm_check *check, uint32_t key)
+{
+	const struct vm_check_case *c = check->c;
+	uint32_t n = check->strokes++;
+
+	if ((c->checks & VM_CHECK_STROKES) == 0U) {
+		return;
+	}
+
+	if (n >= c->stroke_count) {
+		vm_check_fail(check, "keystroke %u: %04x, none expected", (unsigned int)n,
+			      (unsigned int)key);
+	} else if (c->strokes[n] != key) {
+		vm_check_fail(check, "keystroke %u: %04x, expected %04x", (unsigned int)n,
+			      (unsigned int)key, (unsigned int)c->strokes[n]);
+	}
+}
+
+static void vm_check_port_trace(void *ctx, enum pnp_vm_trace what, uint32_t at, uint32_t value)
+{
+	struct vm_check *check = ctx;
+
+	switch (what) {
+	case PNP_VM_TRACE_INSTRUCTION:
+		vm_check_instruction(check, at, value);
+		break;
+	case PNP_VM_TRACE_DELAY:
+		check->delay_ms += value;
+		break;
+	case PNP_VM_TRACE_STROKE:
+		vm_check_stroke(check, value);
+		break;
+	default:
+		break;
+	}
+}
+
+static const struct pnp_vm_port vm_check_port = {
+	.report = vm_check_port_report,
+	.led = vm_check_port_led,
+	.exfil = vm_check_port_exfil,
+	.attackmode = vm_check_port_attackmode,
+	.reserved_get = vm_check_port_reserved_get,
+	.reserved_set = vm_check_port_reserved_set,
+	.trace = vm_check_port_trace,
+};
+
+/*
+ * The unit of the first instruction of a case's image, as the format has it:
+ * the unit after the register pool, which two units E8 E8 bracket; unit 0
+ * for an image without a pool and for a pool without its close.
+ */
+static uint32_t vm_check_start(const struct vm_check_case *c)
+{
+	uint32_t units = c->size / 2U;
+
+	if (units == 0U || vm_check_word(c->image, 0U) != VM_CHECK_BRACKET) {
+		return 0U;
+	}
+
+	for (uint32_t close = 1U; close < units; close++) {
+		if (vm_check_word(c->image, close) == VM_CHECK_BRACKET) {
+			return close + 1U;
+		}
+	}
+
+	return 0U;
+}
+
+/*
+ * Frames the image without running it: from the first instruction, one
+ * instruction after the other, to the end of the image or to an instruction
+ * that runs past it.
+ */
+static void vm_check_framing(struct vm_check *check, const struct pnp_vm *vm)
+{
+	const struct vm_check_case *c = check->c;
+	uint32_t at = pnp_vm_start(vm);
+
+	if ((c->checks & VM_CHECK_BOUNDARIES) == 0U) {
+		return;
+	}
+
+	for (uint32_t i = 0U; i < c->boundary_count; i++) {
+		uint32_t width;
+
+		if (c->boundaries[i] != at) {
+			vm_check_fail(check, "boundary %u: unit %u, expected %u", (unsigned int)i,
+				      (unsigned int)at, (unsigned int)c->boundaries[i]);
+			return;
+		}
+
+		width = pnp_vm_width(vm, at);
+		if (width == 0U) {
+			/* The end of the image, or an instruction that runs past it. */
+			if (i + 1U != c->boundary_count) {
+				vm_check_fail(
+					check, "the framing ends at unit %u, expected %u next",
+					(unsigned int)at, (unsigned int)c->boundaries[i + 1U]);
+			}
+
+			return;
+		}
+
+		at += width;
+	}
+
+	vm_check_fail(check, "boundary %u: unit %u, none expected", (unsigned int)c->boundary_count,
+		      (unsigned int)at);
+}
+
+static const char *vm_check_end_name(uint8_t end)
+{
+	switch (end) {
+	case VM_CHECK_DONE:
+		return "done";
+	case VM_CHECK_RUNNING:
+		return "running";
+	case VM_CHECK_RESTART:
+		return "restart";
+	case VM_CHECK_REFUSED:
+		return "refused";
+	default:
+		return "?";
+	}
+}
+
+static const char *vm_check_fault_name(uint8_t fault)
+{
+	switch (fault) {
+	case PNP_VM_FAULT_NONE:
+		return "none";
+	case PNP_VM_FAULT_TRUNCATED:
+		return "truncated";
+	case PNP_VM_FAULT_POOL:
+		return "pool";
+	case PNP_VM_FAULT_BLOCK:
+		return "block";
+	case PNP_VM_FAULT_TARGET:
+		return "target";
+	case PNP_VM_FAULT_STACK:
+		return "stack";
+	case PNP_VM_FAULT_UNSUPPORTED:
+		return "unsupported";
+	default:
+		return "?";
+	}
+}
+
+static void vm_check_count(struct vm_check *check, uint16_t which, const char *what, uint32_t got,
+			   uint32_t want)
+{
+	if ((check->c->checks & which) != 0U && got != want) {
+		vm_check_fail(check, "%u %s, expected %u", (unsigned int)got, what,
+			      (unsigned int)want);
+	}
+}
+
+static bool vm_check_is_reserved(uint16_t id)
+{
+	for (size_t i = 0U; i < PNP_VM_RESERVED_COUNT; i++) {
+		if (vm_check_ids[i] == id) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
+/* The value that a case expects of a reserved variable at the end. */
+static uint16_t vm_check_reserved(const struct vm_check_case *c, uint16_t id, uint16_t first)
+{
+	for (uint32_t i = 0U; i < c->reserved_count; i++) {
+		if (c->reserved[i].id == id) {
+			return c->reserved[i].value;
+		}
+	}
+
+	return first;
+}
+
+/* Compares what is left when the run is over. */
+static void vm_check_end(struct vm_check *check, const struct pnp_vm *vm, uint8_t end,
+			 const uint16_t first[PNP_VM_RESERVED_COUNT])
+{
+	const struct vm_check_case *c = check->c;
+	uint8_t fault = (uint8_t)pnp_vm_fault(vm);
+	char got[VM_CHECK_DECIMAL_SIZE];
+	char want[VM_CHECK_DECIMAL_SIZE];
+
+	if (end != c->end || fault != c->fault) {
+		vm_check_fail(check, "ended as %s with fault %s, expected %s with fault %s",
+			      vm_check_end_name(end), vm_check_fault_name(fault),
+			      vm_check_end_name(c->end), vm_check_fault_name(c->fault));
+	}
+
+	if ((c->checks & VM_CHECK_TIME) != 0U && check->now != c->time) {
+		vm_check_fail(check, "ended at %s ms, expected %s ms",
+			      vm_check_decimal((uint64_t)check->now, got),
+			      vm_check_decimal((uint64_t)c->time, want));
+	}
+
+	if ((c->checks & VM_CHECK_DELAY) != 0U && check->delay_ms != c->delay_ms) {
+		vm_check_fail(check, "delays of %s ms, expected %s ms",
+			      vm_check_decimal(check->delay_ms, got),
+			      vm_check_decimal(c->delay_ms, want));
+	}
+
+	vm_check_count(check, VM_CHECK_STROKES, "keystrokes", check->strokes, c->stroke_count);
+	vm_check_count(check, VM_CHECK_REPORTS, "reports", check->reports, c->report_count);
+	vm_check_count(check, VM_CHECK_WRITES, "writes", check->writes, c->write_count);
+	vm_check_count(check, VM_CHECK_LEDS, "LED commands", check->leds, c->led_count);
+	vm_check_count(check, VM_CHECK_EXFIL, "exfiltrated values", check->exfil, c->exfil_count);
+	vm_check_count(check, VM_CHECK_ATTACKMODES, "attack mode statements", check->attackmodes,
+		       c->attackmode_count);
+
+	if (end == VM_CHECK_REFUSED) {
+		return;
+	}
+
+	/* The first instruction belongs to the image: the run does not move it. */
+	if (pnp_vm_start(vm) != vm_check_start(c)) {
+		vm_check_fail(check, "after the run the first instruction is unit %u, expected %u",
+			      (unsigned int)pnp_vm_start(vm), (unsigned int)vm_check_start(c));
+	}
+
+	if ((c->checks & VM_CHECK_REGISTERS) != 0U) {
+		if (c->register_count != check->registers) {
+			vm_check_fail(check, "registers: the pool has %u, the case lists %u",
+				      (unsigned int)check->registers,
+				      (unsigned int)c->register_count);
+			return;
+		}
+
+		/* Register k is unit k of the image. */
+		for (uint32_t k = 1U; k <= c->register_count; k++) {
+			uint16_t value = vm_check_word(check->image, k);
+
+			if (value != c->registers[k - 1U]) {
+				vm_check_fail(check, "register %u: %x, expected %x",
+					      (unsigned int)k, (unsigned int)value,
+					      (unsigned int)c->registers[k - 1U]);
+			}
+		}
+	}
+
+	/* A payload writes its registers and nothing else of its image. */
+	for (uint32_t i = 0U; i < c->size; i++) {
+		bool is_register = i >= 2U && i < 2U * (check->registers + 1U);
+
+		if (!is_register && check->image[i] != c->image[i]) {
+			vm_check_fail(check, "byte %u of the image is %02x, it was %02x",
+				      (unsigned int)i, (unsigned int)check->image[i],
+				      (unsigned int)c->image[i]);
+			break;
+		}
+	}
+
+	if ((c->checks & VM_CHECK_RESERVED) != 0U) {
+		for (uint32_t i = 0U; i < c->reserved_count; i++) {
+			if (!vm_check_is_reserved(c->reserved[i].id)) {
+				vm_check_fail(check,
+					      "the case states %x, which is no reserved variable",
+					      (unsigned int)c->reserved[i].id);
+			}
+		}
+
+		for (size_t i = 0U; i < PNP_VM_RESERVED_COUNT; i++) {
+			uint16_t id = vm_check_ids[i];
+			uint16_t value = pnp_vm_reserved(vm, id);
+			uint16_t expected = vm_check_reserved(c, id, first[i]);
+
+			if (value != expected) {
+				vm_check_fail(check, "reserved variable %x: %x, expected %x",
+					      (unsigned int)id, (unsigned int)value,
+					      (unsigned int)expected);
+			}
+		}
+	}
+}
+
+/*
+ * The machine of every run and of every check of the interface: pnp_vm_init()
+ * prepares it anew each time. One machine keeps the memory of the suite
+ * small, also with the most call frames that the options allow.
+ */
+static struct pnp_vm vm_check_machine;
+
+bool vm_check_run(const struct vm_check_case *c, char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check check = {.c = c, .message = message};
+	uint16_t first[PNP_VM_RESERVED_COUNT] = {0};
+	uint8_t end = VM_CHECK_RUNNING;
+	uint32_t restarts = 0U;
+	uint8_t *image;
+
+	message[0] = '\0';
+
+	if (c->size > vm_check_buffer_size) {
+		vm_check_fail(&check, "the image does not fit the buffer");
+		return false;
+	}
+
+	/*
+	 * The machine writes to the image: every run gets a copy of its own. The
+	 * copy ends where the buffer ends, so that a read past the end of the
+	 * image leaves the buffer, where an address sanitiser sees it.
+	 */
+	image = &vm_check_buffer[vm_check_buffer_size - c->size];
+	if (c->size > 0U) {
+		memcpy(image, c->image, c->size);
+	}
+
+	check.vm = vm;
+	check.image = image;
+
+	if (pnp_vm_init(vm, &vm_check_port, &check, image, c->size) != 0) {
+		end = VM_CHECK_REFUSED;
+
+		/* A machine that refused its image holds a payload that has ended. */
+		if (pnp_vm_step(vm, check.now) != PNP_VM_DONE) {
+			vm_check_fail(&check, "a machine that refused its image has not ended");
+		}
+	} else {
+		uint32_t start = vm_check_start(c);
+
+		if (pnp_vm_start(vm) != start) {
+			vm_check_fail(&check, "the first instruction is unit %u, expected %u",
+				      (unsigned int)pnp_vm_start(vm), (unsigned int)start);
+		}
+
+		/* A pool is two brackets and the registers between them. */
+		check.registers = (start >= 2U) ? start - 2U : 0U;
+		vm_check_framing(&check, vm);
+
+		for (size_t i = 0U; i < PNP_VM_RESERVED_COUNT; i++) {
+			first[i] = pnp_vm_reserved(vm, vm_check_ids[i]);
+		}
+	}
+
+	for (uint32_t step = 0U; end == VM_CHECK_RUNNING && step < c->steps; step++) {
+		enum pnp_vm_status status = pnp_vm_step(vm, check.now);
+
+		if (status == PNP_VM_DONE) {
+			end = VM_CHECK_DONE;
+		} else if (status == PNP_VM_RESTART) {
+			if (restarts == c->restarts) {
+				end = VM_CHECK_RESTART;
+			}
+
+			restarts++;
+		} else if (status == PNP_VM_WAITING) {
+			if (pnp_vm_deadline(vm) <= check.now) {
+				vm_check_fail(&check, "a wait that does not end in the future");
+				break;
+			}
+
+			check.now = pnp_vm_deadline(vm);
+		}
+	}
+
+	vm_check_end(&check, vm, end, first);
+
+	return !check.failed;
+}
+
+/* What follows checks the interface directly. */
+
+/* Whether an expectation holds. One that does not leaves its text as the message. */
+static bool vm_check_expect(char message[VM_CHECK_MESSAGE_SIZE], bool holds, const char *text)
+{
+	if (!holds) {
+		(void)snprintf(message, VM_CHECK_MESSAGE_SIZE, "%s", text);
+	}
+
+	return holds;
+}
+
+/*
+ * Whether a machine that held a payload holds none after pnp_vm_init()
+ * refused an image: it has ended without a fault, it has no instruction, and
+ * its reserved variables have their start values.
+ */
+static bool vm_check_refused(char message[VM_CHECK_MESSAGE_SIZE], struct pnp_vm *vm, uint8_t *image,
+			     size_t size)
+{
+	uint8_t good[4] = {0x04, 0x00, 0x05, 0x00};
+
+	return vm_check_expect(message, pnp_vm_init(vm, NULL, NULL, good, sizeof(good)) == 0,
+			       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message,
+			       pnp_vm_init(vm, NULL, NULL, image, size) == -EINVAL &&
+				       pnp_vm_step(vm, 0) == PNP_VM_DONE &&
+				       pnp_vm_fault(vm) == PNP_VM_FAULT_NONE &&
+				       !pnp_vm_mode_first(vm) && pnp_vm_width(vm, 0U) == 0U,
+			       "a machine whose image was refused still holds a payload") &&
+	       vm_check_expect(message, pnp_vm_reserved(vm, PNP_VM_ID_BUTTON_ENABLED) == 1U,
+			       "a reserved variable lacks its start value after a refused image");
+}
+
+/*
+ * pnp_vm_init() refuses what it must before it reads the image, and a machine
+ * whose image it refused holds no payload, whatever the reason.
+ */
+static bool vm_check_arguments(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	uint8_t image[4] = {0x04, 0x00, 0x05, 0x00};
+
+	/* Of an image without a pool pnp_vm_init() reads one unit: the sizes below are safe. */
+	return vm_check_expect(message,
+			       pnp_vm_init(NULL, NULL, NULL, image, sizeof(image)) == -EINVAL,
+			       "pnp_vm_init() accepts a NULL machine") &&
+	       vm_check_expect(message, pnp_vm_init(vm, NULL, NULL, NULL, sizeof(image)) == -EINVAL,
+			       "pnp_vm_init() accepts a NULL image") &&
+	       vm_check_expect(message, pnp_vm_init(vm, NULL, NULL, image, 0U) == -EINVAL,
+			       "pnp_vm_init() accepts an image of no bytes") &&
+	       vm_check_expect(message, pnp_vm_init(vm, NULL, NULL, image, 3U) == -EINVAL,
+			       "pnp_vm_init() accepts an image of odd length") &&
+	       vm_check_expect(message, pnp_vm_init(vm, NULL, NULL, image, 131072U) == -EINVAL,
+			       "pnp_vm_init() accepts an image of 65,536 units") &&
+	       vm_check_expect(message, pnp_vm_init(vm, NULL, NULL, image, 131070U) == 0,
+			       "pnp_vm_init() refuses an image of 65,535 units") &&
+	       vm_check_expect(message, pnp_vm_init(vm, NULL, NULL, image, sizeof(image)) == 0,
+			       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message, pnp_vm_start(vm) == 0U,
+			       "an image without a pool does not start at its first unit") &&
+	       vm_check_expect(message, pnp_vm_width(vm, 1U) == 1U,
+			       "the width of a keystroke is not 1") &&
+	       vm_check_expect(message, pnp_vm_width(vm, 2U) == 0U,
+			       "a unit beyond the image has a width") &&
+	       vm_check_refused(message, vm, NULL, sizeof(image)) &&
+	       vm_check_refused(message, vm, image, 0U) &&
+	       vm_check_refused(message, vm, image, 3U) &&
+	       vm_check_refused(message, vm, image, 131072U);
+}
+
+/*
+ * An image of up to four units, whether pnp_vm_init() takes it, and whether
+ * pnp_vm_mode_first() says that the payload starts with its attack mode.
+ */
+struct vm_check_first {
+	uint8_t image[8];
+	uint8_t size;
+	bool taken;
+	bool mode;
+};
+
+/*
+ * Whether what pnp_vm_mode_first() says stays as it is over the steps of a
+ * payload, to its end. Some payloads never end: a few steps are enough.
+ */
+static bool vm_check_mode_stays(struct pnp_vm *vm, bool mode)
+{
+	int64_t now = 0;
+
+	for (int step = 0; step < 8; step++) {
+		enum pnp_vm_status status = pnp_vm_step(vm, now);
+
+		if (pnp_vm_mode_first(vm) != mode) {
+			return false;
+		}
+
+		if (status == PNP_VM_DONE) {
+			break;
+		}
+
+		if (status == PNP_VM_WAITING) {
+			now = pnp_vm_deadline(vm);
+		}
+	}
+
+	return true;
+}
+
+/*
+ * Every kind of instruction as the first one of a payload: only an attack
+ * mode statement that ends within the image is the payload's attack mode, and
+ * the payload's steps do not change that. A machine without a payload has
+ * none.
+ */
+static bool vm_check_mode_first(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	static const struct vm_check_first firsts[] = {
+		/* The flag, an assignment, a block, a jump, a call, a return. */
+		{{0xE6, 0xE9, 0x04, 0x00}, 4U, true, false},
+		{{0xE8, 0x01, 0x80, 0x42, 0x67, 0x42, 0x00, 0x00}, 8U, true, false},
+		{{0xEF, 0xEF, 0x68, 0x42, 0x00, 0x01, 0x04, 0x00}, 8U, true, false},
+		{{0x1F, 0xF4, 0x00, 0x01, 0x04, 0x00}, 6U, true, false},
+		{{0xF8, 0xF8, 0x02, 0x00, 0x04, 0x00}, 6U, true, false},
+		{{0xF7, 0xF7, 0x02, 0x00, 0x04, 0x00}, 6U, true, false},
+		{{0xFD, 0xFD, 0x04, 0x00}, 4U, true, false},
+		/* The handler's definition and its close. */
+		{{0xEA, 0xEE, 0x00, 0x01, 0xEB, 0xF4, 0x00, 0x01}, 8U, true, false},
+		{{0xEB, 0xF4, 0x00, 0x01, 0x04, 0x00}, 6U, true, false},
+		/* The four on and off commands, a unit that is passed over. */
+		{{0x01, 0xED, 0x04, 0x00}, 4U, true, false},
+		{{0x02, 0xED, 0x04, 0x00}, 4U, true, false},
+		{{0xEC, 0xEE, 0x04, 0x00}, 4U, true, false},
+		{{0xEB, 0xEE, 0x04, 0x00}, 4U, true, false},
+		{{0xFF, 0xFF, 0x04, 0x00}, 4U, true, false},
+		/* A keystroke, the delays, a raw unit and a slot as keystrokes. */
+		{{0x04, 0x00, 0xE6, 0xE9}, 4U, true, false},
+		{{0x00, 0x14, 0xE6, 0xE9}, 4U, true, false},
+		{{0x00, 0x00, 0xE6, 0xE9}, 4U, true, false},
+		{{0xE8, 0xE9, 0x00, 0x00, 0x01, 0x00, 0xE6, 0xE9}, 8U, true, false},
+		{{0xE7, 0xE9, 0x68, 0x42, 0xE6, 0xE9}, 6U, true, false},
+		{{0xE9, 0xE8, 0x04, 0x00, 0xE6, 0xE9}, 6U, true, false},
+		{{0xE9, 0xE9, 0x68, 0x42, 0xE6, 0xE9}, 6U, true, false},
+		/* The hold table and the reset. */
+		{{0xFF, 0xF8, 0x04, 0x00, 0xE6, 0xE9}, 6U, true, false},
+		{{0xEE, 0xE8, 0x04, 0x00, 0xE6, 0xE9}, 6U, true, false},
+		{{0x0A, 0xEA, 0x04, 0x00, 0xE6, 0xE9}, 6U, true, false},
+		{{0x0B, 0xEA, 0x04, 0x00, 0xE6, 0xE9}, 6U, true, false},
+		{{0x0C, 0xEA, 0x00, 0x02, 0xE6, 0xE9}, 6U, true, false},
+		{{0x0F, 0xEA, 0x00, 0x02, 0xE6, 0xE9}, 6U, true, false},
+		{{0x0D, 0xEA, 0x04, 0x02, 0xE6, 0xE9}, 6U, true, false},
+		{{0x0E, 0xEA, 0x04, 0x02, 0xE6, 0xE9}, 6U, true, false},
+		{{0x04, 0xED, 0xE6, 0xE9}, 4U, true, false},
+		/* The LED colours, exfiltration, stop, restart, what needs the device. */
+		{{0xEA, 0xED, 0xE6, 0xE9}, 4U, true, false},
+		{{0xEB, 0xED, 0xE6, 0xE9}, 4U, true, false},
+		{{0xEC, 0xED, 0xE6, 0xE9}, 4U, true, false},
+		{{0xF6, 0xE9, 0x68, 0x42, 0xE6, 0xE9}, 6U, true, false},
+		{{0xEB, 0xF1, 0xE6, 0xE9}, 4U, true, false},
+		{{0xEA, 0xF1, 0xE6, 0xE9}, 4U, true, false},
+		{{0xEA, 0xEA, 0xE6, 0xE9}, 4U, true, false},
+		{{0xEB, 0xEB, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, 8U, true, false},
+		/* A keystroke before attack mode HID. */
+		{{0x04, 0x00, 0xF1, 0xF1, 0xF1, 0xF1}, 6U, true, false},
+		/* The four attack modes, then with a vendor id, an empty string, after a pool. */
+		{{0xF0, 0xF0, 0xF0, 0xF0, 0x04, 0x00}, 6U, true, true},
+		{{0xF1, 0xF1, 0xF1, 0xF1, 0x04, 0x00}, 6U, true, true},
+		{{0xF2, 0xF2, 0xF2, 0xF2, 0x04, 0x00}, 6U, true, true},
+		{{0xF3, 0xF3, 0xF3, 0xF3, 0x04, 0x00}, 6U, true, true},
+		{{0xF1, 0xF1, 0xF5, 0xF5, 0x01, 0x00, 0xF1, 0xF1}, 8U, true, true},
+		{{0xF2, 0xF2, 0xFA, 0xFA, 0xFA, 0xFA, 0xF2, 0xF2}, 8U, true, true},
+		{{0xE8, 0xE8, 0xE8, 0xE8, 0xF3, 0xF3, 0xF3, 0xF3}, 8U, true, true},
+		/* Refused after a statement: no byte, and an odd number of bytes. */
+		{{0xF1, 0xF1, 0xF1, 0xF1}, 0U, false, false},
+		{{0xF1, 0xF1, 0xF1, 0xF1}, 3U, false, false},
+		/* Statements that run past the end: alone, at a vendor id, in a string. */
+		{{0xF1, 0xF1}, 2U, true, false},
+		{{0xF1, 0xF1, 0xF5, 0xF5}, 4U, true, false},
+		{{0xF3, 0xF3, 0xF9, 0xF9, 0x41, 0x00, 0xF3, 0xF3}, 8U, true, false},
+		/* A pool without its close, and a pool with nothing after it. */
+		{{0xE8, 0xE8, 0x00, 0x00}, 4U, true, false},
+		{{0xE8, 0xE8, 0x00, 0x00, 0xE8, 0xE8}, 6U, true, false},
+	};
+	struct pnp_vm *vm = &vm_check_machine;
+	uint8_t image[sizeof(firsts[0].image)];
+
+	for (size_t i = 0U; i < VM_CHECK_ARRAY_SIZE(firsts); i++) {
+		memcpy(image, firsts[i].image, sizeof(image));
+
+		if ((pnp_vm_init(vm, NULL, NULL, image, firsts[i].size) == 0) != firsts[i].taken) {
+			(void)snprintf(message, VM_CHECK_MESSAGE_SIZE,
+				       "first instruction %u: pnp_vm_init() %s the image",
+				       (unsigned int)i, firsts[i].taken ? "refuses" : "takes");
+			return false;
+		}
+
+		if (pnp_vm_mode_first(vm) != firsts[i].mode) {
+			(void)snprintf(message, VM_CHECK_MESSAGE_SIZE,
+				       "first instruction %u, %02x %02x: pnp_vm_mode_first() %s",
+				       (unsigned int)i, (unsigned int)image[0],
+				       (unsigned int)image[1],
+				       firsts[i].mode ? "says false" : "says true");
+			return false;
+		}
+
+		if (!vm_check_mode_stays(vm, firsts[i].mode)) {
+			(void)snprintf(message, VM_CHECK_MESSAGE_SIZE,
+				       "first instruction %u, %02x %02x: what pnp_vm_mode_first() "
+				       "says changes while the payload runs",
+				       (unsigned int)i, (unsigned int)firsts[i].image[0],
+				       (unsigned int)firsts[i].image[1]);
+			return false;
+		}
+	}
+
+	return true;
+}
+
+struct vm_check_counter {
+	uint32_t reports;
+};
+
+static void vm_check_count_report(void *ctx, const uint8_t report[PNP_VM_REPORT_SIZE])
+{
+	struct vm_check_counter *counter = ctx;
+
+	(void)report;
+	counter->reports++;
+}
+
+static const struct pnp_vm_port vm_check_counting_port = {
+	.report = vm_check_count_report,
+};
+
+/*
+ * A step before a deadline or inside the gap changes nothing, a late step
+ * counts from its own time, a step after the end does nothing, and the time
+ * may start anywhere.
+ */
+static bool vm_check_deadlines(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_counter counter = {0};
+	uint8_t image[4] = {0x04, 0x00, 0x05, 0x00};
+	const int64_t start = -1000000;
+	/* The last time before the release is due; with a key-down time of 1 ms, the start. */
+	const int64_t early = start + PNP_VM_KEY_DOWN_MS - 1;
+	const int64_t late = start + PNP_VM_KEY_DOWN_MS + 100;
+	/* The last time inside the gap; with a gap of 1 ms, the release. */
+	const int64_t inside = late + PNP_VM_KEY_GAP_MS - 1;
+	/* Long after the gap has ended. */
+	const int64_t later = late + PNP_VM_KEY_GAP_MS + 30;
+	const int64_t end = later + PNP_VM_KEY_DOWN_MS;
+
+	return vm_check_expect(message,
+			       pnp_vm_init(vm, &vm_check_counting_port, &counter, image,
+					   sizeof(image)) == 0,
+			       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, start) == PNP_VM_WAITING && counter.reports == 1U,
+			       "the first keystroke does not start at the first step") &&
+	       vm_check_expect(message, pnp_vm_deadline(vm) == start + PNP_VM_KEY_DOWN_MS,
+			       "the release is not due after the key-down time") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, early) == PNP_VM_WAITING && counter.reports == 1U,
+			       "a step before the deadline does something") &&
+	       vm_check_expect(message, pnp_vm_deadline(vm) == start + PNP_VM_KEY_DOWN_MS,
+			       "a step before the deadline moves the deadline") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, late) == PNP_VM_RUNNING && counter.reports == 2U,
+			       "a late step does not release the key") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, late) == PNP_VM_WAITING && counter.reports == 2U,
+			       "the next keystroke does not wait for the gap") &&
+	       vm_check_expect(message, pnp_vm_deadline(vm) == late + PNP_VM_KEY_GAP_MS,
+			       "the gap does not count from the release") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, inside) == PNP_VM_WAITING && counter.reports == 2U,
+			       "a step inside the gap does something") &&
+	       vm_check_expect(message, pnp_vm_deadline(vm) == late + PNP_VM_KEY_GAP_MS,
+			       "a step inside the gap moves its end") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, later) == PNP_VM_WAITING && counter.reports == 3U,
+			       "the next keystroke does not start after the gap") &&
+	       vm_check_expect(message, pnp_vm_deadline(vm) == end,
+			       "a keystroke after the gap does not count from its own step") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, end) == PNP_VM_RUNNING && counter.reports == 4U,
+			       "the second keystroke is not released") &&
+	       vm_check_expect(message, pnp_vm_step(vm, end) == PNP_VM_DONE,
+			       "the payload does not end after its last unit") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, end + 1000) == PNP_VM_DONE && counter.reports == 4U,
+			       "a step after the end does something") &&
+	       vm_check_expect(message, pnp_vm_fault(vm) == PNP_VM_FAULT_NONE,
+			       "a clean end has a fault");
+}
+
+/*
+ * A delay waits until its deadline, whatever is stepped before; the step at
+ * the deadline goes on to the next instruction. A delay after a late step,
+ * and the instruction after a delay whose end is stepped late, count from
+ * that step.
+ */
+static bool vm_check_delay(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_counter counter = {0};
+	/* A delay of 20 ms, a keystroke, a delay of 20 ms, a keystroke. */
+	uint8_t image[8] = {0x00, 0x14, 0x04, 0x00, 0x00, 0x14, 0x05, 0x00};
+	/* The keystroke goes down at 120; this is long after its release is due. */
+	const int64_t late = 120 + PNP_VM_KEY_DOWN_MS + 180;
+	/* Long after the second delay and the gap have ended. */
+	const int64_t later = late + 20 + PNP_VM_KEY_GAP_MS + 30;
+
+	return vm_check_expect(message,
+			       pnp_vm_init(vm, &vm_check_counting_port, &counter, image,
+					   sizeof(image)) == 0,
+			       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 100) == PNP_VM_WAITING && pnp_vm_deadline(vm) == 120,
+			       "a delay does not wait for its length") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 119) == PNP_VM_WAITING &&
+				       pnp_vm_deadline(vm) == 120 && counter.reports == 0U,
+			       "a step before the end of a delay does something") &&
+	       vm_check_expect(
+		       message, pnp_vm_step(vm, 120) == PNP_VM_WAITING && counter.reports == 1U,
+		       "the step at the end of a delay does not run the next instruction") &&
+	       vm_check_expect(message, pnp_vm_deadline(vm) == 120 + PNP_VM_KEY_DOWN_MS,
+			       "the keystroke after a delay does not start at that step") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, late) == PNP_VM_RUNNING && counter.reports == 2U,
+			       "a late step does not release the key") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, late) == PNP_VM_WAITING &&
+				       pnp_vm_deadline(vm) == late + 20,
+			       "a delay after a late step does not count from that step") &&
+	       vm_check_expect(
+		       message,
+		       pnp_vm_step(vm, later) == PNP_VM_WAITING && counter.reports == 3U &&
+			       pnp_vm_deadline(vm) == later + PNP_VM_KEY_DOWN_MS,
+		       "a late step at the end of a delay does not count from its own time");
+}
+
+/*
+ * Whether the gap that an image starts just before the last time ends at the
+ * last time. The first of the given steps runs at the given time, the others
+ * at the time before the last one, and the image lets a key go in the last of
+ * them. The next step presses a key: it must wait for the gap and send
+ * nothing.
+ */
+static bool vm_check_gap_ends(char message[VM_CHECK_MESSAGE_SIZE], struct pnp_vm *vm,
+			      uint8_t *image, size_t size, int64_t first, int steps,
+			      const char *text)
+{
+	const int64_t before = INT64_MAX - 1;
+	struct vm_check_counter counter = {0};
+	uint32_t sent;
+
+	if (!vm_check_expect(message,
+			     pnp_vm_init(vm, &vm_check_counting_port, &counter, image, size) == 0,
+			     "pnp_vm_init() refuses a good image")) {
+		return false;
+	}
+
+	(void)pnp_vm_step(vm, first);
+	for (int step = 1; step < steps; step++) {
+		(void)pnp_vm_step(vm, before);
+	}
+
+	sent = counter.reports;
+
+	return vm_check_expect(message,
+			       pnp_vm_step(vm, before) == PNP_VM_WAITING &&
+				       pnp_vm_deadline(vm) == INT64_MAX && counter.reports == sent,
+			       text);
+}
+
+/*
+ * At the last time that can be told a wait ends there, and the payload goes
+ * on. A gap that would end after the last time ends at it, whatever lets the
+ * key go before it.
+ */
+static bool vm_check_clock(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_counter counter = {0};
+	/* A keystroke, a delay of 20 ms, a keystroke. */
+	uint8_t image[6] = {0x04, 0x00, 0x00, 0x14, 0x05, 0x00};
+	/* A keystroke after each of these: a keystroke, a hold and its release, the reset. */
+	uint8_t stroke[4] = {0x04, 0x00, 0x05, 0x00};
+	uint8_t hold[10] = {0xFF, 0xF8, 0x06, 0x00, 0xEE, 0xE8, 0x06, 0x00, 0x05, 0x00};
+	uint8_t reset[4] = {0x04, 0xED, 0x05, 0x00};
+	const int64_t last = INT64_MAX;
+
+	return vm_check_expect(message,
+			       pnp_vm_init(vm, &vm_check_counting_port, &counter, image,
+					   sizeof(image)) == 0,
+			       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, last - 1) == PNP_VM_WAITING &&
+				       pnp_vm_deadline(vm) == last,
+			       "a release that is due after the last time is not due at it") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, last) == PNP_VM_RUNNING && counter.reports == 2U,
+			       "a key is not released at the last time") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, last) == PNP_VM_WAITING &&
+				       pnp_vm_deadline(vm) == last && counter.reports == 2U,
+			       "a delay at the last time does not end at it") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, last) == PNP_VM_WAITING && counter.reports == 3U,
+			       "a gap at the last time does not end at it") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, last) == PNP_VM_RUNNING && counter.reports == 4U,
+			       "a key is not released at the last time") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, last) == PNP_VM_DONE &&
+				       pnp_vm_fault(vm) == PNP_VM_FAULT_NONE,
+			       "a payload does not end at the last time") &&
+	       vm_check_gap_ends(message, vm, stroke, sizeof(stroke), last - 1 - PNP_VM_KEY_DOWN_MS,
+				 2, "the gap after a keystroke does not end at the last time") &&
+	       vm_check_gap_ends(message, vm, hold, sizeof(hold), last - 1, 2,
+				 "the gap after a release does not end at the last time") &&
+	       vm_check_gap_ends(message, vm, reset, sizeof(reset), last - 1, 1,
+				 "the gap after the reset does not end at the last time");
+}
+
+/*
+ * A key that goes down with a modifier that is not held yet: the press sends
+ * the modifier and then the key within one step, and the release sends the
+ * key and then the modifier within one step.
+ */
+static bool vm_check_pairs(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_counter counter = {0};
+	/* An uppercase H: the usage of h with the left shift. */
+	uint8_t image[2] = {0x0B, 0x02};
+
+	return vm_check_expect(message,
+			       pnp_vm_init(vm, &vm_check_counting_port, &counter, image,
+					   sizeof(image)) == 0,
+			       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 0) == PNP_VM_WAITING && counter.reports == 2U,
+			       "the press of H is not two reports in one step") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, PNP_VM_KEY_DOWN_MS) == PNP_VM_RUNNING &&
+				       counter.reports == 4U,
+			       "the release of H is not two reports in one step");
+}
+
+/* The kept values of the reserved variables can be read from outside. */
+static bool vm_check_kept(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	/* A pool with one register that holds 5, and its copy to the jitter maximum. */
+	uint8_t image[] = {0xE8, 0xE8, 0x05, 0x00, 0xE8, 0xE8, 0xE8,
+			   0x01, 0xA3, 0x42, 0x00, 0x01, 0x00, 0x00};
+
+	return vm_check_expect(message, pnp_vm_init(vm, NULL, NULL, image, sizeof(image)) == 0,
+			       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message, pnp_vm_start(vm) == 3U,
+			       "an image does not start after its pool") &&
+	       vm_check_expect(message, pnp_vm_reserved(vm, PNP_VM_ID_JITTER_MAX) == 20U,
+			       "the jitter maximum does not start at 20") &&
+	       vm_check_expect(message, pnp_vm_reserved(vm, PNP_VM_ID_BUTTON_ENABLED) == 1U,
+			       "the button does not start enabled") &&
+	       /* An id that names nothing, a constant, and a variable's low byte on other pages. */
+	       vm_check_expect(message,
+			       pnp_vm_reserved(vm, 0x4275U) == 0U &&
+				       pnp_vm_reserved(vm, 0x4268U) == 0U &&
+				       pnp_vm_reserved(vm, 0x00A3U) == 0U &&
+				       pnp_vm_reserved(vm, 0x43A3U) == 0U,
+			       "an id that is no reserved variable has a value") &&
+	       vm_check_expect(message, pnp_vm_step(vm, 0) == PNP_VM_RUNNING,
+			       "an assignment does not run") &&
+	       vm_check_expect(message, pnp_vm_reserved(vm, PNP_VM_ID_JITTER_MAX) == 5U,
+			       "a write to a reserved variable is not kept");
+}
+
+struct vm_check_reads {
+	uint32_t count;
+};
+
+/* Supplies 5 at the first read, 6 at the second and so on. */
+static bool vm_check_count_read(void *ctx, uint16_t id, uint16_t *value)
+{
+	struct vm_check_reads *reads = ctx;
+
+	(void)id;
+	reads->count++;
+	*value = (uint16_t)(4U + reads->count);
+
+	return true;
+}
+
+static const struct pnp_vm_port vm_check_reading_port = {
+	.reserved_get = vm_check_count_read,
+};
+
+/* The caller is asked at every read of a reserved variable, also within one instruction. */
+static bool vm_check_reads(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_reads reads = {0};
+	/*
+	 * A pool of two registers. The first becomes the sum of two reads of the
+	 * random number, the second a third read.
+	 */
+	uint8_t image[] = {0xE8, 0xE8, 0x00, 0x00, 0x00, 0x00, 0xE8, 0xE8, 0xE8,
+			   0x01, 0x00, 0x01, 0xA8, 0x42, 0xA8, 0x42, 0xE8, 0x02,
+			   0xE8, 0x01, 0x00, 0x02, 0xA8, 0x42, 0x00, 0x00};
+
+	return vm_check_expect(
+		       message,
+		       pnp_vm_init(vm, &vm_check_reading_port, &reads, image, sizeof(image)) == 0,
+		       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 0) == PNP_VM_RUNNING &&
+				       pnp_vm_step(vm, 0) == PNP_VM_RUNNING,
+			       "an assignment does not run") &&
+	       vm_check_expect(message, reads.count == 3U,
+			       "the caller is not asked at every read of a reserved variable") &&
+	       vm_check_expect(message,
+			       image[2] == 11U && image[3] == 0U && image[4] == 7U &&
+				       image[5] == 0U,
+			       "a read does not take the value that the caller supplies");
+}
+
+/*
+ * As many calls as the machine has frames can be open at once. The next call
+ * ends the payload and resets the keyboard.
+ */
+static bool vm_check_depth(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_counter counter = {0};
+	/* A call of the first unit, which is the call itself. */
+	uint8_t image[4] = {0xF7, 0xF7, 0x00, 0x00};
+
+	if (!vm_check_expect(
+		    message,
+		    pnp_vm_init(vm, &vm_check_counting_port, &counter, image, sizeof(image)) == 0,
+		    "pnp_vm_init() refuses a good image")) {
+		return false;
+	}
+
+	for (int call = 0; call < PNP_VM_CALL_DEPTH; call++) {
+		if (!vm_check_expect(message, pnp_vm_step(vm, 0) == PNP_VM_RUNNING,
+				     "a call that has a frame does not run")) {
+			return false;
+		}
+	}
+
+	return vm_check_expect(message, counter.reports == 0U, "a call sends a report") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 0) == PNP_VM_DONE &&
+				       pnp_vm_fault(vm) == PNP_VM_FAULT_STACK,
+			       "a call without a frame does not end the payload") &&
+	       vm_check_expect(message, counter.reports == 1U,
+			       "a call without a frame does not reset the keyboard");
+}
+
+struct vm_check_traced {
+	uint32_t count;
+	/* The unit of the instruction traced last. */
+	uint32_t last;
+	bool strayed;
+};
+
+/* The run of the image below: the unit and the word of each instruction. */
+static const uint32_t vm_check_order[][2] = {
+	{0U, 0xF7F7U}, {3U, 0xFDFDU}, {2U, 0x1400U}, {3U, 0xFDFDU},
+	{4U, 0x0004U}, {5U, 0x0005U}, {6U, 0xEFEFU},
+};
+
+static void vm_check_trace_order(void *ctx, enum pnp_vm_trace what, uint32_t at, uint32_t value)
+{
+	struct vm_check_traced *traced = ctx;
+
+	if (what != PNP_VM_TRACE_INSTRUCTION) {
+		/* A delay or a keystroke names the unit of the instruction that started it. */
+		if (traced->count == 0U || at != traced->last) {
+			traced->strayed = true;
+		}
+
+		return;
+	}
+
+	if (traced->count >= VM_CHECK_ARRAY_SIZE(vm_check_order) ||
+	    vm_check_order[traced->count][0] != at || vm_check_order[traced->count][1] != value) {
+		traced->strayed = true;
+	}
+
+	traced->last = at;
+	traced->count++;
+}
+
+static const struct pnp_vm_port vm_check_tracing_port = {
+	.trace = vm_check_trace_order,
+};
+
+/*
+ * Every instruction that starts is traced once, in the order of the run: one
+ * that waits for the gap when it starts, and none that a false block passes
+ * over. A delay or a keystroke names the unit of its instruction.
+ */
+static bool vm_check_traced(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_traced traced = {0};
+	/*
+	 * A call of unit 3, a delay of 20 ms, a return, two keystrokes of which
+	 * the second waits for the gap, and a false block around a keystroke.
+	 */
+	uint8_t image[] = {0xF7, 0xF7, 0x03, 0x00, 0x00, 0x14, 0xFD, 0xFD, 0x04, 0x00, 0x05, 0x00,
+			   0xEF, 0xEF, 0x67, 0x42, 0x00, 0x01, 0x06, 0x00, 0x1F, 0xF4, 0x00, 0x01};
+	enum pnp_vm_status status = PNP_VM_RUNNING;
+	int64_t now = 0;
+
+	if (!vm_check_expect(
+		    message,
+		    pnp_vm_init(vm, &vm_check_tracing_port, &traced, image, sizeof(image)) == 0,
+		    "pnp_vm_init() refuses a good image")) {
+		return false;
+	}
+
+	for (int step = 0; step < 20 && status != PNP_VM_DONE; step++) {
+		status = pnp_vm_step(vm, now);
+		if (status == PNP_VM_WAITING) {
+			now = pnp_vm_deadline(vm);
+		}
+	}
+
+	return vm_check_expect(message, status == PNP_VM_DONE,
+			       "a payload with a call does not end") &&
+	       vm_check_expect(
+		       message,
+		       !traced.strayed && traced.count == VM_CHECK_ARRAY_SIZE(vm_check_order),
+		       "the instructions are not traced once each, in the order of the run");
+}
+
+/* A port without a function. */
+static const struct pnp_vm_port vm_check_empty_port = {
+	.report = NULL,
+};
+
+/* A machine without a port, or with a port without a function, runs its payload to the end. */
+static bool vm_check_alone(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	static const struct pnp_vm_port *const ports[] = {NULL, &vm_check_empty_port};
+	static const char *const names[] = {"without a port", "with a port without a function"};
+	struct pnp_vm *vm = &vm_check_machine;
+	/*
+	 * A keystroke, a hold, a delay of 20 ms, a release, the reset, the green
+	 * LED, the exfiltration of a reserved variable, attack mode HID, the
+	 * system LEDs off, and a delay of the jitter maximum, 20 ms.
+	 */
+	uint8_t image[] = {0x04, 0x02, 0xFF, 0xF8, 0x05, 0x00, 0x00, 0x14, 0xEE, 0xE8,
+			   0x05, 0x00, 0x04, 0xED, 0xEB, 0xED, 0xF6, 0xE9, 0x80, 0x42,
+			   0xF1, 0xF1, 0xF1, 0xF1, 0x02, 0xED, 0xE7, 0xE9, 0xA3, 0x42};
+
+	for (size_t i = 0U; i < VM_CHECK_ARRAY_SIZE(ports); i++) {
+		enum pnp_vm_status status = PNP_VM_RUNNING;
+		const char *wrong = NULL;
+		int64_t now = 0;
+
+		if (!vm_check_expect(message,
+				     pnp_vm_init(vm, ports[i], NULL, image, sizeof(image)) == 0,
+				     "pnp_vm_init() refuses a good image")) {
+			return false;
+		}
+
+		for (int step = 0; step < 100 && status != PNP_VM_DONE; step++) {
+			status = pnp_vm_step(vm, now);
+			if (status == PNP_VM_WAITING) {
+				now = pnp_vm_deadline(vm);
+			}
+		}
+
+		if (status != PNP_VM_DONE) {
+			wrong = "does not finish";
+		} else if (pnp_vm_fault(vm) != PNP_VM_FAULT_NONE) {
+			wrong = "ends with a fault";
+		} else if (now != PNP_VM_KEY_DOWN_MS + PNP_VM_KEY_GAP_MS + 40) {
+			wrong = "keeps no time";
+		} else if (pnp_vm_reserved(vm, PNP_VM_ID_SYSTEM_LEDS_ENABLED) != 0U) {
+			wrong = "does not keep what its payload writes";
+		}
+
+		if (wrong != NULL) {
+			(void)snprintf(message, VM_CHECK_MESSAGE_SIZE, "a machine %s %s", names[i],
+				       wrong);
+			return false;
+		}
+	}
+
+	return true;
+}
+
+/*
+ * One step of a payload: what it returns, and whether pnp_vm_mode_first()
+ * still says what it said before the payload ran.
+ */
+static bool vm_check_mode_step(char message[VM_CHECK_MESSAGE_SIZE], struct pnp_vm *vm, int64_t now,
+			       enum pnp_vm_status status, bool mode)
+{
+	enum pnp_vm_status got = pnp_vm_step(vm, now);
+
+	if (got != status) {
+		(void)snprintf(message, VM_CHECK_MESSAGE_SIZE, "a step returns %u, expected %u",
+			       (unsigned int)got, (unsigned int)status);
+		return false;
+	}
+
+	return vm_check_expect(message, pnp_vm_mode_first(vm) == mode,
+			       "what pnp_vm_mode_first() says changes while the payload runs");
+}
+
+/*
+ * What pnp_vm_mode_first() says belongs to the image: it does not change
+ * while the payload runs, after a restart or after the end, whatever
+ * instruction comes next.
+ */
+static bool vm_check_mode_kept(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	/* Attack mode HID, a keystroke, restart. */
+	uint8_t first[] = {0xF1, 0xF1, 0xF1, 0xF1, 0x04, 0x00, 0xEA, 0xF1};
+	/* A keystroke, attack mode HID, stop. */
+	uint8_t later[] = {0x04, 0x00, 0xF1, 0xF1, 0xF1, 0xF1, 0xEB, 0xF1};
+
+	return vm_check_expect(message, pnp_vm_init(vm, NULL, NULL, first, sizeof(first)) == 0,
+			       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message, pnp_vm_mode_first(vm),
+			       "a payload does not start with its attack mode") &&
+	       vm_check_mode_step(message, vm, 0, PNP_VM_RUNNING, true) &&
+	       vm_check_mode_step(message, vm, 0, PNP_VM_WAITING, true) &&
+	       vm_check_mode_step(message, vm, PNP_VM_KEY_DOWN_MS, PNP_VM_RUNNING, true) &&
+	       vm_check_mode_step(message, vm, PNP_VM_KEY_DOWN_MS, PNP_VM_RESTART, true) &&
+	       vm_check_mode_step(message, vm, PNP_VM_KEY_DOWN_MS, PNP_VM_RUNNING, true) &&
+	       vm_check_expect(message, pnp_vm_init(vm, NULL, NULL, later, sizeof(later)) == 0,
+			       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message, !pnp_vm_mode_first(vm),
+			       "a payload starts with an attack mode statement that comes later") &&
+	       vm_check_mode_step(message, vm, 0, PNP_VM_WAITING, false) &&
+	       vm_check_mode_step(message, vm, PNP_VM_KEY_DOWN_MS, PNP_VM_RUNNING, false) &&
+	       vm_check_mode_step(message, vm, PNP_VM_KEY_DOWN_MS, PNP_VM_RUNNING, false) &&
+	       vm_check_mode_step(message, vm, PNP_VM_KEY_DOWN_MS, PNP_VM_DONE, false);
+}
+
+bool vm_check_interface(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	message[0] = '\0';
+
+	return vm_check_arguments(message) && vm_check_mode_first(message) &&
+	       vm_check_deadlines(message) && vm_check_delay(message) && vm_check_clock(message) &&
+	       vm_check_pairs(message) && vm_check_kept(message) && vm_check_reads(message) &&
+	       vm_check_depth(message) && vm_check_traced(message) && vm_check_alone(message) &&
+	       vm_check_mode_kept(message);
+}

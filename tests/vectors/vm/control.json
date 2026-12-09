@@ -1,0 +1,603 @@
+{
+ "about": "Blocks, jumps, functions and the definition of the button handler.",
+ "cases": [
+  {
+   "name": "block/false",
+   "what": "A false block is passed over.",
+   "image": "efef 6742 0001 0400 1ff4 0001 0500",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0005"]
+   }
+  },
+  {
+   "name": "block/true",
+   "what": "A true block runs, and its close does nothing.",
+   "image": "efef 6842 0001 0400 1ff4 0001 0500",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004", "0005"]
+   }
+  },
+  {
+   "name": "block/condition-from-register",
+   "what": "Any value but zero is true.",
+   "image": "e8e8 0080 0000 e8e8 efef 0001 0001 0400 1ff4 0001 efef 0002 0002 0500 1ff4 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004"]
+   }
+  },
+  {
+   "name": "block/nested-false",
+   "what": "The close of an inner block is passed over on the way to the close of a false block: a key between the two closes is not typed.",
+   "image": "efef 6742 0001 efef 6842 0002 0400 1ff4 0002 0600 1ff4 0001 0500",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0005"]
+   }
+  },
+  {
+   "name": "block/close-in-an-operand",
+   "what": "The close of a false block is found by instructions, not by its bytes.",
+   "ruling": "R25",
+   "image": "e8e8 aaaa e8e8 efef 6742 0001 e801 1ff4 0001 0000 0400 1ff4 0001 0500",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0005"],
+    "registers": ["aaaa"]
+   }
+  },
+  {
+   "name": "block/ids-are-words",
+   "what": "The id of a block is its whole unit: a close whose id differs in the first byte only does not end a false block.",
+   "image": "efef 6742 0101 efef 6842 0001 0400 1ff4 0001 0500 1ff4 0101 0600",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0006"]
+   }
+  },
+  {
+   "name": "block/handler-with-the-same-id",
+   "what": "The ids of blocks and of handlers are two sets: the close of a handler with the block's id does not end a false block.",
+   "image": "efef 6742 0001 eaee 0001 0400 ebf4 0001 0500 1ff4 0001 0600",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0006"],
+    "writes": []
+   }
+  },
+  {
+   "name": "block/continues-after-the-close",
+   "what": "After a false block the payload goes on behind the close, which is not executed: in a function that carries the same id it would end the function.",
+   "image": "f8f8 0e00 efef 6742 0001 efef 6742 0001 0400 1ff4 0001 0500 1ff4 0001 f7f7 0500 0600",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0005", "0006"]
+   }
+  },
+  {
+   "name": "block/missing-close",
+   "what": "A false block without its close ends the payload.",
+   "ruling": "R12",
+   "image": "efef 6742 0001 0400",
+   "expect": {
+    "end": "done block",
+    "strokes": [],
+    "reports": []
+   }
+  },
+  {
+   "name": "block/truncated-inside",
+   "what": "A false block whose body runs past the end ends the payload.",
+   "ruling": "R12",
+   "image": "efef 6742 0001 e9e8",
+   "expect": {
+    "end": "done block",
+    "strokes": [],
+    "reports": []
+   }
+  },
+  {
+   "name": "block/truncated-before-a-close",
+   "what": "The walk to the close of a false block ends at an instruction that runs past the end: the bytes of a close among its operands are not the close.",
+   "ruling": "R25",
+   "image": "efef 6742 0001 e801 1ff4 0001",
+   "expect": {
+    "end": "done block",
+    "strokes": [],
+    "reports": []
+   }
+  },
+  {
+   "name": "block/close-before-the-block",
+   "what": "The walk to the close of a false block starts behind the block's operands: a close with the same id before the block is not its close, and the operands are not read as instructions.",
+   "ruling": "R25",
+   "image": "efef 6842 0001 0400 1ff4 0001 efef e8e9 0001 1ff4 0001 0500 1ff4 0001 0600",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004", "0005", "0006"]
+   }
+  },
+  {
+   "name": "block/stray-close",
+   "what": "A block close that belongs to no running function does nothing.",
+   "image": "1ff4 0009 0400",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004"]
+   }
+  },
+  {
+   "name": "block/loop",
+   "what": "A loop is a block with a jump back to its header.",
+   "image": "e8e8 0300 0100 e8e8 efef 0001 0001 0400 e801 0001 0001 0002 e803 f8f8 0400 1ff4 0001 0500",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004", "0004", "0004", "0005"],
+    "registers": ["0", "1"]
+   }
+  },
+  {
+   "name": "block/random-condition-without-source",
+   "what": "A block whose condition is a random value that nobody draws ends the payload: the block is neither entered nor passed over.",
+   "ruling": "R28",
+   "image": "efef a842 0001 0400 1ff4 0001 0500",
+   "expect": {
+    "end": "done unsupported",
+    "strokes": [],
+    "reports": ["0 0000000000000000"]
+   }
+  },
+  {
+   "name": "jump/forward",
+   "what": "A jump continues at its target.",
+   "image": "f8f8 0300 0400 0500",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0005"]
+   }
+  },
+  {
+   "name": "jump/into-the-pool",
+   "what": "A jump may lead into the pool: the two registers there hold a jump, which is executed and passes over the keystroke behind the first jump.",
+   "ruling": "R6",
+   "image": "e8e8 f8f8 0700 e8e8 f8f8 0100 0400 0500",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0005"],
+    "registers": ["f8f8", "7"]
+   }
+  },
+  {
+   "name": "jump/to-the-end",
+   "what": "A target equal to the number of units is the end.",
+   "image": "f8f8 0200",
+   "expect": {
+    "end": "done none"
+   }
+  },
+  {
+   "name": "jump/beyond",
+   "what": "A jump beyond the image ends the payload.",
+   "ruling": "R12",
+   "image": "0400 f8f8 0400",
+   "expect": {
+    "end": "done target",
+    "strokes": ["0004"],
+    "reports": ["0 0000040000000000", "5 0000000000000000"]
+   }
+  },
+  {
+   "name": "jump/endless",
+   "what": "A payload that never ends keeps running.",
+   "ruling": "R30",
+   "image": "f8f8 0000",
+   "steps": 1000,
+   "expect": {
+    "end": "running none"
+   }
+  },
+  {
+   "name": "call/and-return",
+   "what": "A call runs a function's body, and a return goes back.",
+   "image": "efef 6742 0001 0400 fdfd 1ff4 0001 f7f7 0300 0500",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004", "0005"]
+   }
+  },
+  {
+   "name": "call/function-end",
+   "what": "The close of the running function's block returns.",
+   "image": "efef 6742 0001 0400 1ff4 0001 f7f7 0300 0500",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004", "0005"]
+   }
+  },
+  {
+   "name": "call/forward",
+   "what": "A call may come before its function.",
+   "ruling": "R6",
+   "image": "f7f7 0600 0500 efef 6742 0001 0400 1ff4 0001",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004", "0005"]
+   }
+  },
+  {
+   "name": "call/nested",
+   "what": "A function may call another; each close returns to its own caller.",
+   "image": "efef 6742 0001 0400 f7f7 0c00 0600 1ff4 0001 efef 6742 0002 0500 1ff4 0002 f7f7 0300 0700",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004", "0005", "0006", "0007"]
+   }
+  },
+  {
+   "name": "call/inner-block-close",
+   "what": "The close of a block inside a function does not end the function.",
+   "image": "efef 6742 0001 efef 6842 0002 0400 1ff4 0002 0500 1ff4 0001 f7f7 0300 0600",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004", "0005", "0006"]
+   }
+  },
+  {
+   "name": "call/ids-are-words",
+   "what": "The id that ends a function is a whole unit: a close whose id differs in the first byte only does not end it.",
+   "image": "f8f8 0e00 efef 6742 0101 efef 6842 0001 0400 1ff4 0001 0500 1ff4 0101 f7f7 0500 0600",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004", "0005", "0006"]
+   }
+  },
+  {
+   "name": "call/close-of-the-caller",
+   "what": "Only a close with the id of the running function ends it: a close with the id of its caller does nothing.",
+   "ruling": "R6",
+   "image": "efef 6742 0001 f7f7 0b00 0400 1ff4 0001 efef 6742 0002 1ff4 0001 0500 1ff4 0002 f7f7 0300 0600",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0005", "0004", "0006"]
+   }
+  },
+  {
+   "name": "call/return-from-inner-block",
+   "what": "A return inside an inner block ends the function.",
+   "image": "efef 6742 0001 efef 6842 0002 fdfd 1ff4 0002 0400 1ff4 0001 f7f7 0300 0500",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0005"]
+   }
+  },
+  {
+   "name": "call/return-to-its-caller",
+   "what": "A return in a function that another function called goes back into the caller.",
+   "image": "efef 6742 0001 f7f7 0c00 0400 fdfd 1ff4 0001 efef 6742 0002 fdfd 1ff4 0002 f7f7 0300 0500",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004", "0005"]
+   }
+  },
+  {
+   "name": "call/return-without-call",
+   "what": "A return with no call to return from is passed over.",
+   "ruling": "R12",
+   "image": "fdfd 0400",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004"]
+   }
+  },
+  {
+   "name": "call/depth",
+   "what": "A call with every frame in use ends the payload and resets the keyboard.",
+   "ruling": "R7",
+   "image": "efef 6742 0001 f7f7 0300 1ff4 0001 f7f7 0300",
+   "expect": {
+    "end": "done stack",
+    "reports": ["0 0000000000000000"]
+   }
+  },
+  {
+   "name": "call/depth-64",
+   "what": "Sixty-four calls can be open at once: a function that calls itself that deep returns from every call.",
+   "ruling": "R7",
+   "image": "e8e8 4000 0100 e8e8 efef 6742 0001 e801 0001 0001 0002 e803 efef 0001 0002 f7f7 0700 1ff4 0002 1ff4 0001 f7f7 0700 0400",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004"],
+    "registers": ["0", "1"]
+   }
+  },
+  {
+   "name": "call/depth-65",
+   "what": "The sixty-fifth open call finds every frame in use and ends the payload.",
+   "ruling": "R7",
+   "image": "e8e8 4100 0100 e8e8 efef 6742 0001 e801 0001 0001 0002 e803 efef 0001 0002 f7f7 0700 1ff4 0002 1ff4 0001 f7f7 0700 0400",
+   "expect": {
+    "end": "done stack",
+    "strokes": [],
+    "reports": ["0 0000000000000000"],
+    "registers": ["1", "1"]
+   }
+  },
+  {
+   "name": "call/to-the-end",
+   "what": "A call to the end of the image ends the payload.",
+   "image": "f7f7 0200",
+   "expect": {
+    "end": "done none"
+   }
+  },
+  {
+   "name": "call/to-unit-zero",
+   "what": "A call to unit 0 has no block id before it; a return ends it.",
+   "ruling": "R6",
+   "image": "0400 fdfd f7f7 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004", "0004"]
+   }
+  },
+  {
+   "name": "call/to-unit-zero-id",
+   "what": "A call to unit 0 has no unit before it and carries the block id 0: a close with another id does not end it, also when that id is the image's last unit, here 00 01.",
+   "ruling": "R6",
+   "image": "1ff4 0001 0400 fdfd f7f7 0000 0500 1ff4 0001",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004", "0004", "0005"]
+   }
+  },
+  {
+   "name": "call/to-unit-zero-close",
+   "what": "A call to unit 0 carries the block id 0: a close with the id 0 ends it.",
+   "ruling": "R6",
+   "image": "0400 1ff4 0000 f7f7 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004", "0004"]
+   }
+  },
+  {
+   "name": "call/to-unit-one",
+   "what": "A call to unit 1 carries the word of unit 0 as its block id: a close with that id ends it.",
+   "ruling": "R6",
+   "image": "ffff 0400 1ff4 ffff f7f7 0100",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004", "0004"]
+   }
+  },
+  {
+   "name": "call/into-the-pool",
+   "what": "A call may lead into the pool: the registers there hold a keystroke and a return, which are executed.",
+   "ruling": "R6",
+   "image": "e8e8 0500 fdfd e8e8 f7f7 0100 0400",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0005", "0004"],
+    "registers": ["5", "fdfd"]
+   }
+  },
+  {
+   "name": "call/beyond",
+   "what": "A call beyond the image ends the payload.",
+   "ruling": "R12",
+   "image": "f7f7 0300",
+   "expect": {
+    "end": "done target",
+    "reports": []
+   }
+  },
+  {
+   "name": "call/beyond-at-full-depth",
+   "what": "A call beyond the image ends the payload with the target fault also when every frame is in use: the keyboard is left as it is.",
+   "ruling": "R12",
+   "image": "e8e8 4000 0100 e8e8 efef 6742 0001 e801 0001 0001 0002 e803 efef 0001 0002 f7f7 0700 1ff4 0002 f7f7 ffff 1ff4 0001 f7f7 0700 0400",
+   "expect": {
+    "end": "done target",
+    "strokes": [],
+    "reports": [],
+    "registers": ["0", "1"]
+   }
+  },
+  {
+   "name": "handler/definition",
+   "what": "The definition of the button handler sets the variable that tells of it, and its body is passed over.",
+   "image": "eaee 0001 0400 ebf4 0001 0500",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0005"],
+    "writes": ["4281 1"],
+    "reserved": {
+     "4281": "1"
+    }
+   }
+  },
+  {
+   "name": "handler/block-inside",
+   "what": "A block inside the handler's body does not end the search for its close.",
+   "image": "eaee 0001 efef 6842 0002 0400 1ff4 0002 ebf4 0001 0500",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0005"]
+   }
+  },
+  {
+   "name": "handler/block-with-the-same-id",
+   "what": "The ids of blocks and of handlers are two sets: the close of a block with the handler's id does not end the handler's body.",
+   "image": "eaee 0001 efef 6842 0001 1ff4 0001 0400 ebf4 0001 0500",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0005"],
+    "writes": ["4281 1"]
+   }
+  },
+  {
+   "name": "handler/close-in-an-operand",
+   "what": "The close of a handler's body is found by instructions, not by its bytes.",
+   "ruling": "R25",
+   "image": "eaee 0001 e9e8 ebf4 0001 0400 ebf4 0001 0500",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0005"],
+    "delay_ms": 0,
+    "writes": ["4281 1"]
+   }
+  },
+  {
+   "name": "handler/missing-close",
+   "what": "A handler definition without its close ends the payload and defines nothing.",
+   "ruling": "R12",
+   "image": "eaee 0001 0400",
+   "expect": {
+    "end": "done block",
+    "strokes": [],
+    "writes": [],
+    "reserved": {},
+    "reports": []
+   }
+  },
+  {
+   "name": "handler/truncated-before-a-close",
+   "what": "The walk to the close of a handler's body ends at an instruction that runs past the end: the bytes of a close among its operands are not the close.",
+   "ruling": "R25",
+   "image": "eaee 0001 e801 ebf4 0001",
+   "expect": {
+    "end": "done block",
+    "strokes": [],
+    "writes": [],
+    "reports": []
+   }
+  },
+  {
+   "name": "handler/walk-behind-the-id",
+   "what": "The walk to the close of a handler's body starts behind the handler's id: an id with the bytes of an instruction is not read as one.",
+   "ruling": "R25",
+   "image": "eaee e9e8 ebf4 e9e8 0400 ebf4 e9e8 0500",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004", "0005"],
+    "writes": ["4281 1"]
+   }
+  },
+  {
+   "name": "handler/other-close",
+   "what": "The close of another handler id does not end the body.",
+   "image": "eaee 0001 0400 ebf4 0002 0500 ebf4 0001 0600",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0006"]
+   }
+  },
+  {
+   "name": "handler/close-alone",
+   "what": "A handler close outside a handler does nothing.",
+   "image": "ebf4 0001 0400",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004"]
+   }
+  },
+  {
+   "name": "handler/close-in-a-function",
+   "what": "A handler close with the id of the running function does not end it: the ids of blocks and of handlers are two sets.",
+   "image": "efef 6742 0001 ebf4 0001 0400 1ff4 0001 f7f7 0300 0500",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004", "0005"]
+   }
+  },
+  {
+   "name": "handler/second-definition",
+   "what": "A second definition of the handler is told like the first, although the variable holds 1 already. The walk to its close starts at it: the close of the first definition, which has the same id, is not its close.",
+   "image": "eaee 0001 0400 ebf4 0001 eaee 0001 0500 ebf4 0001 0600",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0006"],
+    "writes": ["4281 1", "4281 1"]
+   }
+  },
+  {
+   "name": "flag/survives-jump",
+   "what": "A jump leaves the flag set.",
+   "ruling": "R1",
+   "image": "e6e9 f8f8 0300 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0200"],
+    "delay_ms": 0
+   }
+  },
+  {
+   "name": "flag/survives-block",
+   "what": "A block open and a block close leave the flag set.",
+   "ruling": "R1",
+   "image": "e6e9 efef 6842 0001 1ff4 0001 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0200"],
+    "delay_ms": 0
+   }
+  },
+  {
+   "name": "flag/survives-false-block",
+   "what": "A false block that is passed over leaves the flag set.",
+   "ruling": "R1",
+   "image": "e6e9 efef 6742 0001 0400 1ff4 0001 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0200"],
+    "delay_ms": 0
+   }
+  },
+  {
+   "name": "flag/survives-call-and-return",
+   "what": "A call and a return leave the flag set.",
+   "ruling": "R1",
+   "image": "efef 6742 0001 fdfd 1ff4 0001 e6e9 f7f7 0300 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0200"],
+    "delay_ms": 0
+   }
+  },
+  {
+   "name": "flag/survives-function-end",
+   "what": "The close that ends a function leaves the flag set.",
+   "ruling": "R1",
+   "image": "efef 6742 0001 ffff 1ff4 0001 e6e9 f7f7 0300 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0200"],
+    "delay_ms": 0
+   }
+  },
+  {
+   "name": "flag/survives-handler-definition",
+   "what": "The definition of the handler leaves the flag set.",
+   "ruling": "R1",
+   "image": "e6e9 eaee 0001 0400 ebf4 0001 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0200"],
+    "delay_ms": 0
+   }
+  },
+  {
+   "name": "flag/survives-handler-close",
+   "what": "A handler close outside a handler leaves the flag set.",
+   "ruling": "R1",
+   "image": "e6e9 ebf4 0001 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0200"],
+    "delay_ms": 0
+   }
+  }
+ ]
+}

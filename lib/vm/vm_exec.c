@@ -1,0 +1,606 @@
+/*
+ * Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <errno.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#include "vm_priv.h"
+
+/* What the machine is in the middle of between two steps. */
+enum vm_state {
+	/* Nothing: the next step executes the instruction at the program counter. */
+	VM_READY,
+	/* A delay: the instruction after it runs at the first step at or after the deadline. */
+	VM_DELAYING,
+	/* A keystroke is down: its release is due at the deadline. */
+	VM_STROKE_DOWN,
+	/* The payload has ended. */
+	VM_ENDED,
+};
+
+/* The words of the operators of an assignment. */
+#define VM_OP_ADD           VM_WORD(0xE8, 0x02)
+#define VM_OP_SUBTRACT      VM_WORD(0xE8, 0x03)
+#define VM_OP_MULTIPLY      VM_WORD(0xE8, 0x04)
+#define VM_OP_DIVIDE        VM_WORD(0xE8, 0x05)
+#define VM_OP_EQUAL         VM_WORD(0xE8, 0x06)
+#define VM_OP_NOT_EQUAL     VM_WORD(0xE8, 0x07)
+#define VM_OP_LESS          VM_WORD(0xE8, 0x08)
+#define VM_OP_GREATER       VM_WORD(0xE8, 0x09)
+#define VM_OP_BIT_AND       VM_WORD(0xE8, 0x0A)
+#define VM_OP_BIT_OR        VM_WORD(0xE8, 0x0B)
+#define VM_OP_SHIFT_RIGHT   VM_WORD(0xE8, 0x0C)
+#define VM_OP_SHIFT_LEFT    VM_WORD(0xE8, 0x0D)
+#define VM_OP_MODULO        VM_WORD(0xE8, 0x0E)
+#define VM_OP_POWER         VM_WORD(0x0F, 0xE8)
+#define VM_OP_LESS_EQUAL    VM_WORD(0xE8, 0xA8)
+#define VM_OP_GREATER_EQUAL VM_WORD(0xE8, 0xA9)
+#define VM_OP_AND           VM_WORD(0xE8, 0xAA)
+#define VM_OP_OR            VM_WORD(0xE8, 0xBB)
+
+/* The highest modifier byte that a unit 00 nn can carry as a keystroke. */
+#define VM_SHORT_MODIFIERS_MAX 0x0FU
+
+static void vm_trace(const struct pnp_vm *vm, enum pnp_vm_trace what, uint32_t at, uint32_t value)
+{
+	if (vm->port != NULL && vm->port->trace != NULL) {
+		vm->port->trace(vm->ctx, what, at, value);
+	}
+}
+
+/*
+ * Ends the payload. Where a limit of the machine stops it, at a call beyond
+ * the last frame or at an instruction that the machine cannot carry out, the
+ * keyboard is reset as well: no key stays down behind a payload that was to
+ * go on.
+ */
+static enum pnp_vm_status vm_end(struct pnp_vm *vm, enum pnp_vm_fault fault, bool reset)
+{
+	vm->fault = (uint8_t)fault;
+	vm->state = VM_ENDED;
+
+	if (reset) {
+		vm_kbd_reset(vm);
+	}
+
+	return PNP_VM_DONE;
+}
+
+static uint16_t vm_power(uint16_t base, uint16_t exponent)
+{
+	uint32_t result = 1U;
+	uint32_t square = base;
+
+	/* By repeated squaring, modulo 65,536. */
+	for (uint32_t left = exponent; left != 0U; left >>= 1) {
+		if ((left & 1U) != 0U) {
+			result = (result * square) & 0xFFFFU;
+		}
+
+		square = (square * square) & 0xFFFFU;
+	}
+
+	return (uint16_t)result;
+}
+
+/* Values are 16 bits wide and wrap. A word that is no operator copies the left value. */
+static uint16_t vm_operate(uint16_t operator, uint16_t left, uint16_t right)
+{
+	uint32_t a = left;
+	uint32_t b = right;
+
+	switch (operator) {
+	case VM_OP_ADD:
+		return (uint16_t)(a + b);
+	case VM_OP_SUBTRACT:
+		return (uint16_t)(a - b);
+	case VM_OP_MULTIPLY:
+		return (uint16_t)(a * b);
+	case VM_OP_DIVIDE:
+		/* A zero divisor gives zero. */
+		return (uint16_t)((b != 0U) ? (a / b) : 0U);
+	case VM_OP_MODULO:
+		/* A zero divisor gives the left value. */
+		return (uint16_t)((b != 0U) ? (a % b) : a);
+	case VM_OP_POWER:
+		return vm_power(left, right);
+	case VM_OP_EQUAL:
+		return (a == b) ? 1U : 0U;
+	case VM_OP_NOT_EQUAL:
+		return (a != b) ? 1U : 0U;
+	case VM_OP_LESS:
+		return (a < b) ? 1U : 0U;
+	case VM_OP_GREATER:
+		return (a > b) ? 1U : 0U;
+	case VM_OP_LESS_EQUAL:
+		return (a <= b) ? 1U : 0U;
+	case VM_OP_GREATER_EQUAL:
+		return (a >= b) ? 1U : 0U;
+	case VM_OP_AND:
+		return (a != 0U && b != 0U) ? 1U : 0U;
+	case VM_OP_OR:
+		return (a != 0U || b != 0U) ? 1U : 0U;
+	case VM_OP_BIT_AND:
+		return (uint16_t)(a & b);
+	case VM_OP_BIT_OR:
+		return (uint16_t)(a | b);
+	case VM_OP_SHIFT_RIGHT:
+		/* A shift by the width of a value or more gives zero. */
+		return (uint16_t)((b < 16U) ? (a >> b) : 0U);
+	case VM_OP_SHIFT_LEFT:
+		return (uint16_t)((b < 16U) ? (a << b) : 0U);
+	default:
+		return left;
+	}
+}
+
+/* Whether the unit 00 nn at a boundary is a keystroke of modifiers alone. */
+static bool vm_short_is_stroke(const struct pnp_vm *vm, uint32_t at)
+{
+	uint8_t modifiers = vm_second(vm, at);
+
+	return vm->flag && modifiers != 0U && modifiers <= VM_SHORT_MODIFIERS_MAX;
+}
+
+/* Whether the instruction sends a report that presses a key or a modifier. */
+static bool vm_presses(const struct pnp_vm *vm, uint32_t at, enum vm_kind kind)
+{
+	switch (kind) {
+	case VM_KEY:
+	case VM_INJECT:
+	case VM_INJECT_VAR:
+	case VM_HOLD:
+	case VM_KEY_DOWN:
+	case VM_MOD_DOWN:
+	case VM_MOD_KEY_DOWN:
+		return true;
+	case VM_SHORT:
+		return vm_short_is_stroke(vm, at);
+	default:
+		return false;
+	}
+}
+
+/* The time at which a wait ends. A wait that would end after the last time ends there. */
+static int64_t vm_after(int64_t now, int64_t ms)
+{
+	return (now > INT64_MAX - ms) ? INT64_MAX : now + ms;
+}
+
+/*
+ * Starts a keystroke: its key and modifiers go down on top of the hold table.
+ * A key that comes with modifiers that are not held yet goes down after them,
+ * and its release lets it go before them.
+ */
+static enum pnp_vm_status vm_stroke(struct pnp_vm *vm, int64_t now, uint32_t at, uint8_t usage,
+				    uint8_t modifiers)
+{
+	vm->flag = false;
+	vm_trace(vm, PNP_VM_TRACE_STROKE, at, (uint32_t)usage | ((uint32_t)modifiers << 8));
+	vm->stroke_modifiers = 0U;
+
+	if (usage != 0U) {
+		vm->stroke_modifiers = modifiers & (uint8_t)~vm->held_modifiers;
+	}
+
+	if (vm->stroke_modifiers != 0U) {
+		/* The modifiers first, in a report of their own. */
+		vm_kbd_report(vm, 0U, modifiers);
+	}
+
+	vm_kbd_report(vm, usage, modifiers);
+	vm->state = VM_STROKE_DOWN;
+	vm->deadline = vm_after(now, PNP_VM_KEY_DOWN_MS);
+
+	return PNP_VM_WAITING;
+}
+
+static enum pnp_vm_status vm_delay(struct pnp_vm *vm, int64_t now, uint32_t at, uint32_t ms)
+{
+	vm_trace(vm, PNP_VM_TRACE_DELAY, at, ms);
+
+	if (ms == 0U) {
+		return PNP_VM_RUNNING;
+	}
+
+	vm->state = VM_DELAYING;
+	vm->deadline = vm_after(now, (int64_t)ms);
+
+	return PNP_VM_WAITING;
+}
+
+static void vm_led(const struct pnp_vm *vm, enum pnp_vm_led led)
+{
+	if (vm->port != NULL && vm->port->led != NULL) {
+		vm->port->led(vm->ctx, led);
+	}
+}
+
+/*
+ * Adds a key and modifiers to the hold table and tells the host. A key that
+ * comes with modifiers that are not held yet goes down after them.
+ */
+static void vm_table_hold(struct pnp_vm *vm, uint8_t usage, uint8_t modifiers)
+{
+	vm->flag = false;
+
+	if (usage != 0U && (modifiers & (uint8_t)~vm->held_modifiers) != 0U) {
+		/* The modifiers first, in a report of their own. */
+		vm_kbd_hold(vm, 0U, modifiers);
+		vm_kbd_report(vm, 0U, 0U);
+	}
+
+	vm_kbd_hold(vm, usage, modifiers);
+	vm_kbd_report(vm, 0U, 0U);
+}
+
+/*
+ * Takes a key and modifiers out of the hold table and tells the host. A key
+ * that goes with modifiers goes up before them. The gap before the next press
+ * starts also when nothing was held.
+ */
+static void vm_table_let_go(struct pnp_vm *vm, int64_t now, uint8_t usage, uint8_t modifiers)
+{
+	vm->flag = false;
+
+	if (usage != 0U && modifiers != 0U) {
+		/* The key first, in a report of its own. */
+		vm_kbd_let_go(vm, usage, 0U);
+		vm_kbd_report(vm, 0U, 0U);
+	}
+
+	vm_kbd_let_go(vm, usage, modifiers);
+	vm_kbd_report(vm, 0U, 0U);
+	vm->next_press = vm_after(now, PNP_VM_KEY_GAP_MS);
+}
+
+static enum pnp_vm_status vm_execute(struct pnp_vm *vm, int64_t now)
+{
+	uint32_t at = vm->pc;
+	enum vm_kind kind = vm_classify(vm, at);
+	uint32_t width = vm_width(vm, at, kind);
+	uint32_t target;
+	uint16_t value;
+
+	if (width == 0U) {
+		return vm_end(vm, PNP_VM_FAULT_TRUNCATED, false);
+	}
+
+	if (vm_presses(vm, at, kind) && now < vm->next_press) {
+		/* The gap after the last release is not over: nothing happens yet. */
+		vm->deadline = vm->next_press;
+		return PNP_VM_WAITING;
+	}
+
+	vm_trace(vm, PNP_VM_TRACE_INSTRUCTION, at, vm_word(vm, at));
+	vm->unsupported = false;
+	vm->pc = at + width;
+
+	switch (kind) {
+	case VM_KEY:
+		return vm_stroke(vm, now, at, vm_first(vm, at), vm_second(vm, at));
+	case VM_SHORT:
+		if (vm_short_is_stroke(vm, at)) {
+			return vm_stroke(vm, now, at, 0U, vm_second(vm, at));
+		}
+
+		return vm_delay(vm, now, at, vm_second(vm, at));
+	case VM_EXT_DELAY:
+		/* Two words, the high one first; the high word counts 65,535 ms. */
+		return vm_delay(vm, now, at,
+				(uint32_t)vm_word(vm, at + 1U) * 65535U + vm_word(vm, at + 2U));
+	case VM_DELAY_VAR:
+		value = vm_slot_read(vm, at + 1U);
+		if (vm->unsupported) {
+			break;
+		}
+
+		return vm_delay(vm, now, at, value);
+	case VM_FLAG:
+		vm->flag = true;
+		return PNP_VM_RUNNING;
+	case VM_INJECT:
+		return vm_stroke(vm, now, at, vm_first(vm, at + 1U), vm_second(vm, at + 1U));
+	case VM_INJECT_VAR:
+		/* The low byte of the value is the usage, the high byte the modifiers. */
+		value = vm_slot_read(vm, at + 1U);
+		if (vm->unsupported) {
+			break;
+		}
+
+		return vm_stroke(vm, now, at, (uint8_t)value, (uint8_t)(value >> 8));
+	case VM_HOLD:
+	case VM_MOD_KEY_DOWN:
+		vm_table_hold(vm, vm_first(vm, at + 1U), vm_second(vm, at + 1U));
+		return PNP_VM_RUNNING;
+	case VM_RELEASE:
+	case VM_MOD_KEY_UP:
+		vm_table_let_go(vm, now, vm_first(vm, at + 1U), vm_second(vm, at + 1U));
+		return PNP_VM_RUNNING;
+	case VM_KEY_DOWN:
+		vm_table_hold(vm, vm_first(vm, at + 1U), 0U);
+		return PNP_VM_RUNNING;
+	case VM_KEY_UP:
+		vm_table_let_go(vm, now, vm_first(vm, at + 1U), 0U);
+		return PNP_VM_RUNNING;
+	case VM_MOD_DOWN:
+		vm_table_hold(vm, 0U, vm_second(vm, at + 1U));
+		return PNP_VM_RUNNING;
+	case VM_MOD_UP:
+		vm_table_let_go(vm, now, 0U, vm_second(vm, at + 1U));
+		return PNP_VM_RUNNING;
+	case VM_RESET:
+		vm->flag = false;
+		vm_kbd_reset(vm);
+		vm->next_press = vm_after(now, PNP_VM_KEY_GAP_MS);
+		return PNP_VM_RUNNING;
+	case VM_ASSIGN:
+		value = vm_slot_read(vm, at + 2U);
+		if (width == 5U) {
+			value = vm_operate(vm_word(vm, at + 4U), value, vm_slot_read(vm, at + 3U));
+		}
+
+		if (vm->unsupported) {
+			break;
+		}
+
+		vm_slot_write(vm, at + 1U, value);
+		return PNP_VM_RUNNING;
+	case VM_BLOCK_OPEN:
+		value = vm_slot_read(vm, at + 1U);
+		if (vm->unsupported) {
+			break;
+		}
+
+		if (value == 0U) {
+			/* A false block: go on after its close. */
+			target =
+				vm_find_close(vm, at + width, VM_BLOCK_CLOSE, vm_word(vm, at + 2U));
+			if (target == 0U) {
+				return vm_end(vm, PNP_VM_FAULT_BLOCK, false);
+			}
+
+			vm->pc = target;
+		}
+
+		return PNP_VM_RUNNING;
+	case VM_BLOCK_CLOSE:
+		/* The close of the function that is running ends it; any other close is passed. */
+		if (vm->depth > 0U && vm->frames[vm->depth - 1U].id == vm_word(vm, at + 1U)) {
+			vm->depth--;
+			vm->pc = vm->frames[vm->depth].resume;
+		}
+
+		return PNP_VM_RUNNING;
+	case VM_JUMP:
+		target = vm_word(vm, at + 1U);
+		if (target > vm->units) {
+			return vm_end(vm, PNP_VM_FAULT_TARGET, false);
+		}
+
+		vm->pc = target;
+		return PNP_VM_RUNNING;
+	case VM_CALL:
+		target = vm_word(vm, at + 1U);
+		if (target > vm->units) {
+			return vm_end(vm, PNP_VM_FAULT_TARGET, false);
+		}
+
+		if (vm->depth == PNP_VM_CALL_DEPTH) {
+			return vm_end(vm, PNP_VM_FAULT_STACK, true);
+		}
+
+		/* The unit before a function's body is the id of its block. */
+		vm->frames[vm->depth].resume = (uint16_t)(at + width);
+		vm->frames[vm->depth].id = (target > 0U) ? vm_word(vm, target - 1U) : 0U;
+		vm->depth++;
+		vm->pc = target;
+		return PNP_VM_RUNNING;
+	case VM_RETURN:
+		if (vm->depth > 0U) {
+			vm->depth--;
+			vm->pc = vm->frames[vm->depth].resume;
+		}
+
+		return PNP_VM_RUNNING;
+	case VM_HANDLER_OPEN:
+		/* The handler's definition: say that there is one and pass over its body. */
+		target = vm_find_close(vm, at + width, VM_HANDLER_CLOSE, vm_word(vm, at + 1U));
+		if (target == 0U) {
+			return vm_end(vm, PNP_VM_FAULT_BLOCK, false);
+		}
+
+		vm_reserved_write(vm, PNP_VM_ID_BUTTON_USER_DEFINED, 1U);
+		vm->pc = target;
+		return PNP_VM_RUNNING;
+	case VM_ATTACKMODE: {
+		struct pnp_vm_attackmode mode;
+
+		memset(&mode, 0, sizeof(mode));
+		/* The low four bits of the mode word are the mode. */
+		mode.mode = (enum pnp_vm_mode)(vm_first(vm, at) & 0x0FU);
+		vm_attackmode(vm, at, &mode);
+		if (vm->unsupported) {
+			break;
+		}
+
+		if (vm->port != NULL && vm->port->attackmode != NULL) {
+			vm->port->attackmode(vm->ctx, &mode);
+		}
+
+		return PNP_VM_RUNNING;
+	}
+	case VM_LED_OFF:
+		vm_led(vm, PNP_VM_LED_OFF);
+		return PNP_VM_RUNNING;
+	case VM_LED_GREEN:
+		vm_led(vm, PNP_VM_LED_GREEN);
+		return PNP_VM_RUNNING;
+	case VM_LED_RED:
+		vm_led(vm, PNP_VM_LED_RED);
+		return PNP_VM_RUNNING;
+	case VM_SYSTEM_LEDS_ON:
+	case VM_SYSTEM_LEDS_OFF:
+		vm_reserved_write(vm, PNP_VM_ID_SYSTEM_LEDS_ENABLED,
+				  (kind == VM_SYSTEM_LEDS_ON) ? 1U : 0U);
+		return PNP_VM_RUNNING;
+	case VM_BUTTON_ON:
+	case VM_BUTTON_OFF:
+		vm_reserved_write(vm, PNP_VM_ID_BUTTON_ENABLED, (kind == VM_BUTTON_ON) ? 1U : 0U);
+		return PNP_VM_RUNNING;
+	case VM_EXFIL:
+		value = vm_slot_read(vm, at + 1U);
+		if (vm->unsupported) {
+			break;
+		}
+
+		if (vm->port != NULL && vm->port->exfil != NULL) {
+			vm->port->exfil(vm->ctx, value);
+		}
+
+		return PNP_VM_RUNNING;
+	case VM_STOP:
+		return vm_end(vm, PNP_VM_FAULT_NONE, false);
+	case VM_RESTART:
+		/* Control starts over; registers, variables and held keys stay as they are. */
+		vm->pc = vm->start;
+		vm->depth = 0U;
+		vm->flag = false;
+		return PNP_VM_RESTART;
+	case VM_HANDLER_CLOSE:
+	case VM_UNKNOWN:
+		/* Nothing to do here: the unit is passed over. */
+		return PNP_VM_RUNNING;
+	case VM_DEVICE:
+	case VM_DEVICE_3:
+	default:
+		break;
+	}
+
+	/* An instruction that the machine cannot execute ends the payload. */
+	return vm_end(vm, PNP_VM_FAULT_UNSUPPORTED, true);
+}
+
+int pnp_vm_init(struct pnp_vm *vm, const struct pnp_vm_port *port, void *ctx, uint8_t *image,
+		size_t size)
+{
+	if (vm == NULL) {
+		return -EINVAL;
+	}
+
+	/* Until it has an image, a machine holds a payload that has ended. */
+	memset(vm, 0, sizeof(*vm));
+	vm->state = VM_ENDED;
+	/* The reserved variables have their start values, also when the image is refused. */
+	vm_reserved_init(vm);
+
+	if (image == NULL || size == 0U || (size % 2U) != 0U || size > PNP_VM_IMAGE_MAX) {
+		return -EINVAL;
+	}
+
+	vm->port = port;
+	vm->ctx = ctx;
+	vm->image = image;
+	vm->units = (uint32_t)(size / 2U);
+	vm->next_press = INT64_MIN;
+	vm->state = VM_READY;
+
+	if (vm_word(vm, 0U) == VM_WORD_POOL) {
+		uint32_t close = 1U;
+
+		/* The pool runs to the next bracket; register k is unit k. */
+		while (close < vm->units && vm_word(vm, close) != VM_WORD_POOL) {
+			close++;
+		}
+
+		if (close == vm->units) {
+			/* No instruction can be found: the payload ends before its first step. */
+			vm->fault = (uint8_t)PNP_VM_FAULT_POOL;
+			vm->state = VM_ENDED;
+		} else {
+			vm->registers = close - 1U;
+			vm->start = close + 1U;
+		}
+	}
+
+	vm->pc = vm->start;
+
+	return 0;
+}
+
+enum pnp_vm_status pnp_vm_step(struct pnp_vm *vm, int64_t now_ms)
+{
+	switch ((enum vm_state)vm->state) {
+	case VM_ENDED:
+		return PNP_VM_DONE;
+	case VM_STROKE_DOWN:
+		if (now_ms < vm->deadline) {
+			return PNP_VM_WAITING;
+		}
+
+		/* The second half of a keystroke: its key goes up before the modifiers it added. */
+		if (vm->stroke_modifiers != 0U) {
+			vm_kbd_report(vm, 0U, vm->stroke_modifiers);
+		}
+
+		/* Back to the hold table alone. */
+		vm_kbd_report(vm, 0U, 0U);
+		vm->next_press = vm_after(now_ms, PNP_VM_KEY_GAP_MS);
+		vm->state = VM_READY;
+		return PNP_VM_RUNNING;
+	case VM_DELAYING:
+		if (now_ms < vm->deadline) {
+			return PNP_VM_WAITING;
+		}
+
+		vm->state = VM_READY;
+		break;
+	case VM_READY:
+	default:
+		break;
+	}
+
+	if (vm->pc >= vm->units) {
+		return vm_end(vm, PNP_VM_FAULT_NONE, false);
+	}
+
+	return vm_execute(vm, now_ms);
+}
+
+int64_t pnp_vm_deadline(const struct pnp_vm *vm)
+{
+	return vm->deadline;
+}
+
+enum pnp_vm_fault pnp_vm_fault(const struct pnp_vm *vm)
+{
+	return (enum pnp_vm_fault)vm->fault;
+}
+
+uint32_t pnp_vm_start(const struct pnp_vm *vm)
+{
+	return vm->start;
+}
+
+bool pnp_vm_mode_first(const struct pnp_vm *vm)
+{
+	enum vm_kind kind;
+
+	/*
+	 * A refused image has no unit. A pool without its close leaves the start
+	 * at its bracket, which is no instruction.
+	 */
+	if (vm->start >= vm->units) {
+		return false;
+	}
+
+	kind = vm_classify(vm, vm->start);
+
+	/* A statement that runs past the end of the image ends the payload instead. */
+	return kind == VM_ATTACKMODE && vm_width(vm, vm->start, kind) != 0U;
+}

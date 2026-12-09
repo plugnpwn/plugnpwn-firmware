@@ -1,0 +1,491 @@
+{
+ "about": "Keystrokes, the modifier flag and the delays, with the times of the reports.",
+ "cases": [
+  {
+   "name": "keyboard/two-strokes",
+   "what": "A keystroke is a press and, 5 ms later, a release; the next press waits 5 ms more.",
+   "ruling": "R26",
+   "image": "0400 0500",
+   "expect": {
+    "end": "done none",
+    "time": 15,
+    "strokes": ["0004", "0005"],
+    "reports": [
+     "0 0000040000000000", "5 0000000000000000", "10 0000050000000000", "15 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "keyboard/delay-after-stroke",
+   "what": "The gap delays only the next press: a delay after a keystroke starts at once.",
+   "ruling": "R26",
+   "image": "0400 0014 0500",
+   "expect": {
+    "end": "done none",
+    "time": 30,
+    "delay_ms": 20,
+    "reports": [
+     "0 0000040000000000", "5 0000000000000000", "25 0000050000000000", "30 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "keyboard/short-delay-inside-the-gap",
+   "what": "A delay that ends inside the gap does not shorten the gap.",
+   "ruling": "R26",
+   "image": "0400 0002 0500",
+   "expect": {
+    "end": "done none",
+    "time": 15,
+    "delay_ms": 2,
+    "reports": [
+     "0 0000040000000000", "5 0000000000000000", "10 0000050000000000", "15 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "keyboard/extended-delay-after-stroke",
+   "what": "An extended delay after a keystroke starts at once: it does not wait for the gap.",
+   "ruling": "R26",
+   "image": "0400 e8e9 0000 0100",
+   "expect": {
+    "end": "done none",
+    "time": 6,
+    "delay_ms": 1
+   }
+  },
+  {
+   "name": "keyboard/chord",
+   "what": "A keystroke unit carries its modifiers in the second byte.",
+   "image": "0402",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0204"],
+    "reports": [
+     "0 0200000000000000", "0 0200040000000000", "5 0200000000000000", "5 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "keyboard/uppercase-letter",
+   "what": "A key with a modifier that is not held: the modifier goes down one report before the key and up one report after it, in the same steps.",
+   "ruling": "R31",
+   "image": "0b02",
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "strokes": ["020b"],
+    "reports": [
+     "0 0200000000000000", "0 02000b0000000000", "5 0200000000000000", "5 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "keyboard/modifiers-alone",
+   "what": "A keystroke of two modifiers alone sends one report to press them and one to let them go.",
+   "ruling": "R31",
+   "image": "e6e9 0003",
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "strokes": ["0300"],
+    "reports": ["0 0300000000000000", "5 0000000000000000"]
+   }
+  },
+  {
+   "name": "keyboard/highest-key-unit",
+   "what": "Both bytes of a keystroke unit may go up to E7.",
+   "image": "e7e7",
+   "expect": {
+    "end": "done none",
+    "strokes": ["e7e7"],
+    "reports": [
+     "0 e700000000000000", "0 e700e70000000000", "5 e700000000000000", "5 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "keyboard/key-unit-like-a-slot",
+   "what": "A keystroke unit is read as it stands, also when its bytes look like a slot that names a constant: 68 42 is the usage 68 with the modifiers 42.",
+   "image": "6842",
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "strokes": ["4268"],
+    "reports": [
+     "0 4200000000000000", "0 4200680000000000", "5 4200000000000000", "5 0000000000000000"
+    ],
+    "boundaries": [0, 1]
+   }
+  },
+  {
+   "name": "keyboard/raw-key",
+   "what": "The keystroke of a raw key unit sends its usage and its modifiers.",
+   "image": "e9e8 0402",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0204"],
+    "reports": [
+     "0 0200000000000000", "0 0200040000000000", "5 0200000000000000", "5 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "keyboard/raw-modifier",
+   "what": "A raw key unit with usage zero is a keystroke of its modifiers alone.",
+   "ruling": "R3",
+   "image": "e9e8 0010",
+   "expect": {
+    "end": "done none",
+    "strokes": ["1000"],
+    "reports": ["0 1000000000000000", "5 0000000000000000"]
+   }
+  },
+  {
+   "name": "keyboard/raw-key-any-bytes",
+   "what": "A raw key unit may hold any two bytes.",
+   "image": "e9e8 e9e8",
+   "expect": {
+    "end": "done none",
+    "strokes": ["e8e9"],
+    "reports": [
+     "0 e800000000000000", "0 e800e90000000000", "5 e800000000000000", "5 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "keyboard/raw-operand-like-a-slot",
+   "what": "A raw key unit is read as it stands, not as a slot: 68 42 is the usage 68 with the modifiers 42.",
+   "image": "e9e8 6842",
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "strokes": ["4268"],
+    "reports": [
+     "0 4200000000000000", "0 4200680000000000", "5 4200000000000000", "5 0000000000000000"
+    ],
+    "boundaries": [0, 2]
+   }
+  },
+  {
+   "name": "keyboard/raw-key-after-stroke",
+   "what": "The keystroke of a raw key unit waits for the gap after a release.",
+   "ruling": "R26",
+   "image": "0400 e9e8 0500",
+   "expect": {
+    "end": "done none",
+    "time": 15,
+    "reports": [
+     "0 0000040000000000", "5 0000000000000000", "10 0000050000000000", "15 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "keyboard/classification",
+   "what": "A unit is a delay by its first byte, an instruction by either byte from E8 up, and a keystroke otherwise.",
+   "image": "e704 04e7 00e8 e800",
+   "expect": {
+    "end": "done none",
+    "strokes": ["04e7", "e704"],
+    "delay_ms": 232,
+    "time": 247
+   }
+  },
+  {
+   "name": "keyboard/modifier-byte-from-e8",
+   "what": "A unit whose first byte is not 00 and whose second byte is E8 or above is no keystroke: it is an instruction word, and one that names no instruction is passed over.",
+   "ruling": "R22",
+   "image": "04e8 04f0 0500",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0005"]
+   }
+  },
+  {
+   "name": "keyboard/unknown-units",
+   "what": "Units that are no instruction are passed over between keystrokes.",
+   "ruling": "R11",
+   "image": "ffff 0400 e802 0500 eeee",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004", "0005"]
+   }
+  },
+  {
+   "name": "keyboard/second-bracket",
+   "what": "A pool bracket among the instructions is passed over.",
+   "ruling": "R11",
+   "image": "e8e8 0100 e8e8 e8e8 0400",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004"],
+    "registers": ["1"]
+   }
+  },
+  {
+   "name": "keyboard/truncated-operand",
+   "what": "What comes before an instruction that runs past the end is executed, and the payload ends there without a wait for the gap.",
+   "ruling": "R12",
+   "image": "0400 e9e8",
+   "expect": {
+    "end": "done truncated",
+    "strokes": ["0004"],
+    "reports": ["0 0000040000000000", "5 0000000000000000"],
+    "time": 5
+   }
+  },
+  {
+   "name": "keyboard/unsupported",
+   "what": "A payload that cannot go on resets the keyboard.",
+   "ruling": "R17",
+   "image": "0400 eaea 0500",
+   "expect": {
+    "end": "done unsupported",
+    "strokes": ["0004"],
+    "reports": ["0 0000040000000000", "5 0000000000000000", "5 0000000000000000"]
+   }
+  },
+  {
+   "name": "flag/modifier-stroke",
+   "what": "Under the flag a unit 00 nn with nn from 01 to 0F is a keystroke of modifiers.",
+   "image": "e6e9 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0200"],
+    "delay_ms": 0,
+    "reports": ["0 0200000000000000", "5 0000000000000000"]
+   }
+  },
+  {
+   "name": "flag/modifier-stroke-after-stroke",
+   "what": "A keystroke of modifiers waits for the gap after a release.",
+   "ruling": "R26",
+   "image": "0400 e6e9 0002",
+   "expect": {
+    "end": "done none",
+    "time": 15,
+    "reports": [
+     "0 0000040000000000", "5 0000000000000000", "10 0200000000000000", "15 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "flag/delay-after-stroke",
+   "what": "Under the flag the unit 00 10 is a delay, and after a keystroke it starts at once: it does not wait for the gap.",
+   "ruling": "R26",
+   "image": "0400 e6e9 0010 0002",
+   "expect": {
+    "end": "done none",
+    "time": 26,
+    "delay_ms": 16,
+    "reports": [
+     "0 0000040000000000", "5 0000000000000000", "21 0200000000000000", "26 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "flag/without-flag",
+   "what": "Without the flag the unit 00 02 is a delay of 2 ms.",
+   "image": "0002",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 2,
+    "time": 2,
+    "reports": []
+   }
+  },
+  {
+   "name": "flag/survives-delay",
+   "what": "A delay leaves the flag set.",
+   "ruling": "R1",
+   "image": "e6e9 0010 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0200"],
+    "delay_ms": 16,
+    "reports": ["16 0200000000000000", "21 0000000000000000"]
+   }
+  },
+  {
+   "name": "flag/survives-extended-delay",
+   "what": "An extended delay leaves the flag set.",
+   "ruling": "R1",
+   "image": "e6e9 e8e9 0000 0300 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0200"],
+    "delay_ms": 3
+   }
+  },
+  {
+   "name": "flag/spent-by-keystroke",
+   "what": "A keystroke spends the flag: the next unit 00 02 is a delay.",
+   "ruling": "R1",
+   "image": "e6e9 0400 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004"],
+    "delay_ms": 2,
+    "time": 7
+   }
+  },
+  {
+   "name": "flag/spent-by-modifier-stroke",
+   "what": "A keystroke of modifiers spends the flag: the next unit 00 02 is a delay.",
+   "ruling": "R1",
+   "image": "e6e9 0002 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0200"],
+    "delay_ms": 2
+   }
+  },
+  {
+   "name": "flag/spent-by-raw-key",
+   "what": "The keystroke of a raw key unit spends the flag.",
+   "ruling": "R1",
+   "image": "e6e9 e9e8 0400 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004"],
+    "delay_ms": 2
+   }
+  },
+  {
+   "name": "flag/spent-by-raw-modifier",
+   "what": "The keystroke of a raw key unit with usage zero presses modifiers alone and spends the flag: the next unit 00 02 is a delay.",
+   "ruling": "R1",
+   "image": "e6e9 e9e8 0010 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["1000"],
+    "delay_ms": 2,
+    "time": 7
+   }
+  },
+  {
+   "name": "flag/zero-unit",
+   "what": "The unit 00 00 is a wait of zero while the flag is set, and leaves it set.",
+   "ruling": "R2",
+   "image": "e6e9 0000 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0200"],
+    "delay_ms": 0
+   }
+  },
+  {
+   "name": "flag/sixteen-is-a-delay",
+   "what": "Under the flag 00 10 is a delay of 16 ms and 00 0F a keystroke.",
+   "image": "e6e9 0010 000f",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0f00"],
+    "delay_ms": 16
+   }
+  },
+  {
+   "name": "flag/one-is-a-keystroke",
+   "what": "Under the flag 00 01 is a keystroke of the modifier 01, not a delay of 1 ms.",
+   "image": "e6e9 0001",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0100"],
+    "delay_ms": 0
+   }
+  },
+  {
+   "name": "flag/set-twice",
+   "what": "Setting the flag twice is setting it once.",
+   "image": "e6e9 e6e9 0002 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0200"],
+    "delay_ms": 2
+   }
+  },
+  {
+   "name": "flag/survives-unknown-unit",
+   "what": "A unit that is passed over leaves the flag set.",
+   "ruling": "R1",
+   "image": "e6e9 ffff 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0200"],
+    "delay_ms": 0
+   }
+  },
+  {
+   "name": "delay/extended",
+   "what": "The extended delay is two words, the high one first; the high word counts 65,535 ms.",
+   "image": "e8e9 0100 0200",
+   "expect": {
+    "end": "done none",
+    "delay_ms": 65537,
+    "time": 65537
+   }
+  },
+  {
+   "name": "delay/extended-low-word",
+   "what": "With a high word of zero the extended delay is its low word.",
+   "image": "e8e9 0000 a00f",
+   "expect": {
+    "end": "done none",
+    "delay_ms": 4000,
+    "time": 4000
+   }
+  },
+  {
+   "name": "delay/extended-longest",
+   "what": "The longest delay of the format.",
+   "image": "e8e9 ffff ffff",
+   "expect": {
+    "end": "done none",
+    "delay_ms": 4294901760,
+    "time": 4294901760
+   }
+  },
+  {
+   "name": "delay/extended-zero",
+   "what": "An extended delay of zero is no wait.",
+   "image": "e8e9 0000 0000 0400",
+   "expect": {
+    "end": "done none",
+    "delay_ms": 0,
+    "time": 5
+   }
+  },
+  {
+   "name": "delay/zero",
+   "what": "A delay of zero is no wait.",
+   "image": "0000 0400",
+   "expect": {
+    "end": "done none",
+    "delay_ms": 0,
+    "reports": ["0 0000040000000000", "5 0000000000000000"]
+   }
+  },
+  {
+   "name": "delay/shortest-and-longest-unit",
+   "what": "A delay unit waits 1 to 255 ms: there is no minimum.",
+   "ruling": "R4",
+   "image": "0001 00ff",
+   "expect": {
+    "end": "done none",
+    "delay_ms": 256,
+    "time": 256
+   }
+  },
+  {
+   "name": "delay/in-a-row",
+   "what": "Delays in a row add up.",
+   "image": "00ff 00ff e8e9 0000 0100",
+   "expect": {
+    "end": "done none",
+    "delay_ms": 511,
+    "time": 511
+   }
+  }
+ ]
+}

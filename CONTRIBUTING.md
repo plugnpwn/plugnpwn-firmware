@@ -136,8 +136,8 @@ syntax of the file and after a `#!` line if it has one:
 # SPDX-License-Identifier: Apache-2.0
 ```
 
-The exception is a `VERSION` file, which holds only its version fields, as Zephyr's own
-`VERSION` files do.
+The exceptions are a `VERSION` file, which holds only its version fields, as Zephyr's own
+`VERSION` files do, and a JSON file, which has no place for a comment.
 
 ## Workflows
 
@@ -150,6 +150,7 @@ Run these in the repository, with the virtual environment of the workspace activ
 
 ```sh
 west twister -T app -T bringup -T tests --integration
+python3 scripts/vm_vectors.py run --sanitize
 python3 -m unittest discover -s scripts -p 'test_*.py'
 python3 scripts/check_commits.py --base origin/dev --head HEAD
 ```

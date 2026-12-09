@@ -1,0 +1,3678 @@
+{
+ "about": "Images that two compilers produce from short PnP Script sources: the reference compiler and PlugnPwn Studio. Every image is here once, with one source that gives it and the compilers that give it from that source. What a case expects is what the byte-code model of PlugnPwn Studio 1.1.0 computes for its image; a case with a member 'what' says what its expectation is instead. The inputs are fixed values in place of the random ones.",
+ "inputs": {
+  "42a8": "7",
+  "42f2": "5eed",
+  "42f3": "1234",
+  "42f4": "61",
+  "42f5": "41",
+  "42f6": "62",
+  "42f7": "33",
+  "42f8": "21",
+  "42f9": "7a",
+  "42fa": "4",
+  "42fb": "205",
+  "42fc": "1e",
+  "42fd": "21e",
+  "42fe": "6",
+  "42ff": "21d"
+ },
+ "cases": [
+  {
+   "name": "first/string-a",
+   "source": "STRING A",
+   "compilers": ["reference", "studio"],
+   "image": "0402",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0204"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1]
+   }
+  },
+  {
+   "name": "first/string-hello",
+   "source": "STRING Hello",
+   "compilers": ["reference", "studio"],
+   "image": "0b02 0800 0f00 0f00 1200",
+   "expect": {
+    "end": "done none",
+    "strokes": ["020b", "0008", "000f", "000f", "0012"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4, 5]
+   }
+  },
+  {
+   "name": "first/stringln-a",
+   "source": "STRINGLN A",
+   "compilers": ["reference", "studio"],
+   "image": "0402 2800",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0204", "0028"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2]
+   }
+  },
+  {
+   "name": "first/delay100",
+   "source": "DELAY 100",
+   "compilers": ["reference", "studio"],
+   "image": "0064",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 100,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1]
+   }
+  },
+  {
+   "name": "first/delay1000",
+   "source": "DELAY 1000",
+   "compilers": ["reference", "studio"],
+   "image": "00ff 00ff 00ff 00eb",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 1000,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4]
+   }
+  },
+  {
+   "name": "first/leds",
+   "source": "LED_R\nLED_G\nLED_OFF",
+   "compilers": ["reference", "studio"],
+   "image": "eced ebed eaed",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3]
+   }
+  },
+  {
+   "name": "first/mode-hid",
+   "source": "ATTACKMODE HID",
+   "compilers": ["reference", "studio"],
+   "image": "f1f1 f1f1",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 2]
+   }
+  },
+  {
+   "name": "first/mode-hid-storage",
+   "source": "ATTACKMODE HID STORAGE",
+   "compilers": ["reference", "studio"],
+   "image": "f3f3 f3f3",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 2]
+   }
+  },
+  {
+   "name": "first/mode-storage",
+   "source": "ATTACKMODE STORAGE",
+   "compilers": ["reference", "studio"],
+   "image": "f2f2 f2f2",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 2]
+   }
+  },
+  {
+   "name": "first/mode-off",
+   "source": "ATTACKMODE OFF",
+   "compilers": ["reference", "studio"],
+   "image": "f0f0 f0f0",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 2]
+   }
+  },
+  {
+   "name": "first/string-block",
+   "source": "STRING\n  A  \n  B  \nEND_STRING",
+   "compilers": ["reference", "studio"],
+   "image": "0402 2c00 2c00 0502 2c00 2c00",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0204", "002c", "002c", "0205", "002c", "002c"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4, 5, 6]
+   }
+  },
+  {
+   "name": "first/stringln-block",
+   "source": "STRINGLN\n  A  \n  B  \nEND_STRINGLN",
+   "compilers": ["reference", "studio"],
+   "image": "2c00 2c00 0402 2c00 2c00 2800 2c00 2c00 0502 2c00 2c00 2800",
+   "expect": {
+    "end": "done none",
+    "strokes": [
+     "002c", "002c", "0204", "002c", "002c", "0028", "002c", "002c", "0205", "002c", "002c",
+     "0028"
+    ],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+   }
+  },
+  {
+   "name": "first/wait-button",
+   "what": "The image reaches an instruction that needs the device: the payload ends there.",
+   "source": "WAIT_FOR_BUTTON_PRESS",
+   "compilers": ["reference", "studio"],
+   "image": "eaea",
+   "expect": {
+    "end": "done unsupported",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1]
+   }
+  },
+  {
+   "name": "first/stringln-8spaces",
+   "source": "STRINGLN\n        A\nEND_STRINGLN",
+   "compilers": ["reference", "studio"],
+   "image": "2c00 2c00 2c00 2c00 0402 2800",
+   "expect": {
+    "end": "done none",
+    "strokes": ["002c", "002c", "002c", "002c", "0204", "0028"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4, 5, 6]
+   }
+  },
+  {
+   "name": "first/space-only",
+   "source": "STRING  ",
+   "compilers": ["reference", "studio"],
+   "image": "2c00",
+   "expect": {
+    "end": "done none",
+    "strokes": ["002c"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1]
+   }
+  },
+  {
+   "name": "first/string-inline-end-spaces",
+   "source": "STRING a END_STRING  ",
+   "compilers": ["reference", "studio"],
+   "image": "0400 2c00 0802 1102 0702 2d02 1602 1702 1502 0c02 1102 0a02 2c00 2c00",
+   "expect": {
+    "end": "done none",
+    "strokes": [
+     "0004", "002c", "0208", "0211", "0207", "022d", "0216", "0217", "0215", "020c", "0211",
+     "020a", "002c", "002c"
+    ],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+   }
+  },
+  {
+   "name": "first/stringln-inline-end-spaces",
+   "source": "STRINGLN a END_STRINGLN  ",
+   "compilers": ["reference", "studio"],
+   "image": "0400 2c00 0802 1102 0702 2d02 1602 1702 1502 0c02 1102 0a02 0f02 1102 2c00 2c00 2800",
+   "expect": {
+    "end": "done none",
+    "strokes": [
+     "0004", "002c", "0208", "0211", "0207", "022d", "0216", "0217", "0215", "020c", "0211",
+     "020a", "020f", "0211", "002c", "002c", "0028"
+    ],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
+   }
+  },
+  {
+   "name": "first/stringln-opener2-body6",
+   "source": "  STRINGLN\n      A\n  END_STRINGLN",
+   "compilers": ["reference", "studio"],
+   "image": "2c00 2c00 0402 2800",
+   "expect": {
+    "end": "done none",
+    "strokes": ["002c", "002c", "0204", "0028"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4]
+   }
+  },
+  {
+   "name": "v1-edge/register-index-over-255",
+   "source": "VAR $V0 = 0\nVAR $V1 = 1\nVAR $V2 = 2\nVAR $V3 = 3\nVAR $V4 = 4\nVAR $V5 = 5\nVAR $V6 = 6\nVAR $V7 = 7\nVAR $V8 = 8\nVAR $V9 = 9\nVAR $V10 = 10\nVAR $V11 = 11\nVAR $V12 = 12\nVAR $V13 = 13\nVAR $V14 = 14\nVAR $V15 = 15\nVAR $V16 = 16\nVAR $V17 = 17\nVAR $V18 = 18\nVAR $V19 = 19\nVAR $V20 = 20\nVAR $V21 = 21\nVAR $V22 = 22\nVAR $V23 = 23\nVAR $V24 = 24\nVAR $V25 = 25\nVAR $V26 = 26\nVAR $V27 = 27\nVAR $V28 = 28\nVAR $V29 = 29\nVAR $V30 = 30\nVAR $V31 = 31\nVAR $V32 = 32\nVAR $V33 = 33\nVAR $V34 = 34\nVAR $V35 = 35\nVAR $V36 = 36\nVAR $V37 = 37\nVAR $V38 = 38\nVAR $V39 = 39\nVAR $V40 = 40\nVAR $V41 = 41\nVAR $V42 = 42\nVAR $V43 = 43\nVAR $V44 = 44\nVAR $V45 = 45\nVAR $V46 = 46\nVAR $V47 = 47\nVAR $V48 = 48\nVAR $V49 = 49\nVAR $V50 = 50\nVAR $V51 = 51\nVAR $V52 = 52\nVAR $V53 = 53\nVAR $V54 = 54\nVAR $V55 = 55\nVAR $V56 = 56\nVAR $V57 = 57\nVAR $V58 = 58\nVAR $V59 = 59\nVAR $V60 = 60\nVAR $V61 = 61\nVAR $V62 = 62\nVAR $V63 = 63\nVAR $V64 = 64\nVAR $V65 = 65\nVAR $V66 = 66\nVAR $V67 = 67\nVAR $V68 = 68\nVAR $V69 = 69\nVAR $V70 = 70\nVAR $V71 = 71\nVAR $V72 = 72\nVAR $V73 = 73\nVAR $V74 = 74\nVAR $V75 = 75\nVAR $V76 = 76\nVAR $V77 = 77\nVAR $V78 = 78\nVAR $V79 = 79\nVAR $V80 = 80\nVAR $V81 = 81\nVAR $V82 = 82\nVAR $V83 = 83\nVAR $V84 = 84\nVAR $V85 = 85\nVAR $V86 = 86\nVAR $V87 = 87\nVAR $V88 = 88\nVAR $V89 = 89\nVAR $V90 = 90\nVAR $V91 = 91\nVAR $V92 = 92\nVAR $V93 = 93\nVAR $V94 = 94\nVAR $V95 = 95\nVAR $V96 = 96\nVAR $V97 = 97\nVAR $V98 = 98\nVAR $V99 = 99\nVAR $V100 = 100\nVAR $V101 = 101\nVAR $V102 = 102\nVAR $V103 = 103\nVAR $V104 = 104\nVAR $V105 = 105\nVAR $V106 = 106\nVAR $V107 = 107\nVAR $V108 = 108\nVAR $V109 = 109\nVAR $V110 = 110\nVAR $V111 = 111\nVAR $V112 = 112\nVAR $V113 = 113\nVAR $V114 = 114\nVAR $V115 = 115\nVAR $V116 = 116\nVAR $V117 = 117\nVAR $V118 = 118\nVAR $V119 = 119\nVAR $V120 = 120\nVAR $V121 = 121\nVAR $V122 = 122\nVAR $V123 = 123\nVAR $V124 = 124\nVAR $V125 = 125\nVAR $V126 = 126\nVAR $V127 = 127\nVAR $V128 = 128\nVAR $V129 = 129\nVAR $V130 = 130",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 0000 0000 0100 0000 0200 0000 0300 0000 0400 0000 0500 0000 0600 0000 0700 0000 0800 0000 0900 0000 0a00 0000 0b00 0000 0c00 0000 0d00 0000 0e00 0000 0f00 0000 1000 0000 1100 0000 1200 0000 1300 0000 1400 0000 1500 0000 1600 0000 1700 0000 1800 0000 1900 0000 1a00 0000 1b00 0000 1c00 0000 1d00 0000 1e00 0000 1f00 0000 2000 0000 2100 0000 2200 0000 2300 0000 2400 0000 2500 0000 2600 0000 2700 0000 2800 0000 2900 0000 2a00 0000 2b00 0000 2c00 0000 2d00 0000 2e00 0000 2f00 0000 3000 0000 3100 0000 3200 0000 3300 0000 3400 0000 3500 0000 3600 0000 3700 0000 3800 0000 3900 0000 3a00 0000 3b00 0000 3c00 0000 3d00 0000 3e00 0000 3f00 0000 4000 0000 4100 0000 4200 0000 4300 0000 4400 0000 4500 0000 4600 0000 4700 0000 4800 0000 4900 0000 4a00 0000 4b00 0000 4c00 0000 4d00 0000 4e00 0000 4f00 0000 5000 0000 5100 0000 5200 0000 5300 0000 5400 0000 5500 0000 5600 0000 5700 0000 5800 0000 5900 0000 5a00 0000 5b00 0000 5c00 0000 5d00 0000 5e00 0000 5f00 0000 6000 0000 6100 0000 6200 0000 6300 0000 6400 0000 6500 0000 6600 0000 6700 0000 6800 0000 6900 0000 6a00 0000 6b00 0000 6c00 0000 6d00 0000 6e00 0000 6f00 0000 7000 0000 7100 0000 7200 0000 7300 0000 7400 0000 7500 0000 7600 0000 7700 0000 7800 0000 7900 0000 7a00 0000 7b00 0000 7c00 0000 7d00 0000 7e00 0000 7f00 0000 8000 0000 8100 0000 8200 e8e8 e801 0001 0002 0000 e801 0003 0004 0000 e801 0005 0006 0000 e801 0007 0008 0000 e801 0009 000a 0000 e801 000b 000c 0000 e801 000d 000e 0000 e801 000f 0010 0000 e801 0011 0012 0000 e801 0013 0014 0000 e801 0015 0016 0000 e801 0017 0018 0000 e801 0019 001a 0000 e801 001b 001c 0000 e801 001d 001e 0000 e801 001f 0020 0000 e801 0021 0022 0000 e801 0023 0024 0000 e801 0025 0026 0000 e801 0027 0028 0000 e801 0029 002a 0000 e801 002b 002c 0000 e801 002d 002e 0000 e801 002f 0030 0000 e801 0031 0032 0000 e801 0033 0034 0000 e801 0035 0036 0000 e801 0037 0038 0000 e801 0039 003a 0000 e801 003b 003c 0000 e801 003d 003e 0000 e801 003f 0040 0000 e801 0041 0042 0000 e801 0043 0044 0000 e801 0045 0046 0000 e801 0047 0048 0000 e801 0049 004a 0000 e801 004b 004c 0000 e801 004d 004e 0000 e801 004f 0050 0000 e801 0051 0052 0000 e801 0053 0054 0000 e801 0055 0056 0000 e801 0057 0058 0000 e801 0059 005a 0000 e801 005b 005c 0000 e801 005d 005e 0000 e801 005f 0060 0000 e801 0061 0062 0000 e801 0063 0064 0000 e801 0065 0066 0000 e801 0067 0068 0000 e801 0069 006a 0000 e801 006b 006c 0000 e801 006d 006e 0000 e801 006f 0070 0000 e801 0071 0072 0000 e801 0073 0074 0000 e801 0075 0076 0000 e801 0077 0078 0000 e801 0079 007a 0000 e801 007b 007c 0000 e801 007d 007e 0000 e801 007f 0080 0000 e801 0081 0082 0000 e801 0083 0084 0000 e801 0085 0086 0000 e801 0087 0088 0000 e801 0089 008a 0000 e801 008b 008c 0000 e801 008d 008e 0000 e801 008f 0090 0000 e801 0091 0092 0000 e801 0093 0094 0000 e801 0095 0096 0000 e801 0097 0098 0000 e801 0099 009a 0000 e801 009b 009c 0000 e801 009d 009e 0000 e801 009f 00a0 0000 e801 00a1 00a2 0000 e801 00a3 00a4 0000 e801 00a5 00a6 0000 e801 00a7 00a8 0000 e801 00a9 00aa 0000 e801 00ab 00ac 0000 e801 00ad 00ae 0000 e801 00af 00b0 0000 e801 00b1 00b2 0000 e801 00b3 00b4 0000 e801 00b5 00b6 0000 e801 00b7 00b8 0000 e801 00b9 00ba 0000 e801 00bb 00bc 0000 e801 00bd 00be 0000 e801 00bf 00c0 0000 e801 00c1 00c2 0000 e801 00c3 00c4 0000 e801 00c5 00c6 0000 e801 00c7 00c8 0000 e801 00c9 00ca 0000 e801 00cb 00cc 0000 e801 00cd 00ce 0000 e801 00cf 00d0 0000 e801 00d1 00d2 0000 e801 00d3 00d4 0000 e801 00d5 00d6 0000 e801 00d7 00d8 0000 e801 00d9 00da 0000 e801 00db 00dc 0000 e801 00dd 00de 0000 e801 00df 00e0 0000 e801 00e1 00e2 0000 e801 00e3 00e4 0000 e801 00e5 00e6 0000 e801 00e7 00e8 0000 e801 00e9 00ea 0000 e801 00eb 00ec 0000 e801 00ed 00ee 0000 e801 00ef 00f0 0000 e801 00f1 00f2 0000 e801 00f3 00f4 0000 e801 00f5 00f6 0000 e801 00f7 00f8 0000 e801 00f9 00fa 0000 e801 00fb 00fc 0000 e801 00fd 00fe 0000 e801 00ff 0100 0000 e801 0101 0102 0000 e801 0103 0104 0000 e801 0105 0106 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [
+     "0", "0", "1", "1", "2", "2", "3", "3", "4", "4", "5", "5", "6", "6", "7", "7", "8", "8",
+     "9", "9", "a", "a", "b", "b", "c", "c", "d", "d", "e", "e", "f", "f", "10", "10", "11",
+     "11", "12", "12", "13", "13", "14", "14", "15", "15", "16", "16", "17", "17", "18", "18",
+     "19", "19", "1a", "1a", "1b", "1b", "1c", "1c", "1d", "1d", "1e", "1e", "1f", "1f", "20",
+     "20", "21", "21", "22", "22", "23", "23", "24", "24", "25", "25", "26", "26", "27", "27",
+     "28", "28", "29", "29", "2a", "2a", "2b", "2b", "2c", "2c", "2d", "2d", "2e", "2e", "2f",
+     "2f", "30", "30", "31", "31", "32", "32", "33", "33", "34", "34", "35", "35", "36", "36",
+     "37", "37", "38", "38", "39", "39", "3a", "3a", "3b", "3b", "3c", "3c", "3d", "3d", "3e",
+     "3e", "3f", "3f", "40", "40", "41", "41", "42", "42", "43", "43", "44", "44", "45", "45",
+     "46", "46", "47", "47", "48", "48", "49", "49", "4a", "4a", "4b", "4b", "4c", "4c", "4d",
+     "4d", "4e", "4e", "4f", "4f", "50", "50", "51", "51", "52", "52", "53", "53", "54", "54",
+     "55", "55", "56", "56", "57", "57", "58", "58", "59", "59", "5a", "5a", "5b", "5b", "5c",
+     "5c", "5d", "5d", "5e", "5e", "5f", "5f", "60", "60", "61", "61", "62", "62", "63", "63",
+     "64", "64", "65", "65", "66", "66", "67", "67", "68", "68", "69", "69", "6a", "6a", "6b",
+     "6b", "6c", "6c", "6d", "6d", "6e", "6e", "6f", "6f", "70", "70", "71", "71", "72", "72",
+     "73", "73", "74", "74", "75", "75", "76", "76", "77", "77", "78", "78", "79", "79", "7a",
+     "7a", "7b", "7b", "7c", "7c", "7d", "7d", "7e", "7e", "7f", "7f", "80", "80", "81", "81",
+     "82", "82"
+    ],
+    "reserved": {},
+    "boundaries": [
+     264, 268, 272, 276, 280, 284, 288, 292, 296, 300, 304, 308, 312, 316, 320, 324, 328, 332,
+     336, 340, 344, 348, 352, 356, 360, 364, 368, 372, 376, 380, 384, 388, 392, 396, 400, 404,
+     408, 412, 416, 420, 424, 428, 432, 436, 440, 444, 448, 452, 456, 460, 464, 468, 472, 476,
+     480, 484, 488, 492, 496, 500, 504, 508, 512, 516, 520, 524, 528, 532, 536, 540, 544, 548,
+     552, 556, 560, 564, 568, 572, 576, 580, 584, 588, 592, 596, 600, 604, 608, 612, 616, 620,
+     624, 628, 632, 636, 640, 644, 648, 652, 656, 660, 664, 668, 672, 676, 680, 684, 688, 692,
+     696, 700, 704, 708, 712, 716, 720, 724, 728, 732, 736, 740, 744, 748, 752, 756, 760, 764,
+     768, 772, 776, 780, 784, 788
+    ]
+   }
+  },
+  {
+   "name": "v1-edge/block-id-over-255",
+   "source": "IF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF\nIF TRUE THEN\nLED_OFF\nEND_IF",
+   "compilers": ["reference", "studio"],
+   "image": "efef 6842 0001 eaed 1ff4 0001 efef 6842 0002 eaed 1ff4 0002 efef 6842 0003 eaed 1ff4 0003 efef 6842 0004 eaed 1ff4 0004 efef 6842 0005 eaed 1ff4 0005 efef 6842 0006 eaed 1ff4 0006 efef 6842 0007 eaed 1ff4 0007 efef 6842 0008 eaed 1ff4 0008 efef 6842 0009 eaed 1ff4 0009 efef 6842 000a eaed 1ff4 000a efef 6842 000b eaed 1ff4 000b efef 6842 000c eaed 1ff4 000c efef 6842 000d eaed 1ff4 000d efef 6842 000e eaed 1ff4 000e efef 6842 000f eaed 1ff4 000f efef 6842 0010 eaed 1ff4 0010 efef 6842 0011 eaed 1ff4 0011 efef 6842 0012 eaed 1ff4 0012 efef 6842 0013 eaed 1ff4 0013 efef 6842 0014 eaed 1ff4 0014 efef 6842 0015 eaed 1ff4 0015 efef 6842 0016 eaed 1ff4 0016 efef 6842 0017 eaed 1ff4 0017 efef 6842 0018 eaed 1ff4 0018 efef 6842 0019 eaed 1ff4 0019 efef 6842 001a eaed 1ff4 001a efef 6842 001b eaed 1ff4 001b efef 6842 001c eaed 1ff4 001c efef 6842 001d eaed 1ff4 001d efef 6842 001e eaed 1ff4 001e efef 6842 001f eaed 1ff4 001f efef 6842 0020 eaed 1ff4 0020 efef 6842 0021 eaed 1ff4 0021 efef 6842 0022 eaed 1ff4 0022 efef 6842 0023 eaed 1ff4 0023 efef 6842 0024 eaed 1ff4 0024 efef 6842 0025 eaed 1ff4 0025 efef 6842 0026 eaed 1ff4 0026 efef 6842 0027 eaed 1ff4 0027 efef 6842 0028 eaed 1ff4 0028 efef 6842 0029 eaed 1ff4 0029 efef 6842 002a eaed 1ff4 002a efef 6842 002b eaed 1ff4 002b efef 6842 002c eaed 1ff4 002c efef 6842 002d eaed 1ff4 002d efef 6842 002e eaed 1ff4 002e efef 6842 002f eaed 1ff4 002f efef 6842 0030 eaed 1ff4 0030 efef 6842 0031 eaed 1ff4 0031 efef 6842 0032 eaed 1ff4 0032 efef 6842 0033 eaed 1ff4 0033 efef 6842 0034 eaed 1ff4 0034 efef 6842 0035 eaed 1ff4 0035 efef 6842 0036 eaed 1ff4 0036 efef 6842 0037 eaed 1ff4 0037 efef 6842 0038 eaed 1ff4 0038 efef 6842 0039 eaed 1ff4 0039 efef 6842 003a eaed 1ff4 003a efef 6842 003b eaed 1ff4 003b efef 6842 003c eaed 1ff4 003c efef 6842 003d eaed 1ff4 003d efef 6842 003e eaed 1ff4 003e efef 6842 003f eaed 1ff4 003f efef 6842 0040 eaed 1ff4 0040 efef 6842 0041 eaed 1ff4 0041 efef 6842 0042 eaed 1ff4 0042 efef 6842 0043 eaed 1ff4 0043 efef 6842 0044 eaed 1ff4 0044 efef 6842 0045 eaed 1ff4 0045 efef 6842 0046 eaed 1ff4 0046 efef 6842 0047 eaed 1ff4 0047 efef 6842 0048 eaed 1ff4 0048 efef 6842 0049 eaed 1ff4 0049 efef 6842 004a eaed 1ff4 004a efef 6842 004b eaed 1ff4 004b efef 6842 004c eaed 1ff4 004c efef 6842 004d eaed 1ff4 004d efef 6842 004e eaed 1ff4 004e efef 6842 004f eaed 1ff4 004f efef 6842 0050 eaed 1ff4 0050 efef 6842 0051 eaed 1ff4 0051 efef 6842 0052 eaed 1ff4 0052 efef 6842 0053 eaed 1ff4 0053 efef 6842 0054 eaed 1ff4 0054 efef 6842 0055 eaed 1ff4 0055 efef 6842 0056 eaed 1ff4 0056 efef 6842 0057 eaed 1ff4 0057 efef 6842 0058 eaed 1ff4 0058 efef 6842 0059 eaed 1ff4 0059 efef 6842 005a eaed 1ff4 005a efef 6842 005b eaed 1ff4 005b efef 6842 005c eaed 1ff4 005c efef 6842 005d eaed 1ff4 005d efef 6842 005e eaed 1ff4 005e efef 6842 005f eaed 1ff4 005f efef 6842 0060 eaed 1ff4 0060 efef 6842 0061 eaed 1ff4 0061 efef 6842 0062 eaed 1ff4 0062 efef 6842 0063 eaed 1ff4 0063 efef 6842 0064 eaed 1ff4 0064 efef 6842 0065 eaed 1ff4 0065 efef 6842 0066 eaed 1ff4 0066 efef 6842 0067 eaed 1ff4 0067 efef 6842 0068 eaed 1ff4 0068 efef 6842 0069 eaed 1ff4 0069 efef 6842 006a eaed 1ff4 006a efef 6842 006b eaed 1ff4 006b efef 6842 006c eaed 1ff4 006c efef 6842 006d eaed 1ff4 006d efef 6842 006e eaed 1ff4 006e efef 6842 006f eaed 1ff4 006f efef 6842 0070 eaed 1ff4 0070 efef 6842 0071 eaed 1ff4 0071 efef 6842 0072 eaed 1ff4 0072 efef 6842 0073 eaed 1ff4 0073 efef 6842 0074 eaed 1ff4 0074 efef 6842 0075 eaed 1ff4 0075 efef 6842 0076 eaed 1ff4 0076 efef 6842 0077 eaed 1ff4 0077 efef 6842 0078 eaed 1ff4 0078 efef 6842 0079 eaed 1ff4 0079 efef 6842 007a eaed 1ff4 007a efef 6842 007b eaed 1ff4 007b efef 6842 007c eaed 1ff4 007c efef 6842 007d eaed 1ff4 007d efef 6842 007e eaed 1ff4 007e efef 6842 007f eaed 1ff4 007f efef 6842 0080 eaed 1ff4 0080 efef 6842 0081 eaed 1ff4 0081 efef 6842 0082 eaed 1ff4 0082 efef 6842 0083 eaed 1ff4 0083 efef 6842 0084 eaed 1ff4 0084 efef 6842 0085 eaed 1ff4 0085 efef 6842 0086 eaed 1ff4 0086 efef 6842 0087 eaed 1ff4 0087 efef 6842 0088 eaed 1ff4 0088 efef 6842 0089 eaed 1ff4 0089 efef 6842 008a eaed 1ff4 008a efef 6842 008b eaed 1ff4 008b efef 6842 008c eaed 1ff4 008c efef 6842 008d eaed 1ff4 008d efef 6842 008e eaed 1ff4 008e efef 6842 008f eaed 1ff4 008f efef 6842 0090 eaed 1ff4 0090 efef 6842 0091 eaed 1ff4 0091 efef 6842 0092 eaed 1ff4 0092 efef 6842 0093 eaed 1ff4 0093 efef 6842 0094 eaed 1ff4 0094 efef 6842 0095 eaed 1ff4 0095 efef 6842 0096 eaed 1ff4 0096 efef 6842 0097 eaed 1ff4 0097 efef 6842 0098 eaed 1ff4 0098 efef 6842 0099 eaed 1ff4 0099 efef 6842 009a eaed 1ff4 009a efef 6842 009b eaed 1ff4 009b efef 6842 009c eaed 1ff4 009c efef 6842 009d eaed 1ff4 009d efef 6842 009e eaed 1ff4 009e efef 6842 009f eaed 1ff4 009f efef 6842 00a0 eaed 1ff4 00a0 efef 6842 00a1 eaed 1ff4 00a1 efef 6842 00a2 eaed 1ff4 00a2 efef 6842 00a3 eaed 1ff4 00a3 efef 6842 00a4 eaed 1ff4 00a4 efef 6842 00a5 eaed 1ff4 00a5 efef 6842 00a6 eaed 1ff4 00a6 efef 6842 00a7 eaed 1ff4 00a7 efef 6842 00a8 eaed 1ff4 00a8 efef 6842 00a9 eaed 1ff4 00a9 efef 6842 00aa eaed 1ff4 00aa efef 6842 00ab eaed 1ff4 00ab efef 6842 00ac eaed 1ff4 00ac efef 6842 00ad eaed 1ff4 00ad efef 6842 00ae eaed 1ff4 00ae efef 6842 00af eaed 1ff4 00af efef 6842 00b0 eaed 1ff4 00b0 efef 6842 00b1 eaed 1ff4 00b1 efef 6842 00b2 eaed 1ff4 00b2 efef 6842 00b3 eaed 1ff4 00b3 efef 6842 00b4 eaed 1ff4 00b4 efef 6842 00b5 eaed 1ff4 00b5 efef 6842 00b6 eaed 1ff4 00b6 efef 6842 00b7 eaed 1ff4 00b7 efef 6842 00b8 eaed 1ff4 00b8 efef 6842 00b9 eaed 1ff4 00b9 efef 6842 00ba eaed 1ff4 00ba efef 6842 00bb eaed 1ff4 00bb efef 6842 00bc eaed 1ff4 00bc efef 6842 00bd eaed 1ff4 00bd efef 6842 00be eaed 1ff4 00be efef 6842 00bf eaed 1ff4 00bf efef 6842 00c0 eaed 1ff4 00c0 efef 6842 00c1 eaed 1ff4 00c1 efef 6842 00c2 eaed 1ff4 00c2 efef 6842 00c3 eaed 1ff4 00c3 efef 6842 00c4 eaed 1ff4 00c4 efef 6842 00c5 eaed 1ff4 00c5 efef 6842 00c6 eaed 1ff4 00c6 efef 6842 00c7 eaed 1ff4 00c7 efef 6842 00c8 eaed 1ff4 00c8 efef 6842 00c9 eaed 1ff4 00c9 efef 6842 00ca eaed 1ff4 00ca efef 6842 00cb eaed 1ff4 00cb efef 6842 00cc eaed 1ff4 00cc efef 6842 00cd eaed 1ff4 00cd efef 6842 00ce eaed 1ff4 00ce efef 6842 00cf eaed 1ff4 00cf efef 6842 00d0 eaed 1ff4 00d0 efef 6842 00d1 eaed 1ff4 00d1 efef 6842 00d2 eaed 1ff4 00d2 efef 6842 00d3 eaed 1ff4 00d3 efef 6842 00d4 eaed 1ff4 00d4 efef 6842 00d5 eaed 1ff4 00d5 efef 6842 00d6 eaed 1ff4 00d6 efef 6842 00d7 eaed 1ff4 00d7 efef 6842 00d8 eaed 1ff4 00d8 efef 6842 00d9 eaed 1ff4 00d9 efef 6842 00da eaed 1ff4 00da efef 6842 00db eaed 1ff4 00db efef 6842 00dc eaed 1ff4 00dc efef 6842 00dd eaed 1ff4 00dd efef 6842 00de eaed 1ff4 00de efef 6842 00df eaed 1ff4 00df efef 6842 00e0 eaed 1ff4 00e0 efef 6842 00e1 eaed 1ff4 00e1 efef 6842 00e2 eaed 1ff4 00e2 efef 6842 00e3 eaed 1ff4 00e3 efef 6842 00e4 eaed 1ff4 00e4 efef 6842 00e5 eaed 1ff4 00e5 efef 6842 00e6 eaed 1ff4 00e6 efef 6842 00e7 eaed 1ff4 00e7 efef 6842 00e8 eaed 1ff4 00e8 efef 6842 00e9 eaed 1ff4 00e9 efef 6842 00ea eaed 1ff4 00ea efef 6842 00eb eaed 1ff4 00eb efef 6842 00ec eaed 1ff4 00ec efef 6842 00ed eaed 1ff4 00ed efef 6842 00ee eaed 1ff4 00ee efef 6842 00ef eaed 1ff4 00ef efef 6842 00f0 eaed 1ff4 00f0 efef 6842 00f1 eaed 1ff4 00f1 efef 6842 00f2 eaed 1ff4 00f2 efef 6842 00f3 eaed 1ff4 00f3 efef 6842 00f4 eaed 1ff4 00f4 efef 6842 00f5 eaed 1ff4 00f5 efef 6842 00f6 eaed 1ff4 00f6 efef 6842 00f7 eaed 1ff4 00f7 efef 6842 00f8 eaed 1ff4 00f8 efef 6842 00f9 eaed 1ff4 00f9 efef 6842 00fa eaed 1ff4 00fa efef 6842 00fb eaed 1ff4 00fb efef 6842 00fc eaed 1ff4 00fc efef 6842 00fd eaed 1ff4 00fd efef 6842 00fe eaed 1ff4 00fe efef 6842 00ff eaed 1ff4 00ff efef 6842 0100 eaed 1ff4 0100",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [
+     0, 3, 4, 6, 9, 10, 12, 15, 16, 18, 21, 22, 24, 27, 28, 30, 33, 34, 36, 39, 40, 42, 45,
+     46, 48, 51, 52, 54, 57, 58, 60, 63, 64, 66, 69, 70, 72, 75, 76, 78, 81, 82, 84, 87, 88,
+     90, 93, 94, 96, 99, 100, 102, 105, 106, 108, 111, 112, 114, 117, 118, 120, 123, 124, 126,
+     129, 130, 132, 135, 136, 138, 141, 142, 144, 147, 148, 150, 153, 154, 156, 159, 160, 162,
+     165, 166, 168, 171, 172, 174, 177, 178, 180, 183, 184, 186, 189, 190, 192, 195, 196, 198,
+     201, 202, 204, 207, 208, 210, 213, 214, 216, 219, 220, 222, 225, 226, 228, 231, 232, 234,
+     237, 238, 240, 243, 244, 246, 249, 250, 252, 255, 256, 258, 261, 262, 264, 267, 268, 270,
+     273, 274, 276, 279, 280, 282, 285, 286, 288, 291, 292, 294, 297, 298, 300, 303, 304, 306,
+     309, 310, 312, 315, 316, 318, 321, 322, 324, 327, 328, 330, 333, 334, 336, 339, 340, 342,
+     345, 346, 348, 351, 352, 354, 357, 358, 360, 363, 364, 366, 369, 370, 372, 375, 376, 378,
+     381, 382, 384, 387, 388, 390, 393, 394, 396, 399, 400, 402, 405, 406, 408, 411, 412, 414,
+     417, 418, 420, 423, 424, 426, 429, 430, 432, 435, 436, 438, 441, 442, 444, 447, 448, 450,
+     453, 454, 456, 459, 460, 462, 465, 466, 468, 471, 472, 474, 477, 478, 480, 483, 484, 486,
+     489, 490, 492, 495, 496, 498, 501, 502, 504, 507, 508, 510, 513, 514, 516, 519, 520, 522,
+     525, 526, 528, 531, 532, 534, 537, 538, 540, 543, 544, 546, 549, 550, 552, 555, 556, 558,
+     561, 562, 564, 567, 568, 570, 573, 574, 576, 579, 580, 582, 585, 586, 588, 591, 592, 594,
+     597, 598, 600, 603, 604, 606, 609, 610, 612, 615, 616, 618, 621, 622, 624, 627, 628, 630,
+     633, 634, 636, 639, 640, 642, 645, 646, 648, 651, 652, 654, 657, 658, 660, 663, 664, 666,
+     669, 670, 672, 675, 676, 678, 681, 682, 684, 687, 688, 690, 693, 694, 696, 699, 700, 702,
+     705, 706, 708, 711, 712, 714, 717, 718, 720, 723, 724, 726, 729, 730, 732, 735, 736, 738,
+     741, 742, 744, 747, 748, 750, 753, 754, 756, 759, 760, 762, 765, 766, 768, 771, 772, 774,
+     777, 778, 780, 783, 784, 786, 789, 790, 792, 795, 796, 798, 801, 802, 804, 807, 808, 810,
+     813, 814, 816, 819, 820, 822, 825, 826, 828, 831, 832, 834, 837, 838, 840, 843, 844, 846,
+     849, 850, 852, 855, 856, 858, 861, 862, 864, 867, 868, 870, 873, 874, 876, 879, 880, 882,
+     885, 886, 888, 891, 892, 894, 897, 898, 900, 903, 904, 906, 909, 910, 912, 915, 916, 918,
+     921, 922, 924, 927, 928, 930, 933, 934, 936, 939, 940, 942, 945, 946, 948, 951, 952, 954,
+     957, 958, 960, 963, 964, 966, 969, 970, 972, 975, 976, 978, 981, 982, 984, 987, 988, 990,
+     993, 994, 996, 999, 1000, 1002, 1005, 1006, 1008, 1011, 1012, 1014, 1017, 1018, 1020,
+     1023, 1024, 1026, 1029, 1030, 1032, 1035, 1036, 1038, 1041, 1042, 1044, 1047, 1048, 1050,
+     1053, 1054, 1056, 1059, 1060, 1062, 1065, 1066, 1068, 1071, 1072, 1074, 1077, 1078, 1080,
+     1083, 1084, 1086, 1089, 1090, 1092, 1095, 1096, 1098, 1101, 1102, 1104, 1107, 1108, 1110,
+     1113, 1114, 1116, 1119, 1120, 1122, 1125, 1126, 1128, 1131, 1132, 1134, 1137, 1138, 1140,
+     1143, 1144, 1146, 1149, 1150, 1152, 1155, 1156, 1158, 1161, 1162, 1164, 1167, 1168, 1170,
+     1173, 1174, 1176, 1179, 1180, 1182, 1185, 1186, 1188, 1191, 1192, 1194, 1197, 1198, 1200,
+     1203, 1204, 1206, 1209, 1210, 1212, 1215, 1216, 1218, 1221, 1222, 1224, 1227, 1228, 1230,
+     1233, 1234, 1236, 1239, 1240, 1242, 1245, 1246, 1248, 1251, 1252, 1254, 1257, 1258, 1260,
+     1263, 1264, 1266, 1269, 1270, 1272, 1275, 1276, 1278, 1281, 1282, 1284, 1287, 1288, 1290,
+     1293, 1294, 1296, 1299, 1300, 1302, 1305, 1306, 1308, 1311, 1312, 1314, 1317, 1318, 1320,
+     1323, 1324, 1326, 1329, 1330, 1332, 1335, 1336, 1338, 1341, 1342, 1344, 1347, 1348, 1350,
+     1353, 1354, 1356, 1359, 1360, 1362, 1365, 1366, 1368, 1371, 1372, 1374, 1377, 1378, 1380,
+     1383, 1384, 1386, 1389, 1390, 1392, 1395, 1396, 1398, 1401, 1402, 1404, 1407, 1408, 1410,
+     1413, 1414, 1416, 1419, 1420, 1422, 1425, 1426, 1428, 1431, 1432, 1434, 1437, 1438, 1440,
+     1443, 1444, 1446, 1449, 1450, 1452, 1455, 1456, 1458, 1461, 1462, 1464, 1467, 1468, 1470,
+     1473, 1474, 1476, 1479, 1480, 1482, 1485, 1486, 1488, 1491, 1492, 1494, 1497, 1498, 1500,
+     1503, 1504, 1506, 1509, 1510, 1512, 1515, 1516, 1518, 1521, 1522, 1524, 1527, 1528, 1530,
+     1533, 1534, 1536
+    ]
+   }
+  },
+  {
+   "name": "v1-edge/jump-target-over-255",
+   "source": "STRING aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nIF TRUE THEN\nSTRING A\nELSE\nSTRING B\nEND_IF",
+   "compilers": ["reference", "studio"],
+   "image": "0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 efef 6842 0001 0402 f8f8 3a01 1ff4 0001 efef 6842 0002 0502 1ff4 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": [
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0204"
+    ],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [
+     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+     25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46,
+     47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68,
+     69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90,
+     91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109,
+     110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127,
+     128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145,
+     146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163,
+     164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181,
+     182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199,
+     200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217,
+     218, 219, 220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235,
+     236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253,
+     254, 255, 256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271,
+     272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 289,
+     290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 303, 304, 306, 308, 311, 312, 314
+    ]
+   }
+  },
+  {
+   "name": "v1-edge/call-target-over-255/reference",
+   "source": "STRING aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nFUNCTION F()\nRETURN 7\nEND_FUNCTION\nF()",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0700 e8e8 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 efef 6742 0001 e801 0001 0002 0000 fdfd 1ff4 0001 f7f7 3301",
+   "expect": {
+    "end": "done none",
+    "strokes": [
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004"
+    ],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["7", "7"],
+    "reserved": {},
+    "boundaries": [
+     4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
+     28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
+     50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71,
+     72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93,
+     94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112,
+     113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130,
+     131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148,
+     149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166,
+     167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184,
+     185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202,
+     203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220,
+     221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238,
+     239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256,
+     257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274,
+     275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292,
+     293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 307, 311, 312, 314, 316
+    ]
+   }
+  },
+  {
+   "name": "v1-edge/call-target-over-255/studio",
+   "source": "STRING aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\nFUNCTION F()\nRETURN 7\nEND_FUNCTION\nF()",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0700 0000 e8e8 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 0400 efef 6742 0001 e801 0001 0002 0000 fdfd e801 0001 0003 0000 fdfd 1ff4 0001 f7f7 3401",
+   "expect": {
+    "end": "done none",
+    "strokes": [
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004", "0004",
+     "0004", "0004", "0004"
+    ],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["7", "7", "0"],
+    "reserved": {},
+    "boundaries": [
+     5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
+     28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49,
+     50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71,
+     72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93,
+     94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112,
+     113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130,
+     131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148,
+     149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166,
+     167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184,
+     185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202,
+     203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220,
+     221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238,
+     239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256,
+     257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274,
+     275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292,
+     293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 308, 312, 313, 317, 318,
+     320, 322
+    ]
+   }
+  },
+  {
+   "name": "v1-edge/sentinel-value-materialized/reference",
+   "source": "VAR $A = ( 59623 + 1 )",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 e7e8 0100 0000 e8e8 e801 0001 0002 0003 e802 e801 0004 0001 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["e8e8", "e8e7", "1", "e8e8"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1-edge/function-fallthrough-after-chain/reference",
+   "source": "VAR $A = FALSE\nFUNCTION F()\nIF $A THEN\nRETURN 1\nEND_IF\nIF TRUE THEN\nSTRING a\nELSE\nSTRING b\nEND_IF\nEND_FUNCTION\nF()",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0000 0100 e8e8 e801 0001 6742 0000 efef 6742 0001 efef 0001 0002 e801 0002 0003 0000 fdfd 1ff4 0002 efef 6842 0003 0400 f8f8 2400 1ff4 0003 efef 6842 0004 0500 1ff4 0004 1ff4 0001 f7f7 0c00",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "0", "1"],
+    "reserved": {},
+    "boundaries": [5, 9, 12, 15, 19, 20, 22, 25, 26, 28, 30, 33, 34, 36, 38, 40]
+   }
+  },
+  {
+   "name": "v1-edge/function-fallthrough-after-chain/studio",
+   "source": "VAR $A = FALSE\nFUNCTION F()\nIF $A THEN\nRETURN 1\nEND_IF\nIF TRUE THEN\nSTRING a\nELSE\nSTRING b\nEND_IF\nEND_FUNCTION\nF()",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0100 0000 e8e8 e801 0001 6742 0000 efef 6742 0001 efef 0001 0002 e801 0002 0003 0000 fdfd 1ff4 0002 efef 6842 0003 0400 f8f8 2500 1ff4 0003 efef 6842 0004 0500 1ff4 0004 e801 0002 0004 0000 fdfd 1ff4 0001 f7f7 0d00",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "0", "1", "0"],
+    "reserved": {},
+    "boundaries": [6, 10, 13, 16, 20, 21, 23, 26, 27, 29, 31, 34, 35, 37, 41, 42, 44, 46]
+   }
+  },
+  {
+   "name": "v1-edge/function-self-call",
+   "source": "FUNCTION F()\nIF FALSE THEN\nF()\nEND_IF\nRETURN 0\nEND_FUNCTION\nF()",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0000 e8e8 efef 6742 0001 efef 6742 0002 f7f7 0700 1ff4 0002 e801 0001 0002 0000 fdfd 1ff4 0001 f7f7 0700",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "0"],
+    "reserved": {},
+    "boundaries": [4, 7, 10, 12, 14, 18, 19, 21, 23]
+   }
+  },
+  {
+   "name": "v1-edge/numeric-token-dedup/reference",
+   "source": "VAR $A = 1\nVAR $B = 0x0001\nVAR $C = 01",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0100 0000 0100 0000 0100 e8e8 e801 0001 0002 0000 e801 0003 0004 0000 e801 0005 0006 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "1", "1", "1", "1", "1"],
+    "reserved": {},
+    "boundaries": [8, 12, 16, 20]
+   }
+  },
+  {
+   "name": "v1-edge/numeric-token-dedup/studio",
+   "source": "VAR $A = 1\nVAR $B = 0x0001\nVAR $C = 01",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0100 0000 0000 e8e8 e801 0001 0002 0000 e801 0003 0002 0000 e801 0004 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "1", "1", "1"],
+    "reserved": {},
+    "boundaries": [6, 10, 14, 18]
+   }
+  },
+  {
+   "name": "v1-edge/string-language-inline",
+   "source": "STRING_PYTHON hi END_STRING\nSTRINGLN_BASH hi END_STRINGLN",
+   "compilers": ["reference", "studio"],
+   "image": "0b00 0c00 0b00 0c00 2800",
+   "expect": {
+    "end": "done none",
+    "strokes": ["000b", "000c", "000b", "000c", "0028"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4, 5]
+   }
+  },
+  {
+   "name": "v1-edge/string-language-missing-end",
+   "source": "STRING_PYTHON hi",
+   "compilers": ["studio"],
+   "image": "0b00 0c00",
+   "expect": {
+    "end": "done none",
+    "strokes": ["000b", "000c"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2]
+   }
+  },
+  {
+   "name": "v1-edge/string-mixed-block-end",
+   "source": "STRING\nAB\nEND_STRINGLN\nSTRINGLN\nCD\nEND_STRING",
+   "compilers": ["reference"],
+   "image": "0402 0502 0602 0702 2800",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0204", "0205", "0206", "0207", "0028"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4, 5]
+   }
+  },
+  {
+   "name": "v1-edge/string-inline-mismatched-end",
+   "source": "STRINGLN hi END_STRING",
+   "compilers": ["reference"],
+   "image": "0b00 0c00 2c00 0802 1102 0702 2d02 1602 1702 1502 0c02 1102 0a02 2800",
+   "expect": {
+    "end": "done none",
+    "strokes": [
+     "000b", "000c", "002c", "0208", "0211", "0207", "022d", "0216", "0217", "0215", "020c",
+     "0211", "020a", "0028"
+    ],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+   }
+  },
+  {
+   "name": "v1-edge/delay-random-bounds",
+   "source": "$_RANDOM_MIN = 20\n$_RANDOM_MAX = 40\nDELAY $_RANDOM_INT",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 1400 2800 e8e8 e801 f042 0001 0000 e801 f142 0002 0000 e7e9 a842",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 7,
+    "exfil": [],
+    "registers": ["14", "28"],
+    "reserved": {
+     "42f0": "14",
+     "42f1": "28"
+    },
+    "boundaries": [4, 8, 12, 14]
+   }
+  },
+  {
+   "name": "v1-edge/delay-other-reserved",
+   "source": "DELAY $_BUTTON_TIMEOUT",
+   "compilers": ["studio"],
+   "image": "e7e9 9942",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 1000,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 2]
+   }
+  },
+  {
+   "name": "v1-edge/standalone-modifier",
+   "source": "SHIFT\nCTRL\nALT\nGUI",
+   "compilers": ["reference"],
+   "image": "0002 0001 0004 0008",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 15,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4]
+   }
+  },
+  {
+   "name": "v1-edge/inject-mod-combined-modifiers",
+   "source": "INJECT_MOD\nCTRL SHIFT ALT GUI",
+   "compilers": ["reference", "studio"],
+   "image": "e6e9 000f",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0f00"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2]
+   }
+  },
+  {
+   "name": "v1-edge/inject-mod-repeated-modifier",
+   "source": "INJECT_MOD\nGUI GUI",
+   "compilers": ["reference"],
+   "image": "e6e9 0010",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 16,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2]
+   }
+  },
+  {
+   "name": "v1-edge/repeat-one",
+   "source": "REPEAT 1 TAB",
+   "compilers": ["studio"],
+   "image": "2b00",
+   "expect": {
+    "end": "done none",
+    "strokes": ["002b"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1]
+   }
+  },
+  {
+   "name": "v1-edge/default-delay/studio",
+   "source": "DEFAULT_DELAY 100\nSTRING A",
+   "compilers": ["studio"],
+   "image": "0402 0064",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0204"],
+    "delay_ms": 100,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2]
+   }
+  },
+  {
+   "name": "v1-edge/reserved-random-keycode-alone",
+   "source": "VAR $A = $_RANDOM_LOWER_LETTER_KEYCODE",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 eeee 0402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 1002 1102 1202 1302 1402 1502 1602 1702 1802 1902 1a02 1b02 1c02 1d02 1e02 1f02 2002 2102 2202 2302 2402 2502 2602 2702 e8e8 e801 0001 fa42 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [
+     "4", "eeee", "204", "205", "206", "207", "208", "209", "20a", "20b", "20c", "20d", "20e",
+     "20f", "210", "211", "212", "213", "214", "215", "216", "217", "218", "219", "21a",
+     "21b", "21c", "21d", "21e", "21f", "220", "221", "222", "223", "224", "225", "226",
+     "227"
+    ],
+    "reserved": {},
+    "boundaries": [40, 44]
+   }
+  },
+  {
+   "name": "v1-edge/reserved-random-ascii-alone",
+   "source": "VAR $A = $_RANDOM_ASCII_LOWER_LETTER",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 e8e8 e801 0001 f442 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["61"],
+    "reserved": {},
+    "boundaries": [3, 7]
+   }
+  },
+  {
+   "name": "v1-edge/inject-random-keycode-direct",
+   "source": "INJECT_VAR $_RANDOM_LETTER_KEYCODE",
+   "compilers": ["studio"],
+   "image": "e8e8 eeee 0402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 1002 1102 1202 1302 1402 1502 1602 1702 1802 1902 1a02 1b02 1c02 1d02 1e02 1f02 2002 2102 2202 2302 2402 2502 2602 2702 e8e8 e9e9 ff42",
+   "expect": {
+    "end": "done none",
+    "strokes": ["021d"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [
+     "eeee", "204", "205", "206", "207", "208", "209", "20a", "20b", "20c", "20d", "20e",
+     "20f", "210", "211", "212", "213", "214", "215", "216", "217", "218", "219", "21a",
+     "21b", "21c", "21d", "21e", "21f", "220", "221", "222", "223", "224", "225", "226",
+     "227"
+    ],
+    "reserved": {},
+    "boundaries": [39, 41]
+   }
+  },
+  {
+   "name": "v1-globals/function-later-global/reference",
+   "source": "FUNCTION F()\nRETURN $A\nEND_FUNCTION\nVAR $A = 7\nVAR $B = F()",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0000 0700 0000 0000 e8e8 efef 6742 0001 e801 0001 0002 0000 fdfd 1ff4 0001 e801 0002 0003 0000 f7f7 0a00 e801 0004 0001 0000 e801 0005 0004 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["7", "7", "7", "7", "7"],
+    "reserved": {},
+    "boundaries": [7, 10, 14, 15, 17, 21, 23, 27, 31]
+   }
+  },
+  {
+   "name": "v1-globals/function-later-global/studio",
+   "source": "FUNCTION F()\nRETURN $A\nEND_FUNCTION\nVAR $A = 7\nVAR $B = F()",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0000 0700 0000 0000 e8e8 efef 6742 0001 e801 0001 0002 0000 fdfd e801 0001 0003 0000 fdfd 1ff4 0001 e801 0002 0004 0000 f7f7 0b00 e801 0006 0001 0000 e801 0005 0006 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["7", "7", "0", "7", "7", "7"],
+    "reserved": {},
+    "boundaries": [8, 11, 15, 16, 20, 21, 23, 27, 29, 33, 37]
+   }
+  },
+  {
+   "name": "v1-globals/function-never-global",
+   "source": "FUNCTION F()\nRETURN $NEVER\nEND_FUNCTION\nF()",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0000 e8e8 efef 6742 0001 e801 0001 0002 0000 fdfd 1ff4 0001 f7f7 0700",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "0"],
+    "reserved": {},
+    "boundaries": [4, 7, 11, 12, 14, 16]
+   }
+  },
+  {
+   "name": "v1-globals/function-later-mutable-global/reference",
+   "source": "FUNCTION F()\n$A = ($A + 1)\nRETURN $A\nEND_FUNCTION\nVAR $A = 7\nVAR $B = F()",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0000 0100 0000 0700 0000 e8e8 efef 6742 0001 e801 0001 0002 0003 e802 e801 0002 0001 0000 e801 0004 0002 0000 fdfd 1ff4 0001 e801 0002 0005 0000 f7f7 0b00 e801 0001 0004 0000 e801 0006 0001 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["8", "8", "1", "8", "7", "8"],
+    "reserved": {},
+    "boundaries": [8, 11, 16, 20, 24, 25, 27, 31, 33, 37, 41]
+   }
+  },
+  {
+   "name": "v1-globals/function-later-mutable-global/studio",
+   "source": "FUNCTION F()\n$A = ($A + 1)\nRETURN $A\nEND_FUNCTION\nVAR $A = 7\nVAR $B = F()",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0100 0000 0000 0700 0000 0000 e8e8 efef 6742 0001 e801 0002 0001 0003 e802 e801 0001 0002 0000 e801 0004 0001 0000 fdfd e801 0004 0005 0000 fdfd 1ff4 0001 e801 0001 0006 0000 f7f7 0d00 e801 0008 0004 0000 e801 0007 0008 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["8", "8", "1", "8", "0", "7", "8", "8"],
+    "reserved": {},
+    "boundaries": [10, 13, 18, 22, 26, 27, 31, 32, 34, 38, 40, 44, 48]
+   }
+  },
+  {
+   "name": "v1-layout/keyboard-ascii-us",
+   "source": "STRING  !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~",
+   "compilers": ["reference", "studio"],
+   "image": "2c00 1e02 3402 2002 2102 2202 2402 3400 2602 2702 2502 2e02 3600 2d00 3700 3800 2700 1e00 1f00 2000 2100 2200 2300 2400 2500 2600 3302 3300 3602 2e00 3702 3802 1f02 0402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 1002 1102 1202 1302 1402 1502 1602 1702 1802 1902 1a02 1b02 1c02 1d02 2f00 3100 3000 2302 2d02 3500 0400 0500 0600 0700 0800 0900 0a00 0b00 0c00 0d00 0e00 0f00 1000 1100 1200 1300 1400 1500 1600 1700 1800 1900 1a00 1b00 1c00 1d00 2f02 3102 3002 3502",
+   "expect": {
+    "end": "done none",
+    "strokes": [
+     "002c", "021e", "0234", "0220", "0221", "0222", "0224", "0034", "0226", "0227", "0225",
+     "022e", "0036", "002d", "0037", "0038", "0027", "001e", "001f", "0020", "0021", "0022",
+     "0023", "0024", "0025", "0026", "0233", "0033", "0236", "002e", "0237", "0238", "021f",
+     "0204", "0205", "0206", "0207", "0208", "0209", "020a", "020b", "020c", "020d", "020e",
+     "020f", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219",
+     "021a", "021b", "021c", "021d", "002f", "0031", "0030", "0223", "022d", "0035", "0004",
+     "0005", "0006", "0007", "0008", "0009", "000a", "000b", "000c", "000d", "000e", "000f",
+     "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "001a",
+     "001b", "001c", "001d", "022f", "0231", "0230", "0235"
+    ],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [
+     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+     25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46,
+     47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68,
+     69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90,
+     91, 92, 93, 94, 95
+    ]
+   }
+  },
+  {
+   "name": "v1-layout/keyboard-ascii-gb",
+   "source": "STRING  !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~",
+   "compilers": ["reference", "studio"],
+   "image": "2c00 1e02 1f02 3100 2102 2202 2402 3400 2602 2702 2502 2e02 3600 2d00 3700 3800 2700 1e00 1f00 2000 2100 2200 2300 2400 2500 2600 3302 3300 3602 2e00 3702 3802 3402 0402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 1002 1102 1202 1302 1402 1502 1602 1702 1802 1902 1a02 1b02 1c02 1d02 2f00 6400 3000 2302 2d02 3500 0400 0500 0600 0700 0800 0900 0a00 0b00 0c00 0d00 0e00 0f00 1000 1100 1200 1300 1400 1500 1600 1700 1800 1900 1a00 1b00 1c00 1d00 2f02 6402 3002 3102",
+   "expect": {
+    "end": "done none",
+    "strokes": [
+     "002c", "021e", "021f", "0031", "0221", "0222", "0224", "0034", "0226", "0227", "0225",
+     "022e", "0036", "002d", "0037", "0038", "0027", "001e", "001f", "0020", "0021", "0022",
+     "0023", "0024", "0025", "0026", "0233", "0033", "0236", "002e", "0237", "0238", "0234",
+     "0204", "0205", "0206", "0207", "0208", "0209", "020a", "020b", "020c", "020d", "020e",
+     "020f", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219",
+     "021a", "021b", "021c", "021d", "002f", "0064", "0030", "0223", "022d", "0035", "0004",
+     "0005", "0006", "0007", "0008", "0009", "000a", "000b", "000c", "000d", "000e", "000f",
+     "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "001a",
+     "001b", "001c", "001d", "022f", "0264", "0230", "0231"
+    ],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [
+     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+     25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46,
+     47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68,
+     69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90,
+     91, 92, 93, 94, 95
+    ]
+   }
+  },
+  {
+   "name": "v1-layout/keyboard-ascii-de/reference",
+   "source": "STRING  !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~",
+   "compilers": ["reference"],
+   "image": "2c00 1e02 1f02 3100 2102 2202 2302 3102 2502 2602 3002 3000 3600 3800 3700 2402 2700 1e00 1f00 2000 2100 2200 2300 2400 2500 2600 3702 3602 6400 2702 6402 2d02 1440 0402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 1002 1102 1202 1302 1402 1502 1602 1702 1802 1902 1a02 1b02 1d02 1c02 2540 2d40 2640 3500 3802 2e02 0400 0500 0600 0700 0800 0900 0a00 0b00 0c00 0d00 0e00 0f00 1000 1100 1200 1300 1400 1500 1600 1700 1800 1900 1a00 1b00 1d00 1c00 2440 6440 2740 3040",
+   "expect": {
+    "end": "done none",
+    "strokes": [
+     "002c", "021e", "021f", "0031", "0221", "0222", "0223", "0231", "0225", "0226", "0230",
+     "0030", "0036", "0038", "0037", "0224", "0027", "001e", "001f", "0020", "0021", "0022",
+     "0023", "0024", "0025", "0026", "0237", "0236", "0064", "0227", "0264", "022d", "4014",
+     "0204", "0205", "0206", "0207", "0208", "0209", "020a", "020b", "020c", "020d", "020e",
+     "020f", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219",
+     "021a", "021b", "021d", "021c", "4025", "402d", "4026", "0035", "0238", "022e", "0004",
+     "0005", "0006", "0007", "0008", "0009", "000a", "000b", "000c", "000d", "000e", "000f",
+     "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018", "0019", "001a",
+     "001b", "001d", "001c", "4024", "4064", "4027", "4030"
+    ],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [
+     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+     25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46,
+     47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68,
+     69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90,
+     91, 92, 93, 94, 95
+    ]
+   }
+  },
+  {
+   "name": "v1-layout/keyboard-ascii-de/studio",
+   "source": "STRING  !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~",
+   "compilers": ["studio"],
+   "image": "2c00 1e02 1f02 3100 2102 2202 2302 3102 2502 2602 3002 3000 3600 3800 3700 2402 2700 1e00 1f00 2000 2100 2200 2300 2400 2500 2600 3702 3602 6400 2702 6402 2d02 1440 0402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 1002 1102 1202 1302 1402 1502 1602 1702 1802 1902 1a02 1b02 1d02 1c02 2540 2d40 2640 3500 2c00 3802 2e02 2c00 0400 0500 0600 0700 0800 0900 0a00 0b00 0c00 0d00 0e00 0f00 1000 1100 1200 1300 1400 1500 1600 1700 1800 1900 1a00 1b00 1d00 1c00 2440 6440 2740 3040",
+   "expect": {
+    "end": "done none",
+    "strokes": [
+     "002c", "021e", "021f", "0031", "0221", "0222", "0223", "0231", "0225", "0226", "0230",
+     "0030", "0036", "0038", "0037", "0224", "0027", "001e", "001f", "0020", "0021", "0022",
+     "0023", "0024", "0025", "0026", "0237", "0236", "0064", "0227", "0264", "022d", "4014",
+     "0204", "0205", "0206", "0207", "0208", "0209", "020a", "020b", "020c", "020d", "020e",
+     "020f", "0210", "0211", "0212", "0213", "0214", "0215", "0216", "0217", "0218", "0219",
+     "021a", "021b", "021d", "021c", "4025", "402d", "4026", "0035", "002c", "0238", "022e",
+     "002c", "0004", "0005", "0006", "0007", "0008", "0009", "000a", "000b", "000c", "000d",
+     "000e", "000f", "0010", "0011", "0012", "0013", "0014", "0015", "0016", "0017", "0018",
+     "0019", "001a", "001b", "001d", "001c", "4024", "4064", "4027", "4030"
+    ],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [
+     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+     25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46,
+     47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68,
+     69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90,
+     91, 92, 93, 94, 95, 96, 97
+    ]
+   }
+  },
+  {
+   "name": "v1-layout/keyboard-ascii-fr/reference",
+   "source": "STRING  !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~",
+   "compilers": ["reference"],
+   "image": "2c00 3800 2000 2040 3000 3402 1e00 2100 2200 2d00 3100 2e02 1000 2300 3602 3702 2702 1e02 1f02 2002 2102 2202 2302 2402 2502 2602 3700 3600 6400 2e00 6402 1002 2740 1402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 3302 1102 1202 1302 0402 1502 1602 1702 1802 1902 1d02 1b02 1c02 1a02 2240 2540 2d40 2640 2500 2440 1400 0500 0600 0700 0800 0900 0a00 0b00 0c00 0d00 0e00 0f00 3300 1100 1200 1300 0400 1500 1600 1700 1800 1900 1d00 1b00 1c00 1a00 2140 2340 2e40 1f40",
+   "expect": {
+    "end": "done none",
+    "strokes": [
+     "002c", "0038", "0020", "4020", "0030", "0234", "001e", "0021", "0022", "002d", "0031",
+     "022e", "0010", "0023", "0236", "0237", "0227", "021e", "021f", "0220", "0221", "0222",
+     "0223", "0224", "0225", "0226", "0037", "0036", "0064", "002e", "0264", "0210", "4027",
+     "0214", "0205", "0206", "0207", "0208", "0209", "020a", "020b", "020c", "020d", "020e",
+     "020f", "0233", "0211", "0212", "0213", "0204", "0215", "0216", "0217", "0218", "0219",
+     "021d", "021b", "021c", "021a", "4022", "4025", "402d", "4026", "0025", "4024", "0014",
+     "0005", "0006", "0007", "0008", "0009", "000a", "000b", "000c", "000d", "000e", "000f",
+     "0033", "0011", "0012", "0013", "0004", "0015", "0016", "0017", "0018", "0019", "001d",
+     "001b", "001c", "001a", "4021", "4023", "402e", "401f"
+    ],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [
+     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+     25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46,
+     47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68,
+     69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90,
+     91, 92, 93, 94, 95
+    ]
+   }
+  },
+  {
+   "name": "v1-layout/keyboard-ascii-fr/studio",
+   "source": "STRING  !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~",
+   "compilers": ["studio"],
+   "image": "2c00 3800 2000 2040 3000 3402 1e00 2100 2200 2d00 3100 2e02 1000 2300 3602 3702 2702 1e02 1f02 2002 2102 2202 2302 2402 2502 2602 3700 3600 6400 2e00 6402 1002 2740 1402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 3302 1102 1202 1302 0402 1502 1602 1702 1802 1902 1d02 1b02 1c02 1a02 2240 2540 2d40 2640 2500 2440 1400 0500 0600 0700 0800 0900 0a00 0b00 0c00 0d00 0e00 0f00 3300 1100 1200 1300 0400 1500 1600 1700 1800 1900 1d00 1b00 1c00 1a00 2140 2340 2e40 3502",
+   "expect": {
+    "end": "done none",
+    "strokes": [
+     "002c", "0038", "0020", "4020", "0030", "0234", "001e", "0021", "0022", "002d", "0031",
+     "022e", "0010", "0023", "0236", "0237", "0227", "021e", "021f", "0220", "0221", "0222",
+     "0223", "0224", "0225", "0226", "0037", "0036", "0064", "002e", "0264", "0210", "4027",
+     "0214", "0205", "0206", "0207", "0208", "0209", "020a", "020b", "020c", "020d", "020e",
+     "020f", "0233", "0211", "0212", "0213", "0204", "0215", "0216", "0217", "0218", "0219",
+     "021d", "021b", "021c", "021a", "4022", "4025", "402d", "4026", "0025", "4024", "0014",
+     "0005", "0006", "0007", "0008", "0009", "000a", "000b", "000c", "000d", "000e", "000f",
+     "0033", "0011", "0012", "0013", "0004", "0015", "0016", "0017", "0018", "0019", "001d",
+     "001b", "001c", "001a", "4021", "4023", "402e", "0235"
+    ],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [
+     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+     25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46,
+     47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68,
+     69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90,
+     91, 92, 93, 94, 95
+    ]
+   }
+  },
+  {
+   "name": "v1-layout/keyboard-layout-gb",
+   "source": "STRING #aAzZ09\nRANDOM_LETTER",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 eeee 0402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 1002 1102 1202 1302 1402 1502 1602 1702 1802 1902 1a02 1b02 1c02 1d02 1e02 1f02 2002 2102 2202 2302 2402 2502 2602 2702 e8e8 3100 0400 0402 1d00 1d02 2700 2600 e9e9 ff42",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0031", "0004", "0204", "001d", "021d", "0027", "0026", "021d"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [
+     "eeee", "204", "205", "206", "207", "208", "209", "20a", "20b", "20c", "20d", "20e",
+     "20f", "210", "211", "212", "213", "214", "215", "216", "217", "218", "219", "21a",
+     "21b", "21c", "21d", "21e", "21f", "220", "221", "222", "223", "224", "225", "226",
+     "227"
+    ],
+    "reserved": {},
+    "boundaries": [39, 40, 41, 42, 43, 44, 45, 46, 48]
+   }
+  },
+  {
+   "name": "v1-layout/keyboard-layout-de",
+   "source": "STRING #aAzZ09\nRANDOM_LETTER",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 eeee 0402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 1002 1102 1202 1302 1402 1502 1602 1702 1802 1902 1a02 1b02 1d02 1c02 1e02 1f02 2002 2102 2202 2302 2402 2502 2602 2702 e8e8 3100 0400 0402 1c00 1c02 2700 2600 e9e9 ff42",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0031", "0004", "0204", "001c", "021c", "0027", "0026", "021d"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [
+     "eeee", "204", "205", "206", "207", "208", "209", "20a", "20b", "20c", "20d", "20e",
+     "20f", "210", "211", "212", "213", "214", "215", "216", "217", "218", "219", "21a",
+     "21b", "21d", "21c", "21e", "21f", "220", "221", "222", "223", "224", "225", "226",
+     "227"
+    ],
+    "reserved": {},
+    "boundaries": [39, 40, 41, 42, 43, 44, 45, 46, 48]
+   }
+  },
+  {
+   "name": "v1-layout/keyboard-layout-fr",
+   "source": "STRING #aAzZ09\nRANDOM_LETTER",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 eeee 1402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 3302 1102 1202 1302 0402 1502 1602 1702 1802 1902 1d02 1b02 1c02 1a02 1e02 1f02 2002 2102 2202 2302 2402 2502 2602 2702 e8e8 2040 1400 1402 1a00 1a02 2702 2602 e9e9 ff42",
+   "expect": {
+    "end": "done none",
+    "strokes": ["4020", "0014", "0214", "001a", "021a", "0227", "0226", "021d"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [
+     "eeee", "214", "205", "206", "207", "208", "209", "20a", "20b", "20c", "20d", "20e",
+     "20f", "233", "211", "212", "213", "204", "215", "216", "217", "218", "219", "21d",
+     "21b", "21c", "21a", "21e", "21f", "220", "221", "222", "223", "224", "225", "226",
+     "227"
+    ],
+    "reserved": {},
+    "boundaries": [39, 40, 41, 42, 43, 44, 45, 46, 48]
+   }
+  },
+  {
+   "name": "v1-macros/define-tight-expression/reference",
+   "source": "DEFINE COUNT 1\nVAR $A = (COUNT+1)",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0100 0000 e8e8 e801 0001 0002 0002 e802 e801 0003 0001 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["2", "1", "2"],
+    "reserved": {},
+    "boundaries": [5, 10, 14]
+   }
+  },
+  {
+   "name": "v1-macros/define-unwrapped-expression/reference",
+   "what": "The assignment is malformed: the right slot names no register and the operator unit is no operator, so the left value is copied.",
+   "ruling": "R10",
+   "source": "DEFINE COUNT 1\nVAR $A = COUNT+1",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0100 e8e8 e801 0001 0002 e802 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "1"],
+    "reserved": {},
+    "boundaries": [4, 9, 10]
+   }
+  },
+  {
+   "name": "v1-macros/define-unwrapped-expression/studio",
+   "source": "DEFINE COUNT 1\nVAR $A = COUNT+1",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0100 e8e8 e801 0002 0003 0003 e802 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["2", "2", "1"],
+    "reserved": {},
+    "boundaries": [5, 10, 14]
+   }
+  },
+  {
+   "name": "v1-macros/define-expression-looking-string",
+   "source": "DEFINE COUNT 1\nSTRING (COUNT+1)",
+   "compilers": ["reference", "studio"],
+   "image": "2602 0602 1202 1802 1102 1702 2e02 1e00 2702",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0226", "0206", "0212", "0218", "0211", "0217", "022e", "001e", "0227"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+   }
+  },
+  {
+   "name": "v1/var-0",
+   "source": "VAR $A = 0",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 0000 e8e8 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "0"],
+    "reserved": {},
+    "boundaries": [4, 8]
+   }
+  },
+  {
+   "name": "v1/var-1",
+   "source": "VAR $A = 1",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 0100 e8e8 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "1"],
+    "reserved": {},
+    "boundaries": [4, 8]
+   }
+  },
+  {
+   "name": "v1/var-255",
+   "source": "VAR $A = 255",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 ff00 e8e8 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["ff", "ff"],
+    "reserved": {},
+    "boundaries": [4, 8]
+   }
+  },
+  {
+   "name": "v1/var-256",
+   "source": "VAR $A = 256",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 0001 e8e8 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["100", "100"],
+    "reserved": {},
+    "boundaries": [4, 8]
+   }
+  },
+  {
+   "name": "v1/var-4660",
+   "source": "VAR $A = 4660",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 3412 e8e8 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1234", "1234"],
+    "reserved": {},
+    "boundaries": [4, 8]
+   }
+  },
+  {
+   "name": "v1/var-65535",
+   "source": "VAR $A = 65535",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 ffff e8e8 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["ffff", "ffff"],
+    "reserved": {},
+    "boundaries": [4, 8]
+   }
+  },
+  {
+   "name": "v1/var-65536",
+   "source": "VAR $A = 65536",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 5365 e8e8 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["6553", "6553"],
+    "reserved": {},
+    "boundaries": [4, 8]
+   }
+  },
+  {
+   "name": "v1/var-negative-1",
+   "what": "The assignment is malformed: the left slot names no register and reads zero, and the operator unit is no operator.",
+   "ruling": "R10",
+   "source": "VAR $A = -1",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0100 e8e8 e801 0001 e803 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "1"],
+    "reserved": {},
+    "boundaries": [4, 9]
+   }
+  },
+  {
+   "name": "v1/var-59624/reference",
+   "what": "The value 59624 is the word of the pool bracket: the pool of this image closes early. The bracket that follows is passed over, and the assignment reads a register that the pool does not have.",
+   "ruling": "R11",
+   "source": "VAR $A = 59624",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 e8e8 e8e8 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0"],
+    "reserved": {},
+    "boundaries": [3, 4, 8]
+   }
+  },
+  {
+   "name": "v1/var-59624/studio",
+   "source": "VAR $A = 59624",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 e7e8 0100 e8e8 e801 0002 0003 0004 e802 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["e8e8", "e8e8", "e8e7", "1"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-add/reference",
+   "source": "VAR $A = ( 7 + 2 )",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0700 0200 0000 e8e8 e801 0001 0002 0003 e802 e801 0004 0001 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["9", "7", "2", "9"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-add/studio",
+   "source": "VAR $A = ( 7 + 2 )",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0700 0200 e8e8 e801 0002 0003 0004 e802 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["9", "9", "7", "2"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-subtract/reference",
+   "source": "VAR $A = ( 7 - 2 )",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0700 0200 0000 e8e8 e801 0001 0002 0003 e803 e801 0004 0001 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["5", "7", "2", "5"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-subtract/studio",
+   "source": "VAR $A = ( 7 - 2 )",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0700 0200 e8e8 e801 0002 0003 0004 e803 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["5", "5", "7", "2"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-multiply/reference",
+   "source": "VAR $A = ( 7 * 2 )",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0700 0200 0000 e8e8 e801 0001 0002 0003 e804 e801 0004 0001 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["e", "7", "2", "e"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-multiply/studio",
+   "source": "VAR $A = ( 7 * 2 )",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0700 0200 e8e8 e801 0002 0003 0004 e804 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["e", "e", "7", "2"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-divide/reference",
+   "source": "VAR $A = ( 7 / 2 )",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0700 0200 0000 e8e8 e801 0001 0002 0003 e805 e801 0004 0001 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["3", "7", "2", "3"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-divide/studio",
+   "source": "VAR $A = ( 7 / 2 )",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0700 0200 e8e8 e801 0002 0003 0004 e805 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["3", "3", "7", "2"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-modulo/reference",
+   "source": "VAR $A = ( 7 % 2 )",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0700 0200 0000 e8e8 e801 0001 0002 0003 e80e e801 0004 0001 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "7", "2", "1"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-modulo/studio",
+   "source": "VAR $A = ( 7 % 2 )",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0700 0200 e8e8 e801 0002 0003 0004 e80e e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "1", "7", "2"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-power/reference",
+   "source": "VAR $A = ( 7 ^ 2 )",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0700 0200 0000 e8e8 e801 0001 0002 0003 0fe8 e801 0004 0001 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["31", "7", "2", "31"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-power/studio",
+   "source": "VAR $A = ( 7 ^ 2 )",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0700 0200 e8e8 e801 0002 0003 0004 0fe8 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["31", "31", "7", "2"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-equal/reference",
+   "source": "VAR $A = ( 7 == 2 )",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0700 0200 0000 e8e8 e801 0001 0002 0003 e806 e801 0004 0001 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "7", "2", "0"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-equal/studio",
+   "source": "VAR $A = ( 7 == 2 )",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0700 0200 e8e8 e801 0002 0003 0004 e806 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "0", "7", "2"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-not-equal/reference",
+   "source": "VAR $A = ( 7 != 2 )",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0700 0200 0000 e8e8 e801 0001 0002 0003 e807 e801 0004 0001 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "7", "2", "1"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-not-equal/studio",
+   "source": "VAR $A = ( 7 != 2 )",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0700 0200 e8e8 e801 0002 0003 0004 e807 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "1", "7", "2"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-less/reference",
+   "source": "VAR $A = ( 7 < 2 )",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0700 0200 0000 e8e8 e801 0001 0002 0003 e808 e801 0004 0001 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "7", "2", "0"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-less/studio",
+   "source": "VAR $A = ( 7 < 2 )",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0700 0200 e8e8 e801 0002 0003 0004 e808 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "0", "7", "2"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-greater/reference",
+   "source": "VAR $A = ( 7 > 2 )",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0700 0200 0000 e8e8 e801 0001 0002 0003 e809 e801 0004 0001 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "7", "2", "1"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-greater/studio",
+   "source": "VAR $A = ( 7 > 2 )",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0700 0200 e8e8 e801 0002 0003 0004 e809 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "1", "7", "2"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-less-equal/reference",
+   "source": "VAR $A = ( 7 <= 2 )",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0700 0200 0000 e8e8 e801 0001 0002 0003 e8a8 e801 0004 0001 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "7", "2", "0"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-less-equal/studio",
+   "source": "VAR $A = ( 7 <= 2 )",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0700 0200 e8e8 e801 0002 0003 0004 e8a8 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "0", "7", "2"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-greater-equal/reference",
+   "source": "VAR $A = ( 7 >= 2 )",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0700 0200 0000 e8e8 e801 0001 0002 0003 e8a9 e801 0004 0001 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "7", "2", "1"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-greater-equal/studio",
+   "source": "VAR $A = ( 7 >= 2 )",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0700 0200 e8e8 e801 0002 0003 0004 e8a9 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "1", "7", "2"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-and/reference",
+   "source": "VAR $A = ( 7 && 2 )",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0700 0200 0000 e8e8 e801 0001 0002 0003 e8aa e801 0004 0001 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "7", "2", "1"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-and/studio",
+   "source": "VAR $A = ( 7 && 2 )",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0700 0200 e8e8 e801 0002 0003 0004 e8aa e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "1", "7", "2"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-or/reference",
+   "source": "VAR $A = ( 7 || 2 )",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0700 0200 0000 e8e8 e801 0001 0002 0003 e8bb e801 0004 0001 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "7", "2", "1"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-or/studio",
+   "source": "VAR $A = ( 7 || 2 )",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0700 0200 e8e8 e801 0002 0003 0004 e8bb e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "1", "7", "2"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-bit-and/reference",
+   "source": "VAR $A = ( 7 & 2 )",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0700 0200 0000 e8e8 e801 0001 0002 0003 e80a e801 0004 0001 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["2", "7", "2", "2"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-bit-and/studio",
+   "source": "VAR $A = ( 7 & 2 )",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0700 0200 e8e8 e801 0002 0003 0004 e80a e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["2", "2", "7", "2"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-bit-or/reference",
+   "source": "VAR $A = ( 7 | 2 )",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0700 0200 0000 e8e8 e801 0001 0002 0003 e80b e801 0004 0001 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["7", "7", "2", "7"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-bit-or/studio",
+   "source": "VAR $A = ( 7 | 2 )",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0700 0200 e8e8 e801 0002 0003 0004 e80b e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["7", "7", "7", "2"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-shift-right/reference",
+   "source": "VAR $A = ( 7 >> 2 )",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0700 0200 0000 e8e8 e801 0001 0002 0003 e80c e801 0004 0001 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "7", "2", "1"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-shift-right/studio",
+   "source": "VAR $A = ( 7 >> 2 )",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0700 0200 e8e8 e801 0002 0003 0004 e80c e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "1", "7", "2"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-shift-left/reference",
+   "source": "VAR $A = ( 7 << 2 )",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0700 0200 0000 e8e8 e801 0001 0002 0003 e80d e801 0004 0001 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1c", "7", "2", "1c"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/operator-shift-left/studio",
+   "source": "VAR $A = ( 7 << 2 )",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0700 0200 e8e8 e801 0002 0003 0004 e80d e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1c", "1c", "7", "2"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/nested-expression/reference",
+   "source": "VAR $A = ( ( 2 + 3 ) * ( 4 - 1 ) )",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0200 0300 0000 0400 0100 0000 0000 e8e8 e801 0001 0002 0003 e802 e801 0004 0005 0006 e803 e801 0007 0001 0004 e804 e801 0008 0007 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["5", "2", "3", "3", "4", "1", "f", "f"],
+    "reserved": {},
+    "boundaries": [10, 15, 20, 25, 29]
+   }
+  },
+  {
+   "name": "v1/nested-expression/studio",
+   "source": "VAR $A = ( ( 2 + 3 ) * ( 4 - 1 ) )",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0000 0200 0300 0000 0400 0100 e8e8 e801 0003 0004 0005 e802 e801 0006 0007 0008 e803 e801 0002 0003 0006 e804 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["f", "f", "5", "2", "3", "3", "4", "1"],
+    "reserved": {},
+    "boundaries": [10, 15, 20, 25, 29]
+   }
+  },
+  {
+   "name": "v1/uint16-wrap/reference",
+   "source": "VAR $A = ( 65535 + 1 )",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 ffff 0100 0000 e8e8 e801 0001 0002 0003 e802 e801 0004 0001 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "ffff", "1", "0"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/uint16-wrap/studio",
+   "source": "VAR $A = ( 65535 + 1 )",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 ffff 0100 e8e8 e801 0002 0003 0004 e802 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "0", "ffff", "1"],
+    "reserved": {},
+    "boundaries": [6, 11, 15]
+   }
+  },
+  {
+   "name": "v1/outer-unparenthesized/reference",
+   "what": "The second assignment is malformed: its right slot names no register and its operator unit is no operator, so it copies the product.",
+   "ruling": "R10",
+   "source": "VAR $A = ( 4 * 10 ) + 2",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0400 0a00 0000 0200 e8e8 e801 0001 0002 0003 e804 e801 0004 0001 e802 0005 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["28", "4", "a", "28", "2"],
+    "reserved": {},
+    "boundaries": [7, 12, 17, 18]
+   }
+  },
+  {
+   "name": "v1/outer-unparenthesized/studio",
+   "source": "VAR $A = ( 4 * 10 ) + 2",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0000 0400 0a00 0200 e8e8 e801 0003 0004 0005 e804 e801 0002 0003 0006 e802 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["2a", "2a", "28", "4", "a", "2"],
+    "reserved": {},
+    "boundaries": [8, 13, 18, 22]
+   }
+  },
+  {
+   "name": "v1/assignment-copy",
+   "source": "VAR $A = 7\nVAR $B = $A\n$B = ( $A + 1 )",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 0700 0000 0000 0100 e8e8 e801 0001 0002 0000 e801 0003 0001 0000 e801 0004 0001 0005 e802 e801 0003 0004 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["7", "7", "8", "8", "1"],
+    "reserved": {},
+    "boundaries": [7, 11, 15, 20, 24]
+   }
+  },
+  {
+   "name": "v1/if-true",
+   "source": "IF TRUE THEN\nSTRING A\nEND_IF",
+   "compilers": ["reference", "studio"],
+   "image": "efef 6842 0001 0402 1ff4 0001",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0204"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 3, 4, 6]
+   }
+  },
+  {
+   "name": "v1/if-else",
+   "source": "IF FALSE THEN\nSTRING A\nELSE\nSTRING B\nEND_IF",
+   "compilers": ["reference", "studio"],
+   "image": "efef 6742 0001 0402 f8f8 0e00 1ff4 0001 efef 6842 0002 0502 1ff4 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0205"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 3, 4, 6, 8, 11, 12, 14]
+   }
+  },
+  {
+   "name": "v1/if-elseif-else/reference",
+   "source": "VAR $A = 2\nIF ( $A == 1 ) THEN\nSTRING A\nELSE IF ( $A == 2 ) THEN\nSTRING B\nELSE\nSTRING C\nEND_IF",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0200 0000 0100 e8e8 e801 0001 0002 0000 e801 0003 0001 0004 e806 efef 0003 0001 0402 f8f8 2a00 1ff4 0001 e801 0003 0001 0002 e806 efef 0003 0002 0502 f8f8 2a00 1ff4 0002 efef 6842 0003 0602 1ff4 0003",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0205"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["2", "2", "1", "1"],
+    "reserved": {},
+    "boundaries": [6, 10, 15, 18, 19, 21, 23, 28, 31, 32, 34, 36, 39, 40, 42]
+   }
+  },
+  {
+   "name": "v1/if-elseif-else/studio",
+   "source": "VAR $A = 2\nIF ( $A == 1 ) THEN\nSTRING A\nELSE IF ( $A == 2 ) THEN\nSTRING B\nELSE\nSTRING C\nEND_IF",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0200 0000 0100 0000 e8e8 e801 0001 0002 0000 e801 0003 0001 0004 e806 efef 0003 0001 0402 f8f8 2b00 1ff4 0001 e801 0005 0001 0002 e806 efef 0005 0002 0502 f8f8 2b00 1ff4 0002 efef 6842 0003 0602 1ff4 0003",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0205"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["2", "2", "0", "1", "1"],
+    "reserved": {},
+    "boundaries": [7, 11, 16, 19, 20, 22, 24, 29, 32, 33, 35, 37, 40, 41, 43]
+   }
+  },
+  {
+   "name": "v1/while-bare-true",
+   "source": "WHILE TRUE\nSTOP_PAYLOAD\nEND_WHILE",
+   "compilers": ["reference", "studio"],
+   "image": "efef 6842 0001 ebf1 f8f8 0000 1ff4 0001",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 3, 4, 6, 8]
+   }
+  },
+  {
+   "name": "v1/while-bare-var",
+   "source": "VAR $A = 1\nWHILE $A\n$A = FALSE\nEND_WHILE",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 0100 e8e8 e801 0001 0002 0000 efef 0001 0001 e801 0001 6742 0000 f8f8 0800 1ff4 0001",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "1"],
+    "reserved": {},
+    "boundaries": [4, 8, 11, 15, 17, 19]
+   }
+  },
+  {
+   "name": "v1/while-condition/reference",
+   "source": "VAR $A = 2\nWHILE ( $A > 0 )\n$A = ( $A - 1 )\nEND_WHILE",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0200 0000 0000 0100 e8e8 e801 0001 0002 0000 e801 0003 0001 0004 e809 efef 0003 0001 e801 0003 0001 0005 e803 e801 0001 0003 0000 f8f8 0b00 1ff4 0001",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "2", "0", "0", "1"],
+    "reserved": {},
+    "boundaries": [7, 11, 16, 19, 24, 28, 30, 32]
+   }
+  },
+  {
+   "name": "v1/while-condition/studio",
+   "source": "VAR $A = 2\nWHILE ( $A > 0 )\n$A = ( $A - 1 )\nEND_WHILE",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0200 0000 0000 0000 0100 e8e8 e801 0001 0002 0000 e801 0003 0001 0004 e809 efef 0003 0001 e801 0005 0001 0006 e803 e801 0001 0005 0000 f8f8 0c00 1ff4 0001",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "2", "0", "0", "0", "1"],
+    "reserved": {},
+    "boundaries": [8, 12, 17, 20, 25, 29, 31, 33]
+   }
+  },
+  {
+   "name": "v1/nested-if-while",
+   "source": "VAR $A = 1\nWHILE $A\nIF TRUE THEN\n$A = FALSE\nEND_IF\nEND_WHILE",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 0100 e8e8 e801 0001 0002 0000 efef 0001 0001 efef 6842 0002 e801 0001 6742 0000 1ff4 0002 f8f8 0800 1ff4 0001",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "1"],
+    "reserved": {},
+    "boundaries": [4, 8, 11, 14, 18, 20, 22, 24]
+   }
+  },
+  {
+   "name": "v1/function-statement/reference",
+   "source": "FUNCTION F()\nRETURN 7\nEND_FUNCTION\nF()",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0700 e8e8 efef 6742 0001 e801 0001 0002 0000 fdfd 1ff4 0001 f7f7 0700",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["7", "7"],
+    "reserved": {},
+    "boundaries": [4, 7, 11, 12, 14, 16]
+   }
+  },
+  {
+   "name": "v1/function-statement/studio",
+   "source": "FUNCTION F()\nRETURN 7\nEND_FUNCTION\nF()",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0700 0000 e8e8 efef 6742 0001 e801 0001 0002 0000 fdfd e801 0001 0003 0000 fdfd 1ff4 0001 f7f7 0800",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["7", "7", "0"],
+    "reserved": {},
+    "boundaries": [5, 8, 12, 13, 17, 18, 20, 22]
+   }
+  },
+  {
+   "name": "v1/function-no-return",
+   "source": "FUNCTION F()\nSTRING A\nEND_FUNCTION\nF()",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 0000 e8e8 efef 6742 0001 0402 e801 0001 0002 0000 fdfd 1ff4 0001 f7f7 0700",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0204"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "0"],
+    "reserved": {},
+    "boundaries": [4, 7, 8, 12, 13, 15, 17]
+   }
+  },
+  {
+   "name": "v1/function-result/reference",
+   "source": "FUNCTION F()\nRETURN 7\nEND_FUNCTION\nVAR $A = F()",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0700 0000 0000 e8e8 efef 6742 0001 e801 0001 0002 0000 fdfd 1ff4 0001 f7f7 0900 e801 0003 0001 0000 e801 0004 0003 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["7", "7", "7", "7"],
+    "reserved": {},
+    "boundaries": [6, 9, 13, 14, 16, 18, 22, 26]
+   }
+  },
+  {
+   "name": "v1/function-result/studio",
+   "source": "FUNCTION F()\nRETURN 7\nEND_FUNCTION\nVAR $A = F()",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0700 0000 0000 0000 e8e8 efef 6742 0001 e801 0001 0002 0000 fdfd e801 0001 0003 0000 fdfd 1ff4 0001 f7f7 0a00 e801 0005 0001 0000 e801 0004 0005 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["7", "7", "0", "7", "7"],
+    "reserved": {},
+    "boundaries": [7, 10, 14, 15, 19, 20, 22, 24, 28, 32]
+   }
+  },
+  {
+   "name": "v1/function-conditional-return/reference",
+   "source": "VAR $A = 0\nFUNCTION F()\nIF ( $A == TRUE ) THEN\nRETURN 1\nEND_IF\nEND_FUNCTION\nVAR $B = F()",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0000 0000 0000 0100 0000 e8e8 e801 0001 0002 0000 efef 6742 0001 e801 0003 0001 6842 e806 efef 0003 0002 e801 0004 0005 0000 fdfd 1ff4 0002 1ff4 0001 f7f7 0f00 e801 0003 0004 0000 e801 0006 0003 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "0", "0", "0", "1", "0"],
+    "reserved": {},
+    "boundaries": [8, 12, 15, 20, 23, 27, 28, 30, 32, 34, 38, 42]
+   }
+  },
+  {
+   "name": "v1/function-conditional-return/studio",
+   "source": "VAR $A = 0\nFUNCTION F()\nIF ( $A == TRUE ) THEN\nRETURN 1\nEND_IF\nEND_FUNCTION\nVAR $B = F()",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 0000 0000 0100 0000 0000 e8e8 e801 0001 0002 0000 efef 6742 0001 e801 0003 0001 6842 e806 efef 0003 0002 e801 0004 0005 0000 fdfd 1ff4 0002 e801 0004 0002 0000 fdfd 1ff4 0001 f7f7 1000 e801 0007 0004 0000 e801 0006 0007 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "0", "0", "0", "1", "0", "0"],
+    "reserved": {},
+    "boundaries": [9, 13, 16, 21, 24, 28, 29, 31, 35, 36, 38, 40, 44, 48]
+   }
+  },
+  {
+   "name": "v1/function-shared-return/reference",
+   "source": "FUNCTION G()\nRETURN 9\nEND_FUNCTION\nFUNCTION F()\nIF $_CAPSLOCK_ON THEN\nRETURN 7\nEND_IF\nEND_FUNCTION\nVAR $A = G()\nVAR $B = F()",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0900 0700 0000 0000 0000 e8e8 efef 6742 0001 e801 0001 0002 0000 fdfd 1ff4 0001 efef 6742 0002 efef 9042 0003 e801 0001 0003 0000 fdfd 1ff4 0003 1ff4 0002 f7f7 0b00 e801 0004 0001 0000 e801 0005 0004 0000 f7f7 1500 e801 0004 0001 0000 e801 0006 0004 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["9", "9", "7", "9", "9", "9"],
+    "reserved": {},
+    "boundaries": [8, 11, 15, 16, 18, 21, 24, 28, 29, 31, 33, 35, 39, 43, 45, 49, 53]
+   }
+  },
+  {
+   "name": "v1/function-shared-return/studio",
+   "source": "FUNCTION G()\nRETURN 9\nEND_FUNCTION\nFUNCTION F()\nIF $_CAPSLOCK_ON THEN\nRETURN 7\nEND_IF\nEND_FUNCTION\nVAR $A = G()\nVAR $B = F()",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0900 0000 0700 0000 0000 0000 0000 e8e8 efef 6742 0001 e801 0001 0002 0000 fdfd e801 0001 0003 0000 fdfd 1ff4 0001 efef 6742 0002 efef 9042 0003 e801 0001 0004 0000 fdfd 1ff4 0003 e801 0001 0003 0000 fdfd 1ff4 0002 f7f7 0d00 e801 0006 0001 0000 e801 0005 0006 0000 f7f7 1c00 e801 0008 0001 0000 e801 0007 0008 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "9", "0", "7", "9", "9", "0", "0"],
+    "reserved": {},
+    "boundaries": [
+     10, 13, 17, 18, 22, 23, 25, 28, 31, 35, 36, 38, 42, 43, 45, 47, 51, 55, 57, 61, 65
+    ]
+   }
+  },
+  {
+   "name": "v1/function-nested-calls/reference",
+   "source": "FUNCTION F()\nRETURN 2\nEND_FUNCTION\nFUNCTION G()\nRETURN ( F() + 1 )\nEND_FUNCTION\nVAR $A = G()",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 0200 0000 0000 0100 0000 e8e8 efef 6742 0001 e801 0001 0002 0000 fdfd 1ff4 0001 efef 6742 0002 f7f7 0b00 e801 0003 0001 0000 e801 0004 0003 0005 e802 e801 0001 0004 0000 fdfd 1ff4 0002 f7f7 1500 e801 0003 0001 0000 e801 0006 0003 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["3", "2", "3", "3", "1", "3"],
+    "reserved": {},
+    "boundaries": [8, 11, 15, 16, 18, 21, 23, 27, 32, 36, 37, 39, 41, 45, 49]
+   }
+  },
+  {
+   "name": "v1/function-nested-calls/studio",
+   "source": "FUNCTION F()\nRETURN 2\nEND_FUNCTION\nFUNCTION G()\nRETURN ( F() + 1 )\nEND_FUNCTION\nVAR $A = G()",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0200 0000 0000 0000 0100 0000 0000 e8e8 efef 6742 0001 e801 0001 0002 0000 fdfd e801 0001 0003 0000 fdfd 1ff4 0001 efef 6742 0002 f7f7 0d00 e801 0005 0001 0000 e801 0004 0005 0006 e802 e801 0001 0004 0000 fdfd e801 0001 0003 0000 fdfd 1ff4 0002 f7f7 1c00 e801 0008 0001 0000 e801 0007 0008 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["3", "2", "0", "3", "2", "1", "3", "3"],
+    "reserved": {},
+    "boundaries": [10, 13, 17, 18, 22, 23, 25, 28, 30, 34, 39, 43, 44, 48, 49, 51, 53, 57, 61]
+   }
+  },
+  {
+   "name": "v1/function-forward-call",
+   "source": "F()\nFUNCTION F()\nRETURN 1\nEND_FUNCTION",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0100 0000 e8e8 f7f7 0a00 efef 6742 0001 e801 0001 0002 0000 fdfd e801 0001 0003 0000 fdfd 1ff4 0001",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "1", "0"],
+    "reserved": {},
+    "boundaries": [5, 7, 10, 14, 15, 19, 20, 22]
+   }
+  },
+  {
+   "name": "v1/function-bare-return",
+   "source": "FUNCTION F()\nRETURN\nEND_FUNCTION\nF()",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 e8e8 efef 6742 0001 e801 0001 0002 0000 fdfd e801 0001 0002 0000 fdfd 1ff4 0001 f7f7 0700",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "0"],
+    "reserved": {},
+    "boundaries": [4, 7, 11, 12, 16, 17, 19, 21]
+   }
+  },
+  {
+   "name": "v1/button-and-if-counters",
+   "what": "The definition of the button handler sets its variable.",
+   "source": "IF TRUE THEN\nSTRING A\nEND_IF\nBUTTON_DEF\nSTRING B\nEND_BUTTON",
+   "compilers": ["reference", "studio"],
+   "image": "efef 6842 0001 0402 1ff4 0001 eaee 0001 0502 ebf4 0001",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0204"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {
+     "4281": "1"
+    },
+    "boundaries": [0, 3, 4, 6, 8, 9, 11]
+   }
+  },
+  {
+   "name": "v1/button-nested",
+   "what": "The definition of the button handler sets its variable; the payload then ends at an instruction that needs the device.",
+   "source": "BUTTON_DEF\nIF TRUE THEN\nLED_G\nEND_IF\nEND_BUTTON\nWAIT_FOR_BUTTON_PRESS",
+   "compilers": ["reference", "studio"],
+   "image": "eaee 0001 efef 6842 0001 ebed 1ff4 0001 ebf4 0001 eaea",
+   "expect": {
+    "end": "done unsupported",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {
+     "4281": "1"
+    },
+    "boundaries": [0, 2, 5, 6, 8, 10, 11]
+   }
+  },
+  {
+   "name": "v1/delay-var",
+   "source": "VAR $A = 5000\nDELAY $A",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 8813 e8e8 e801 0001 0002 0000 e7e9 0001",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 5000,
+    "exfil": [],
+    "registers": ["1388", "1388"],
+    "reserved": {},
+    "boundaries": [4, 8, 10]
+   }
+  },
+  {
+   "name": "v1/delay-reserved",
+   "source": "DELAY $_RANDOM_INT",
+   "compilers": ["reference", "studio"],
+   "image": "e7e9 a842",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 7,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 2]
+   }
+  },
+  {
+   "name": "v1/inject-var",
+   "source": "VAR $A = 4\nINJECT_VAR $A",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 0400 e8e8 e801 0001 0002 0000 e9e9 0001",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["4", "4"],
+    "reserved": {},
+    "boundaries": [4, 8, 10]
+   }
+  },
+  {
+   "name": "v1/inject-raw",
+   "source": "INJECT 0402\nKEYCODE 0500",
+   "compilers": ["reference", "studio"],
+   "image": "e9e8 0402 e9e8 0500",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0204", "0005"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 2, 4]
+   }
+  },
+  {
+   "name": "v1/exfil-synthetic-var",
+   "source": "VAR $A = 4660\nEXFIL $A",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 3412 e8e8 e801 0001 0002 0000 f6e9 0001",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": ["1234"],
+    "registers": ["1234", "1234"],
+    "reserved": {},
+    "boundaries": [4, 8, 10]
+   }
+  },
+  {
+   "name": "v1/reserved-all-44",
+   "source": "VAR $V0 = $_BUTTON_ENABLED\nVAR $V1 = $_BUTTON_USER_DEFINED\nVAR $V2 = $_BUTTON_PUSH_RECEIVED\nVAR $V3 = $_LED_SHOW_STORAGE_ACTIVITY\nVAR $V4 = $_SYSTEM_LEDS_ENABLED\nVAR $V5 = $_STORAGE_LEDS_ENABLED\nVAR $V6 = $_INJECTING_LEDS_ENABLED\nVAR $V7 = $_EXFIL_LEDS_ENABLED\nVAR $V8 = $_CAPSLOCK_ON\nVAR $V9 = $_NUMLOCK_ON\nVAR $V10 = $_SCROLLLOCK_ON\nVAR $V11 = $_SAVED_CAPSLOCK_ON\nVAR $V12 = $_SAVED_NUMLOCK_ON\nVAR $V13 = $_SAVED_SCROLLLOCK_ON\nVAR $V14 = $_RECEIVED_HOST_LOCK_LED_REPLY\nVAR $V15 = $_EXFIL_MODE_ENABLED\nVAR $V16 = $_STORAGE_ACTIVITY_TIMEOUT\nVAR $V17 = $_BUTTON_TIMEOUT\nVAR $V18 = $_PAYLOAD_PARSE_SPEED\nVAR $V19 = $_CURRENT_VID\nVAR $V20 = $_CURRENT_PID\nVAR $V21 = $_OS\nVAR $V22 = $_HOST_CONFIGURATION_REQUEST_COUNT\nVAR $V23 = $_CURRENT_ATTACKMODE\nVAR $V24 = $_JITTER_ENABLED\nVAR $V25 = $_JITTER_MAX\nVAR $V26 = $_STORAGE_ACTIVE\nVAR $V27 = $_RANDOM_INT\nVAR $V28 = $_RANDOM_MIN\nVAR $V29 = $_RANDOM_MAX\nVAR $V30 = $_RANDOM_SEED\nVAR $V31 = $_RANDOM_UINT16\nVAR $V32 = $_RANDOM_ASCII_LOWER_LETTER\nVAR $V33 = $_RANDOM_ASCII_UPPER_LETTER\nVAR $V34 = $_RANDOM_ASCII_LETTER\nVAR $V35 = $_RANDOM_ASCII_NUMBER\nVAR $V36 = $_RANDOM_ASCII_SPECIAL\nVAR $V37 = $_RANDOM_ASCII_CHAR\nVAR $V38 = $_RANDOM_LOWER_LETTER_KEYCODE\nVAR $V39 = $_RANDOM_UPPER_LETTER_KEYCODE\nVAR $V40 = $_RANDOM_NUMBER_KEYCODE\nVAR $V41 = $_RANDOM_SPECIAL_KEYCODE\nVAR $V42 = $_RANDOM_CHAR_KEYCODE\nVAR $V43 = $_RANDOM_LETTER_KEYCODE",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 eeee 0402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 1002 1102 1202 1302 1402 1502 1602 1702 1802 1902 1a02 1b02 1c02 1d02 1e02 1f02 2002 2102 2202 2302 2402 2502 2602 2702 e8e8 e801 0001 8042 0000 e801 0002 8142 0000 e801 0003 8442 0000 e801 0004 8542 0000 e801 0005 8642 0000 e801 0006 8742 0000 e801 0007 8842 0000 e801 0008 8942 0000 e801 0009 9042 0000 e801 000a 9142 0000 e801 000b 9242 0000 e801 000c 9342 0000 e801 000d 9442 0000 e801 000e 9542 0000 e801 000f 9642 0000 e801 0010 9742 0000 e801 0011 9842 0000 e801 0012 9942 0000 e801 0013 9a42 0000 e801 0014 9b42 0000 e801 0015 9c42 0000 e801 0016 9d42 0000 e801 0017 9f42 0000 e801 0018 a042 0000 e801 0019 a242 0000 e801 001a a342 0000 e801 001b a442 0000 e801 001c a842 0000 e801 001d f042 0000 e801 001e f142 0000 e801 001f f242 0000 e801 0020 f342 0000 e801 0021 f442 0000 e801 0022 f542 0000 e801 0023 f642 0000 e801 0024 f742 0000 e801 0025 f842 0000 e801 0026 f942 0000 e801 0027 fa42 0000 e801 0028 fb42 0000 e801 0029 fc42 0000 e801 002a fd42 0000 e801 002b fe42 0000 e801 002c ff42 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [
+     "1", "0", "0", "1", "1", "1", "1", "1", "0", "0", "0", "0", "0", "0", "0", "0", "3e8",
+     "3e8", "2", "0", "0", "0", "0", "0", "0", "14", "0", "7", "0", "9", "5eed", "1234", "61",
+     "41", "62", "33", "21", "7a", "4", "205", "1e", "21e", "6", "21d", "eeee", "204", "205",
+     "206", "207", "208", "209", "20a", "20b", "20c", "20d", "20e", "20f", "210", "211",
+     "212", "213", "214", "215", "216", "217", "218", "219", "21a", "21b", "21c", "21d",
+     "21e", "21f", "220", "221", "222", "223", "224", "225", "226", "227"
+    ],
+    "reserved": {},
+    "boundaries": [
+     83, 87, 91, 95, 99, 103, 107, 111, 115, 119, 123, 127, 131, 135, 139, 143, 147, 151, 155,
+     159, 163, 167, 171, 175, 179, 183, 187, 191, 195, 199, 203, 207, 211, 215, 219, 223, 227,
+     231, 235, 239, 243, 247, 251, 255, 259
+    ]
+   }
+  },
+  {
+   "name": "v1/constants-all-eight",
+   "source": "VAR $C0 = FALSE\nVAR $C1 = TRUE\nVAR $C2 = WINDOWS\nVAR $C3 = MACOS\nVAR $C4 = LINUX\nVAR $C5 = ANDROID\nVAR $C6 = IOS\nVAR $C7 = CHROMEOS",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 0000 0000 0000 0000 0000 0000 0000 e8e8 e801 0001 6742 0000 e801 0002 6842 0000 e801 0003 6942 0000 e801 0004 7042 0000 e801 0005 7142 0000 e801 0006 7242 0000 e801 0007 7342 0000 e801 0008 7442 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "1", "1", "2", "3", "4", "5", "6"],
+    "reserved": {},
+    "boundaries": [10, 14, 18, 22, 26, 30, 34, 38, 42]
+   }
+  },
+  {
+   "name": "v1/reserved-writes",
+   "source": "$_JITTER_ENABLED = TRUE\n$_JITTER_MAX = 20\n$_RANDOM_MIN = 1\n$_RANDOM_MAX = 9\n$_LED_SHOW_STORAGE_ACTIVITY = FALSE",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 1400 0100 0900 e8e8 e801 a242 6842 0000 e801 a342 0001 0000 e801 f042 0002 0000 e801 f142 0003 0000 e801 8542 6742 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["14", "1", "9"],
+    "reserved": {
+     "4285": "0",
+     "42a2": "1",
+     "42f0": "1"
+    },
+    "boundaries": [5, 9, 13, 17, 21, 25]
+   }
+  },
+  {
+   "name": "v1/reserved-manual-alias/reference",
+   "source": "$_LED_CONTINUOUS_SHOW_STORAGE_ACTIVITY = TRUE",
+   "compilers": ["reference"],
+   "image": "e8e8 0000 e8e8 e801 0001 6842 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1"],
+    "reserved": {},
+    "boundaries": [3, 7]
+   }
+  },
+  {
+   "name": "v1/reserved-manual-alias/studio",
+   "source": "$_LED_CONTINUOUS_SHOW_STORAGE_ACTIVITY = TRUE",
+   "compilers": ["studio"],
+   "image": "e801 8542 6842 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 4]
+   }
+  },
+  {
+   "name": "v1/string-runtime-variable-literal",
+   "source": "VAR $A = 42\nSTRING $A\nSTRINGLN value=$A",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 2a00 e8e8 e801 0001 0002 0000 2102 0402 1900 0400 0f00 1800 0800 2e00 2102 0402 2800",
+   "expect": {
+    "end": "done none",
+    "strokes": [
+     "0221", "0204", "0019", "0004", "000f", "0018", "0008", "002e", "0221", "0204", "0028"
+    ],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["2a", "2a"],
+    "reserved": {},
+    "boundaries": [4, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+   }
+  },
+  {
+   "name": "v1/define-whole-string",
+   "source": "DEFINE MESSAGE Hello, World!\nSTRING MESSAGE",
+   "compilers": ["reference", "studio"],
+   "image": "0b02 0800 0f00 0f00 1200 3600 2c00 1a02 1200 1500 0f00 0700 1e02",
+   "expect": {
+    "end": "done none",
+    "strokes": [
+     "020b", "0008", "000f", "000f", "0012", "0036", "002c", "021a", "0012", "0015", "000f",
+     "0007", "021e"
+    ],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+   }
+  },
+  {
+   "name": "v1/define-string-whole-tokens",
+   "source": "DEFINE MESSAGE Hello\nSTRING A MESSAGE B",
+   "compilers": ["reference", "studio"],
+   "image": "0402 2c00 0b02 0800 0f00 0f00 1200 2c00 0502",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0204", "002c", "020b", "0008", "000f", "000f", "0012", "002c", "0205"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+   }
+  },
+  {
+   "name": "v1/define-string-substring-unprefixed",
+   "source": "DEFINE MESSAGE example.com\nSTRING https://MESSAGE",
+   "compilers": ["reference", "studio"],
+   "image": "0b00 1700 1700 1300 1600 3302 3800 3800 1002 0802 1602 1602 0402 0a02 0802",
+   "expect": {
+    "end": "done none",
+    "strokes": [
+     "000b", "0017", "0017", "0013", "0016", "0233", "0038", "0038", "0210", "0208", "0216",
+     "0216", "0204", "020a", "0208"
+    ],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+   }
+  },
+  {
+   "name": "v1/define-string-substring-hash",
+   "source": "DEFINE #M example.com\nSTRING https://#M",
+   "compilers": ["reference", "studio"],
+   "image": "0b00 1700 1700 1300 1600 3302 3800 3800 0800 1b00 0400 1000 1300 0f00 0800 3700 0600 1200 1000",
+   "expect": {
+    "end": "done none",
+    "strokes": [
+     "000b", "0017", "0017", "0013", "0016", "0233", "0038", "0038", "0008", "001b", "0004",
+     "0010", "0013", "000f", "0008", "0037", "0006", "0012", "0010"
+    ],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+   }
+  },
+  {
+   "name": "v1/define-dollar-name",
+   "source": "DEFINE $A 42\nSTRING $A",
+   "compilers": ["reference", "studio"],
+   "image": "2100 1f00",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0021", "001f"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2]
+   }
+  },
+  {
+   "name": "v1/define-runtime-number",
+   "source": "DEFINE #N 7\nVAR $A = #N",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 0700 e8e8 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["7", "7"],
+    "reserved": {},
+    "boundaries": [4, 8]
+   }
+  },
+  {
+   "name": "v1/repeat-command",
+   "source": "REPEAT 3 TAB",
+   "compilers": ["reference", "studio"],
+   "image": "2b00 2b00 2b00",
+   "expect": {
+    "end": "done none",
+    "strokes": ["002b", "002b", "002b"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3]
+   }
+  },
+  {
+   "name": "v1/repeat-previous/studio",
+   "source": "STRING A\nREPEAT 3\nSTRING B",
+   "compilers": ["studio"],
+   "image": "0402 0402 0402 0402 0502",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0204", "0204", "0204", "0204", "0205"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4, 5]
+   }
+  },
+  {
+   "name": "v1/hold-release-key",
+   "source": "HOLD a\nSTRING b\nRELEASE a\nRESET",
+   "compilers": ["reference", "studio"],
+   "image": "fff8 0400 0500 eee8 0400 04ed",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0005"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 2, 3, 5, 6]
+   }
+  },
+  {
+   "name": "v1/hold-release-modifier",
+   "source": "INJECT_MOD\nHOLD SHIFT\nHOLD a\nRELEASE a\nINJECT_MOD\nRELEASE SHIFT\nRESET",
+   "compilers": ["reference", "studio"],
+   "image": "e6e9 fff8 0002 fff8 0400 eee8 0400 e6e9 eee8 0002 04ed",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 3, 5, 7, 8, 10, 11]
+   }
+  },
+  {
+   "name": "v1/inject-mod-one-line",
+   "source": "INJECT_MOD WINDOWS",
+   "compilers": ["reference", "studio"],
+   "image": "e6e9 0008",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0800"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2]
+   }
+  },
+  {
+   "name": "v1/inject-mod-bare",
+   "source": "INJECT_MOD\nGUI TAB",
+   "compilers": ["reference", "studio"],
+   "image": "e6e9 2b08",
+   "expect": {
+    "end": "done none",
+    "strokes": ["082b"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2]
+   }
+  },
+  {
+   "name": "v1/inject-mod-delays",
+   "source": "INJECT_MOD\nDELAY 16\nSTRING A\nINJECT_MOD\nDELAY 271\nSTRING B",
+   "compilers": ["reference", "studio"],
+   "image": "e6e9 0010 0402 e6e9 00ff 0010 0502",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0204", "0205"],
+    "delay_ms": 287,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4, 5, 6, 7]
+   }
+  },
+  {
+   "name": "v1/inject-mod-reset",
+   "source": "INJECT_MOD\nRESET",
+   "compilers": ["reference", "studio"],
+   "image": "e6e9 04ed",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2]
+   }
+  },
+  {
+   "name": "v1/shifted-modifier-rejected",
+   "source": "CTRL A",
+   "compilers": ["studio"],
+   "image": "0401",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0104"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1]
+   }
+  },
+  {
+   "name": "v1/raw-key-family",
+   "source": "KEY_DOWN 0402\nKEY_UP 0402\nMOD_DOWN 0002\nMOD_UP 0002\nMOD_KEY_DOWN 0402\nMOD_KEY_UP 0402\nINJECT 0402\nKEYCODE 0402",
+   "compilers": ["reference", "studio"],
+   "image": "0aea 0402 0bea 0402 0cea 0002 0fea 0002 0dea 0402 0eea 0402 e9e8 0402 e9e8 0402",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0204", "0204"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 2, 4, 6, 8, 10, 12, 14, 16]
+   }
+  },
+  {
+   "name": "v1/raw-operand-one-byte/reference",
+   "what": "An image of odd length is refused.",
+   "ruling": "R13",
+   "source": "KEY_DOWN 04",
+   "compilers": ["reference"],
+   "image": "0aea 04",
+   "expect": {
+    "end": "refused none"
+   }
+  },
+  {
+   "name": "v1/raw-operand-one-byte/studio",
+   "source": "KEY_DOWN 04",
+   "compilers": ["studio"],
+   "image": "0aea 0400",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 2]
+   }
+  },
+  {
+   "name": "v1/raw-operand-truncation",
+   "source": "KEY_DOWN 040201",
+   "compilers": ["reference"],
+   "image": "0aea 0402",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 2]
+   }
+  },
+  {
+   "name": "v1/device-buttons-leds",
+   "what": "The image reaches an instruction that needs the device: the payload ends there.",
+   "source": "WAIT_FOR_BUTTON_PRESS\nDISABLE_BUTTON\nENABLE_BUTTON\nLED_OFF\nLED_G\nLED_GREEN\nLED_R\nLED_RED\nENABLE_SYSTEM_LEDS\nDISABLE_SYSTEM_LEDS",
+   "compilers": ["reference", "studio"],
+   "image": "eaea ebee ecee eaed ebed ebed eced eced 01ed 02ed",
+   "expect": {
+    "end": "done unsupported",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+   }
+  },
+  {
+   "name": "v1/device-storage-payload",
+   "what": "The image reaches an instruction that needs the device: the payload ends there.",
+   "source": "WAIT_FOR_STORAGE_ACTIVITY\nWAIT_FOR_STORAGE_INACTIVITY\nSAVE_ATTACKMODE\nRESTORE_ATTACKMODE\nHIDE_PAYLOAD\nRESTORE_PAYLOAD\nRESTART_PAYLOAD\nSTOP_PAYLOAD",
+   "compilers": ["reference", "studio"],
+   "image": "eeea efea eae9 ebe9 f8e9 f9e9 eaf1 ebf1",
+   "expect": {
+    "end": "done unsupported",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4, 5, 6, 7, 8]
+   }
+  },
+  {
+   "name": "v1/device-lock-waits",
+   "what": "The image reaches an instruction that needs the device: the payload ends there.",
+   "source": "WAIT_FOR_CAPS_ON\nWAIT_FOR_CAPS_OFF\nWAIT_FOR_CAPS_CHANGE\nWAIT_FOR_NUM_ON\nWAIT_FOR_NUM_OFF\nWAIT_FOR_NUM_CHANGE\nWAIT_FOR_SCROLL_ON\nWAIT_FOR_SCROLL_OFF\nWAIT_FOR_SCROLL_CHANGE",
+   "compilers": ["reference", "studio"],
+   "image": "01ea 02ea 03ea 04ea 05ea 06ea 07ea 08ea 09ea",
+   "expect": {
+    "end": "done unsupported",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+   }
+  },
+  {
+   "name": "v1/device-lock-save-restore",
+   "what": "The image reaches an instruction that needs the device: the payload ends there.",
+   "source": "SAVE_HOST_KEYBOARD_LOCK_STATE\nRESTORE_HOST_KEYBOARD_LOCK_STATE",
+   "compilers": ["reference", "studio"],
+   "image": "eaeb ebeb 0000 0000 0000",
+   "expect": {
+    "end": "done unsupported",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 5]
+   }
+  },
+  {
+   "name": "v1/attackmode-identifiers",
+   "source": "ATTACKMODE HID VID_1234 PID_5678",
+   "compilers": ["studio"],
+   "image": "e8e8 1234 5678 e8e8 f1f1 f5f5 0001 f6f6 0002 f1f1",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["3412", "7856"],
+    "reserved": {},
+    "boundaries": [4, 10]
+   }
+  },
+  {
+   "name": "v1/attackmode-reversed-identifiers",
+   "source": "ATTACKMODE HID PID_5678 VID_1234",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 5678 1234 e8e8 f1f1 f6f6 0001 f5f5 0002 f1f1",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["7856", "3412"],
+    "reserved": {},
+    "boundaries": [4, 10]
+   }
+  },
+  {
+   "name": "v1/attackmode-strings",
+   "source": "ATTACKMODE HID MAN_ACME PROD_MACRO SERIAL_1337",
+   "compilers": ["studio"],
+   "image": "e8e8 4100 4300 4d00 4500 5200 4f00 3100 3300 3700 e8e8 f1f1 f9f9 0001 0002 0003 0004 f9f9 fafa 0003 0001 0002 0005 0006 fafa fbfb 0007 0008 0008 0009 fbfb f1f1",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["41", "43", "4d", "45", "52", "4f", "31", "33", "37"],
+    "reserved": {},
+    "boundaries": [11, 32]
+   }
+  },
+  {
+   "name": "v1/attackmode-all-random",
+   "source": "ATTACKMODE HID VID_RANDOM PID_RANDOM MAN_RANDOM PROD_RANDOM SERIAL_RANDOM",
+   "compilers": ["reference", "studio"],
+   "image": "f1f1 f5f5 f342 f6f6 f342 f9f9 f542 f542 f542 f542 f542 f542 f542 f542 f542 f542 f542 f542 f9f9 fafa f542 f542 f542 f542 f542 f542 f542 f542 f542 f542 f542 f542 fafa fbfb f742 f742 f742 f742 f742 f742 f742 f742 f742 f742 f742 f742 fbfb f1f1",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 48]
+   }
+  },
+  {
+   "name": "v1/attackmode-interleaved",
+   "source": "ATTACKMODE HID MAN_A PID_5678 PROD_B VID_1234 SERIAL_9",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 4100 5678 4200 1234 3900 e8e8 f1f1 f9f9 0001 f9f9 f6f6 0002 fafa 0003 fafa f5f5 0004 fbfb 0005 fbfb f1f1",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["41", "7856", "42", "3412", "39"],
+    "reserved": {},
+    "boundaries": [7, 22]
+   }
+  },
+  {
+   "name": "v1/attackmode-variable-identifiers",
+   "source": "VAR $A = 0x1234\nVAR $B = 0x5678\nATTACKMODE HID VID_$A PID_$B",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 3412 0000 7856 e8e8 e801 0001 0002 0000 e801 0003 0004 0000 f1f1 f5f5 0001 f6f6 0003 f1f1",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1234", "1234", "5678", "5678"],
+    "reserved": {},
+    "boundaries": [6, 10, 14, 20]
+   }
+  },
+  {
+   "name": "v1/random-all-classes",
+   "source": "RANDOM_LOWERCASE_LETTER\nRANDOM_UPPERCASE_LETTER\nRANDOM_LETTER\nRANDOM_NUMBER\nRANDOM_SPECIAL\nRANDOM_CHAR\nRANDOM_CHARACTER",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 eeee 0402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 1002 1102 1202 1302 1402 1502 1602 1702 1802 1902 1a02 1b02 1c02 1d02 1e02 1f02 2002 2102 2202 2302 2402 2502 2602 2702 e8e8 e9e9 fa42 e9e9 fb42 e9e9 ff42 e9e9 fc42 e9e9 fd42 e9e9 fe42 e9e9 fe42",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004", "0205", "021d", "001e", "021e", "0006", "0006"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [
+     "eeee", "204", "205", "206", "207", "208", "209", "20a", "20b", "20c", "20d", "20e",
+     "20f", "210", "211", "212", "213", "214", "215", "216", "217", "218", "219", "21a",
+     "21b", "21c", "21d", "21e", "21f", "220", "221", "222", "223", "224", "225", "226",
+     "227"
+    ],
+    "reserved": {},
+    "boundaries": [39, 41, 43, 45, 47, 49, 51, 53]
+   }
+  },
+  {
+   "name": "v1/random-map-after-registers",
+   "source": "VAR $A = 1\nRANDOM_LETTER",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 0100 eeee 0402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 1002 1102 1202 1302 1402 1502 1602 1702 1802 1902 1a02 1b02 1c02 1d02 1e02 1f02 2002 2102 2202 2302 2402 2502 2602 2702 e8e8 e801 0001 0002 0000 e9e9 ff42",
+   "expect": {
+    "end": "done none",
+    "strokes": ["021d"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [
+     "1", "1", "eeee", "204", "205", "206", "207", "208", "209", "20a", "20b", "20c", "20d",
+     "20e", "20f", "210", "211", "212", "213", "214", "215", "216", "217", "218", "219",
+     "21a", "21b", "21c", "21d", "21e", "21f", "220", "221", "222", "223", "224", "225",
+     "226", "227"
+    ],
+    "reserved": {},
+    "boundaries": [41, 45, 47]
+   }
+  },
+  {
+   "name": "v1/random-map-marker-collision-upper",
+   "source": "ATTACKMODE HID VID_EEEE PID_1234\nRANDOM_LETTER",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 eeee 1234 eeee 0402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 1002 1102 1202 1302 1402 1502 1602 1702 1802 1902 1a02 1b02 1c02 1d02 1e02 1f02 2002 2102 2202 2302 2402 2502 2602 2702 e8e8 f1f1 f5f5 0001 f6f6 0002 f1f1 e9e9 ff42",
+   "expect": {
+    "end": "done none",
+    "strokes": ["021d"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [
+     "eeee", "3412", "eeee", "204", "205", "206", "207", "208", "209", "20a", "20b", "20c",
+     "20d", "20e", "20f", "210", "211", "212", "213", "214", "215", "216", "217", "218",
+     "219", "21a", "21b", "21c", "21d", "21e", "21f", "220", "221", "222", "223", "224",
+     "225", "226", "227"
+    ],
+    "reserved": {},
+    "boundaries": [41, 47, 49]
+   }
+  },
+  {
+   "name": "v1/random-map-marker-collision-lower/reference",
+   "what": "The pool of this image has no marker before its map of the random keys: the vendor id has the marker's value. The key that is struck here is the one that the test supplies.",
+   "ruling": "R23",
+   "source": "ATTACKMODE HID VID_eeee PID_1234\nRANDOM_LETTER",
+   "compilers": ["reference"],
+   "image": "e8e8 eeee 1234 0402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 1002 1102 1202 1302 1402 1502 1602 1702 1802 1902 1a02 1b02 1c02 1d02 1e02 1f02 2002 2102 2202 2302 2402 2502 2602 2702 e8e8 f1f1 f5f5 0001 f6f6 0002 f1f1 e9e9 ff42",
+   "expect": {
+    "end": "done none",
+    "strokes": ["021d"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [
+     "eeee", "3412", "204", "205", "206", "207", "208", "209", "20a", "20b", "20c", "20d",
+     "20e", "20f", "210", "211", "212", "213", "214", "215", "216", "217", "218", "219",
+     "21a", "21b", "21c", "21d", "21e", "21f", "220", "221", "222", "223", "224", "225",
+     "226", "227"
+    ],
+    "reserved": {},
+    "boundaries": [40, 46, 48]
+   }
+  },
+  {
+   "name": "v1/random-map-numeric-marker-collision",
+   "source": "VAR $A = 61166\nRANDOM_LETTER",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 eeee eeee 0402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 1002 1102 1202 1302 1402 1502 1602 1702 1802 1902 1a02 1b02 1c02 1d02 1e02 1f02 2002 2102 2202 2302 2402 2502 2602 2702 e8e8 e801 0001 0002 0000 e9e9 ff42",
+   "expect": {
+    "end": "done none",
+    "strokes": ["021d"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [
+     "eeee", "eeee", "eeee", "204", "205", "206", "207", "208", "209", "20a", "20b", "20c",
+     "20d", "20e", "20f", "210", "211", "212", "213", "214", "215", "216", "217", "218",
+     "219", "21a", "21b", "21c", "21d", "21e", "21f", "220", "221", "222", "223", "224",
+     "225", "226", "227"
+    ],
+    "reserved": {},
+    "boundaries": [41, 45, 47]
+   }
+  },
+  {
+   "name": "v1/conditional-nested",
+   "source": "DEFINE #A FALSE\nIF_DEFINED_TRUE #A\nIF_DEFINED_TRUE #UNDEFINED\nSTRING A\nELSE_DEFINED\nSTRING B\nEND_IF_DEFINED\nELSE_DEFINED\nSTRING C\nEND_IF_DEFINED",
+   "compilers": ["reference", "studio"],
+   "image": "0602",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0206"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1]
+   }
+  },
+  {
+   "name": "v1/conditional-unclosed",
+   "source": "STRING Z\nIF_DEFINED_TRUE #UNDEFINED\nSTRING A",
+   "compilers": ["reference"],
+   "image": "1d02",
+   "expect": {
+    "end": "done none",
+    "strokes": ["021d"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1]
+   }
+  },
+  {
+   "name": "v1/language-block-stringln-bash",
+   "source": "STRINGLN_BASH\n    A\n        B\nEND_STRINGLN",
+   "compilers": ["reference", "studio"],
+   "image": "0402 2800 2c00 2c00 2c00 2c00 0502 2800",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0204", "0028", "002c", "002c", "002c", "002c", "0205", "0028"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4, 5, 6, 7, 8]
+   }
+  },
+  {
+   "name": "v1/language-block-string-python",
+   "source": "STRING_PYTHON\n    A\n        B\nEND_STRING",
+   "compilers": ["reference", "studio"],
+   "image": "0402 2c00 2c00 2c00 2c00 0502",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0204", "002c", "002c", "002c", "002c", "0205"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4, 5, 6]
+   }
+  },
+  {
+   "name": "samples/p03_string_b",
+   "source": "REM baseline\nSTRING B\n",
+   "compilers": ["reference", "studio"],
+   "image": "0502",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0205"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1]
+   }
+  },
+  {
+   "name": "samples/p04_string_ab",
+   "source": "REM baseline\nSTRING AB\n",
+   "compilers": ["reference", "studio"],
+   "image": "0402 0502",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0204", "0205"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2]
+   }
+  },
+  {
+   "name": "samples/p05_string_a8",
+   "source": "REM baseline\nSTRING AAAAAAAA\n",
+   "compilers": ["reference", "studio"],
+   "image": "0402 0402 0402 0402 0402 0402 0402 0402",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0204", "0204", "0204", "0204", "0204", "0204", "0204", "0204"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2, 3, 4, 5, 6, 7, 8]
+   }
+  },
+  {
+   "name": "samples/p06_delay_20",
+   "source": "REM baseline\nDELAY 20\n",
+   "compilers": ["reference", "studio"],
+   "image": "0014",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 20,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1]
+   }
+  },
+  {
+   "name": "samples/p07_delay_21",
+   "source": "REM baseline\nDELAY 21\n",
+   "compilers": ["reference", "studio"],
+   "image": "0015",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 21,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1]
+   }
+  },
+  {
+   "name": "samples/p10_enter",
+   "source": "REM baseline\nENTER\n",
+   "compilers": ["reference", "studio"],
+   "image": "2800",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0028"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1]
+   }
+  },
+  {
+   "name": "samples/p11_gui_r",
+   "source": "REM baseline\nGUI r\n",
+   "compilers": ["reference", "studio"],
+   "image": "1508",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0815"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1]
+   }
+  },
+  {
+   "name": "samples/p12_string_then_delay",
+   "source": "REM baseline\nSTRING A\nDELAY 20\n",
+   "compilers": ["reference", "studio"],
+   "image": "0402 0014",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0204"],
+    "delay_ms": 20,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2]
+   }
+  },
+  {
+   "name": "samples/p18_var_a2",
+   "source": "REM baseline\nVAR $A = 2\n",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 0200 e8e8 e801 0001 0002 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["2", "2"],
+    "reserved": {},
+    "boundaries": [4, 8]
+   }
+  },
+  {
+   "name": "samples/p20_var_two",
+   "source": "REM baseline\nVAR $A = 1\nVAR $B = 2\n",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 0100 0000 0200 e8e8 e801 0001 0002 0000 e801 0003 0004 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "1", "2", "2"],
+    "reserved": {},
+    "boundaries": [6, 10, 14]
+   }
+  },
+  {
+   "name": "samples/p21_expr_add",
+   "source": "REM baseline\nVAR $A = 1\n$A = ( $A + 1 )\n",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 0100 0000 e8e8 e801 0001 0002 0000 e801 0003 0001 0002 e802 e801 0001 0003 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["2", "1", "2"],
+    "reserved": {},
+    "boundaries": [5, 9, 14, 18]
+   }
+  },
+  {
+   "name": "samples/p22_expr_mul",
+   "source": "REM baseline\nVAR $A = 1\n$A = ( $A * 2 )\n",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 0100 0000 0200 e8e8 e801 0001 0002 0000 e801 0003 0001 0004 e804 e801 0001 0003 0000",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["2", "1", "2", "2"],
+    "reserved": {},
+    "boundaries": [6, 10, 15, 19]
+   }
+  },
+  {
+   "name": "samples/p23_if_one",
+   "source": "REM baseline\nVAR $A = 1\nIF ( $A == 1 ) THEN\n STRING X\nEND_IF\n",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 0100 0000 e8e8 e801 0001 0002 0000 e801 0003 0001 0002 e806 efef 0003 0001 1b02 1ff4 0001",
+   "expect": {
+    "end": "done none",
+    "strokes": ["021b"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "1", "1"],
+    "reserved": {},
+    "boundaries": [5, 9, 14, 17, 18, 20]
+   }
+  },
+  {
+   "name": "samples/p24_if_two",
+   "source": "REM baseline\nVAR $A = 1\nIF ( $A == 1 ) THEN\n STRING X\n STRING X\nEND_IF\n",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 0100 0000 e8e8 e801 0001 0002 0000 e801 0003 0001 0002 e806 efef 0003 0001 1b02 1b02 1ff4 0001",
+   "expect": {
+    "end": "done none",
+    "strokes": ["021b", "021b"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "1", "1"],
+    "reserved": {},
+    "boundaries": [5, 9, 14, 17, 18, 19, 21]
+   }
+  },
+  {
+   "name": "samples/p25_while",
+   "what": "The loop of this source never ends: the payload is still running at the step limit.",
+   "ruling": "R30",
+   "source": "REM baseline\nVAR $A = 1\nWHILE ( $A > 0 )\n STRING X\nEND_WHILE\n",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 0100 0000 0000 e8e8 e801 0001 0002 0000 e801 0003 0001 0004 e809 efef 0003 0001 1b02 f8f8 0a00 1ff4 0001",
+   "steps": 2000,
+   "expect": {
+    "end": "running none",
+    "boundaries": [6, 10, 15, 18, 19, 21, 23]
+   }
+  },
+  {
+   "name": "samples/p26_function",
+   "source": "REM baseline\nFUNCTION F()\n STRING X\nEND_FUNCTION\nF()\n",
+   "compilers": ["reference", "studio"],
+   "image": "e8e8 0000 0000 e8e8 efef 6742 0001 1b02 e801 0001 0002 0000 fdfd 1ff4 0001 f7f7 0700",
+   "expect": {
+    "end": "done none",
+    "strokes": ["021b"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "0"],
+    "reserved": {},
+    "boundaries": [4, 7, 8, 12, 13, 15, 17]
+   }
+  },
+  {
+   "name": "samples/p27_string_hash",
+   "source": "REM baseline\nSTRING #\n",
+   "compilers": ["reference", "studio"],
+   "image": "2002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0220"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1]
+   }
+  },
+  {
+   "name": "samples/q01_string_x_alone",
+   "source": "REM b2\nSTRING X\n",
+   "compilers": ["studio"],
+   "image": "1b02",
+   "expect": {
+    "end": "done none",
+    "strokes": ["021b"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1]
+   }
+  },
+  {
+   "name": "samples/q02_var_then_x",
+   "source": "REM b2\nVAR $A = 1\nSTRING X\n",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0100 e8e8 e801 0001 0002 0000 1b02",
+   "expect": {
+    "end": "done none",
+    "strokes": ["021b"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "1"],
+    "reserved": {},
+    "boundaries": [4, 8, 9]
+   }
+  },
+  {
+   "name": "samples/q03_if_five",
+   "source": "REM b2\nVAR $A = 1\nIF ( $A == 1 ) THEN\n STRING X\n STRING X\n STRING X\n STRING X\n STRING X\nEND_IF\n",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0100 0000 e8e8 e801 0001 0002 0000 e801 0003 0001 0002 e806 efef 0003 0001 1b02 1b02 1b02 1b02 1b02 1ff4 0001",
+   "expect": {
+    "end": "done none",
+    "strokes": ["021b", "021b", "021b", "021b", "021b"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "1", "1"],
+    "reserved": {},
+    "boundaries": [5, 9, 14, 17, 18, 19, 20, 21, 22, 24]
+   }
+  },
+  {
+   "name": "samples/q04_two_ifs",
+   "source": "REM b2\nVAR $A = 1\nIF ( $A == 1 ) THEN\n STRING X\nEND_IF\nIF ( $A == 1 ) THEN\n STRING X\nEND_IF\n",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0100 0000 0000 e8e8 e801 0001 0002 0000 e801 0003 0001 0002 e806 efef 0003 0001 1b02 1ff4 0001 e801 0004 0001 0002 e806 efef 0004 0002 1b02 1ff4 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["021b", "021b"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "1", "1", "1"],
+    "reserved": {},
+    "boundaries": [6, 10, 15, 18, 19, 21, 26, 29, 30, 32]
+   }
+  },
+  {
+   "name": "samples/q05_if_else",
+   "source": "REM b2\nVAR $A = 1\nIF ( $A == 1 ) THEN\n STRING X\nELSE\n STRING Y\nEND_IF\n",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0100 0000 e8e8 e801 0001 0002 0000 e801 0003 0001 0002 e806 efef 0003 0001 1b02 f8f8 1c00 1ff4 0001 efef 6842 0002 1c02 1ff4 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["021b"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "1", "1"],
+    "reserved": {},
+    "boundaries": [5, 9, 14, 17, 18, 20, 22, 25, 26, 28]
+   }
+  },
+  {
+   "name": "samples/q06_nested_if",
+   "source": "REM b2\nVAR $A = 1\nIF ( $A == 1 ) THEN\n IF ( $A == 1 ) THEN\n  STRING X\n END_IF\nEND_IF\n",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0100 0000 0000 e8e8 e801 0001 0002 0000 e801 0003 0001 0002 e806 efef 0003 0001 e801 0004 0001 0002 e806 efef 0004 0002 1b02 1ff4 0002 1ff4 0001",
+   "expect": {
+    "end": "done none",
+    "strokes": ["021b"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["1", "1", "1", "1"],
+    "reserved": {},
+    "boundaries": [6, 10, 15, 18, 23, 26, 27, 29, 31]
+   }
+  },
+  {
+   "name": "samples/q07_while_three",
+   "what": "The loop of this source never ends: the payload is still running at the step limit.",
+   "ruling": "R30",
+   "source": "REM b2\nVAR $A = 1\nWHILE ( $A > 0 )\n STRING X\n STRING X\n STRING X\nEND_WHILE\n",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0100 0000 0000 e8e8 e801 0001 0002 0000 e801 0003 0001 0004 e809 efef 0003 0001 1b02 1b02 1b02 f8f8 0a00 1ff4 0001",
+   "steps": 2000,
+   "expect": {
+    "end": "running none",
+    "boundaries": [6, 10, 15, 18, 19, 20, 21, 23, 25]
+   }
+  },
+  {
+   "name": "samples/q08_two_functions",
+   "source": "REM b2\nFUNCTION F()\n STRING X\nEND_FUNCTION\nFUNCTION G()\n STRING Y\nEND_FUNCTION\nF()\nG()\n",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 e8e8 efef 6742 0001 1b02 e801 0001 0002 0000 fdfd 1ff4 0001 efef 6742 0002 1c02 e801 0001 0002 0000 fdfd 1ff4 0002 f7f7 0700 f7f7 1200",
+   "expect": {
+    "end": "done none",
+    "strokes": ["021b", "021c"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "0"],
+    "reserved": {},
+    "boundaries": [4, 7, 8, 12, 13, 15, 18, 19, 23, 24, 26, 28, 30]
+   }
+  },
+  {
+   "name": "samples/q09_call_twice",
+   "source": "REM b2\nFUNCTION F()\n STRING X\nEND_FUNCTION\nF()\nF()\n",
+   "compilers": ["studio"],
+   "image": "e8e8 0000 0000 e8e8 efef 6742 0001 1b02 e801 0001 0002 0000 fdfd 1ff4 0001 f7f7 0700 f7f7 0700",
+   "expect": {
+    "end": "done none",
+    "strokes": ["021b", "021b"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": ["0", "0"],
+    "reserved": {},
+    "boundaries": [4, 7, 8, 12, 13, 15, 17, 19]
+   }
+  },
+  {
+   "name": "samples/q10_delay_255",
+   "source": "REM b2\nDELAY 255\n",
+   "compilers": ["studio"],
+   "image": "00ff",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 255,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1]
+   }
+  },
+  {
+   "name": "samples/q11_delay_256_again",
+   "source": "REM b2\nDELAY 256\n",
+   "compilers": ["studio"],
+   "image": "00ff 0001",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 256,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2]
+   }
+  },
+  {
+   "name": "samples/q13_string_xx",
+   "source": "REM b2\nSTRING XX\n",
+   "compilers": ["studio"],
+   "image": "1b02 1b02",
+   "expect": {
+    "end": "done none",
+    "strokes": ["021b", "021b"],
+    "delay_ms": 0,
+    "exfil": [],
+    "registers": [],
+    "reserved": {},
+    "boundaries": [0, 1, 2]
+   }
+  }
+ ]
+}

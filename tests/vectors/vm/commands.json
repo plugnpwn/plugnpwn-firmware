@@ -1,0 +1,471 @@
+{
+ "about": "The attack mode statement, the commands that are one call to the caller (the LED, exfiltration, the on and off commands), stop and restart.",
+ "cases": [
+  {
+   "name": "led/colours",
+   "what": "The three LED commands.",
+   "image": "ebed eced eaed",
+   "expect": {
+    "end": "done none",
+    "leds": [1, 2, 0],
+    "writes": []
+   }
+  },
+  {
+   "name": "flag/survives-led",
+   "what": "An LED command leaves the flag set.",
+   "ruling": "R1",
+   "image": "e6e9 ebed 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0200"],
+    "leds": [1]
+   }
+  },
+  {
+   "name": "flag/survives-led-off-and-red",
+   "what": "The LED commands for off and for red leave the flag set.",
+   "ruling": "R1",
+   "image": "e6e9 eaed eced 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0200"],
+    "leds": [0, 2],
+    "delay_ms": 0
+   }
+  },
+  {
+   "name": "flag/survives-exfil",
+   "what": "Exfiltration leaves the flag set.",
+   "ruling": "R1",
+   "image": "e6e9 f6e9 6842 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0200"],
+    "exfil": ["1"],
+    "delay_ms": 0
+   }
+  },
+  {
+   "name": "flag/survives-on-and-off-commands",
+   "what": "The four on and off commands leave the flag set.",
+   "ruling": "R1",
+   "image": "e6e9 ebee ecee 02ed 01ed 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0200"],
+    "delay_ms": 0
+   }
+  },
+  {
+   "name": "exfil/values",
+   "what": "Exfiltration hands over the slot's value.",
+   "image": "e8e8 3412 e8e8 f6e9 0001 f6e9 6842 f6e9 9942",
+   "expect": {
+    "end": "done none",
+    "exfil": ["1234", "1", "3e8"]
+   }
+  },
+  {
+   "name": "exfil/random-without-source",
+   "what": "Exfiltration of a random value that nobody draws hands over nothing.",
+   "ruling": "R28",
+   "image": "f6e9 f342",
+   "expect": {
+    "end": "done unsupported",
+    "exfil": []
+   }
+  },
+  {
+   "name": "switch/commands",
+   "what": "The button and system LED commands are writes to their variables.",
+   "image": "ebee ecee 02ed 01ed",
+   "expect": {
+    "end": "done none",
+    "writes": ["4280 0", "4280 1", "4286 0", "4286 1"],
+    "leds": []
+   }
+  },
+  {
+   "name": "switch/kept",
+   "what": "What the button and system LED commands write can be read back.",
+   "image": "e8e8 aaaa aaaa e8e8 ebee 02ed e801 0001 8042 0000 e801 0002 8642 0000",
+   "expect": {
+    "end": "done none",
+    "registers": ["0", "0"],
+    "reserved": {
+     "4280": "0",
+     "4286": "0"
+    }
+   }
+  },
+  {
+   "name": "switch/again",
+   "what": "An on or off command is told also when it changes nothing.",
+   "image": "ecee ecee ebee ebee 01ed 01ed 02ed 02ed",
+   "expect": {
+    "end": "done none",
+    "writes": ["4280 1", "4280 1", "4280 0", "4280 0", "4286 1", "4286 1", "4286 0", "4286 0"]
+   }
+  },
+  {
+   "name": "stop/stops",
+   "what": "The stop instruction ends the payload.",
+   "image": "0400 ebf1 0500",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004"]
+   }
+  },
+  {
+   "name": "stop/in-a-function",
+   "what": "The stop instruction ends the payload from inside a function.",
+   "image": "efef 6742 0001 ebf1 1ff4 0001 f7f7 0300 0500",
+   "expect": {
+    "end": "done none",
+    "strokes": []
+   }
+  },
+  {
+   "name": "stop/keeps-held-keys",
+   "what": "A stop leaves held keys held.",
+   "ruling": "R17",
+   "image": "fff8 0400 ebf1",
+   "expect": {
+    "end": "done none",
+    "reports": ["0 0000040000000000"]
+   }
+  },
+  {
+   "name": "restart/keeps-registers",
+   "what": "A restart starts control over and keeps the registers.",
+   "ruling": "R16",
+   "image": "e8e8 0000 e8e8 e801 0001 0001 6842 e802 f6e9 0001 eaf1",
+   "restarts": 2,
+   "expect": {
+    "end": "restart none",
+    "exfil": ["1", "2", "3"],
+    "registers": ["3"]
+   }
+  },
+  {
+   "name": "restart/clears-the-flag",
+   "what": "A restart clears the modifier flag.",
+   "ruling": "R16",
+   "image": "0002 e6e9 eaf1",
+   "restarts": 1,
+   "expect": {
+    "end": "restart none",
+    "strokes": [],
+    "delay_ms": 4
+   }
+  },
+  {
+   "name": "restart/keeps-held-keys",
+   "what": "A restart keeps the hold table: a release of another key after the restart reports the key that was held before it.",
+   "ruling": "R16",
+   "image": "eee8 0500 fff8 0400 eaf1",
+   "restarts": 1,
+   "expect": {
+    "end": "restart none",
+    "time": 10,
+    "reports": [
+     "0 0000000000000000", "5 0000040000000000", "5 0000040000000000", "10 0000040000000000"
+    ]
+   }
+  },
+  {
+   "name": "restart/keeps-the-gap",
+   "what": "A restart keeps a gap in progress: the first press after it waits for the gap of the release before it.",
+   "ruling": "R16",
+   "image": "0400 eaf1",
+   "restarts": 1,
+   "expect": {
+    "end": "restart none",
+    "time": 15,
+    "reports": [
+     "0 0000040000000000", "5 0000000000000000", "10 0000040000000000", "15 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "restart/clears-the-call-stack",
+   "what": "A restart inside a function forgets the call: a close with the function's id later finds no call to end.",
+   "ruling": "R16",
+   "image": "e8e8 0000 aaaa e8e8 e801 0001 0001 6842 e802 efef 6742 0001 e801 0002 0001 6842 e806 efef 0002 0002 eaf1 1ff4 0002 1ff4 0001 f7f7 0c00 0400 1ff4 0001 0500",
+   "restarts": 1,
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004", "0005"],
+    "registers": ["2", "0"]
+   }
+  },
+  {
+   "name": "restart/keeps-reserved-variables",
+   "what": "A restart keeps the reserved variables.",
+   "ruling": "R16",
+   "image": "e8e8 0000 0500 e8e8 f6e9 a342 e801 a342 0002 0000 e801 0001 0001 6842 e802 eaf1",
+   "restarts": 1,
+   "expect": {
+    "end": "restart none",
+    "exfil": ["14", "5"],
+    "writes": ["42a3 5", "42a3 5"],
+    "registers": ["2", "5"]
+   }
+  },
+  {
+   "name": "restart/keeps-the-pool",
+   "what": "A register may come to hold the word of the pool bracket: the pool is found once, and a restart does not look for it again.",
+   "ruling": "R16",
+   "image": "e8e8 0000 e7e8 0100 e8e8 e801 0001 0002 0003 e802 f6e9 0001 eaf1",
+   "restarts": 1,
+   "expect": {
+    "end": "restart none",
+    "strokes": [],
+    "exfil": ["e8e8", "e8e8"],
+    "registers": ["e8e8", "e8e7", "1"]
+   }
+  },
+  {
+   "name": "keyboard/commands-after-stroke",
+   "what": "After a keystroke an LED command, exfiltration, an attack mode statement, the flag, an on command, a unit that is passed over, an up instruction, a jump and the stop run at once: only a press waits for the gap.",
+   "ruling": "R26",
+   "image": "0400 ebed f6e9 6842 f1f1 f1f1 e6e9 ecee ffff 0eea 0500 f8f8 0d00 ebf1",
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "leds": [1],
+    "exfil": ["1"],
+    "attackmodes": ["1"],
+    "reports": ["0 0000040000000000", "5 0000000000000000", "5 0000000000000000"]
+   }
+  },
+  {
+   "name": "keyboard/control-after-stroke",
+   "what": "After a keystroke a call, a return, a block open and its close, the definition of the handler, a handler close, the LED commands for off and for red, the system LED commands, the button off command and an instruction that the machine does not execute run at once: only a press waits for the gap.",
+   "ruling": "R26",
+   "image": "efef 6742 0001 fdfd 1ff4 0001 0400 f7f7 0300 efef 6842 0002 1ff4 0002 eaee 0003 ebf4 0003 ebf4 0004 eaed eced 01ed 02ed ebee ebeb 0000 0000 0000",
+   "expect": {
+    "end": "done unsupported",
+    "time": 5,
+    "leds": [0, 2],
+    "reports": ["0 0000040000000000", "5 0000000000000000", "5 0000000000000000"]
+   }
+  },
+  {
+   "name": "attackmode/modes",
+   "what": "The four modes without identifiers.",
+   "image": "f0f0 f0f0 f1f1 f1f1 f2f2 f2f2 f3f3 f3f3",
+   "expect": {
+    "end": "done none",
+    "attackmodes": ["0", "1", "2", "3"]
+   }
+  },
+  {
+   "name": "attackmode/identifiers",
+   "what": "The ids and the strings of a statement, resolved.",
+   "image": "e8e8 1234 5678 4100 4200 4300 3100 3200 e8e8 f3f3 f5f5 0001 f6f6 0002 f9f9 0003 0004 f9f9 fafa 0005 fafa fbfb 0006 0007 fbfb f3f3",
+   "expect": {
+    "end": "done none",
+    "attackmodes": ["3 vid=3412 pid=7856 man=41,42 prod=43 serial=31,32"]
+   }
+  },
+  {
+   "name": "attackmode/any-order",
+   "what": "The parts of a statement come in any order and any subset.",
+   "image": "e8e8 1234 5678 4100 4200 4300 3100 3200 e8e8 f1f1 fbfb 0006 fbfb f6f6 0002 f9f9 0003 f9f9 f5f5 0001 f1f1",
+   "expect": {
+    "end": "done none",
+    "attackmodes": ["1 vid=3412 pid=7856 man=41 serial=31"]
+   }
+  },
+  {
+   "name": "attackmode/random-identifiers",
+   "what": "Random identifiers are reads of reserved variables, one per value.",
+   "image": "f1f1 f5f5 f342 f6f6 f342 f9f9 f542 f542 f9f9 fbfb f742 fbfb f1f1",
+   "inputs": {
+    "42f3": "1234",
+    "42f5": "41",
+    "42f7": "33"
+   },
+   "expect": {
+    "end": "done none",
+    "attackmodes": ["1 vid=1234 pid=1234 man=41,41 serial=33"]
+   }
+  },
+  {
+   "name": "attackmode/random-without-source",
+   "what": "A random identifier that nobody draws ends the payload before the statement takes effect.",
+   "ruling": "R28",
+   "image": "f1f1 f5f5 f342 f1f1",
+   "expect": {
+    "end": "done unsupported",
+    "attackmodes": []
+   }
+  },
+  {
+   "name": "attackmode/random-product-id-without-source",
+   "what": "A random product id that nobody draws ends the payload, also when another part follows it in the statement.",
+   "ruling": "R28",
+   "image": "f1f1 f6f6 f342 f5f5 6842 f1f1 0400",
+   "expect": {
+    "end": "done unsupported",
+    "attackmodes": [],
+    "strokes": [],
+    "reports": ["0 0000000000000000"]
+   }
+  },
+  {
+   "name": "attackmode/random-manufacturer-without-source",
+   "what": "A random character of the manufacturer string that nobody draws ends the payload, also when another part follows it in the statement.",
+   "ruling": "R28",
+   "image": "f1f1 f9f9 f542 f9f9 f5f5 6842 f1f1 0400",
+   "expect": {
+    "end": "done unsupported",
+    "attackmodes": [],
+    "strokes": [],
+    "reports": ["0 0000000000000000"]
+   }
+  },
+  {
+   "name": "attackmode/random-product-without-source",
+   "what": "A random character of the product string that nobody draws ends the payload, also when another part follows it in the statement.",
+   "ruling": "R28",
+   "image": "f1f1 fafa f542 fafa f5f5 6842 f1f1 0400",
+   "expect": {
+    "end": "done unsupported",
+    "attackmodes": [],
+    "strokes": [],
+    "reports": ["0 0000000000000000"]
+   }
+  },
+  {
+   "name": "attackmode/random-serial-without-source",
+   "what": "A random character of the serial string that nobody draws ends the payload, also when another part follows it in the statement.",
+   "ruling": "R28",
+   "image": "f1f1 fbfb f742 fbfb f5f5 6842 f1f1 0400",
+   "expect": {
+    "end": "done unsupported",
+    "attackmodes": [],
+    "strokes": [],
+    "reports": ["0 0000000000000000"]
+   }
+  },
+  {
+   "name": "attackmode/random-first-part-without-source",
+   "what": "A random value that nobody draws in the first part of a statement ends the payload although every part behind it can be read: both ids and the three strings.",
+   "ruling": "R28",
+   "image": "f1f1 f5f5 a842 f6f6 6842 f5f5 6842 f9f9 6842 f9f9 fafa 6842 fafa fbfb 6842 fbfb f1f1 0400",
+   "expect": {
+    "end": "done unsupported",
+    "attackmodes": [],
+    "strokes": [],
+    "reports": ["0 0000000000000000"]
+   }
+  },
+  {
+   "name": "attackmode/unknown-part",
+   "what": "A unit inside a statement that is no part of it is passed over.",
+   "ruling": "R29",
+   "image": "f1f1 0400 f1f1 0500",
+   "expect": {
+    "end": "done none",
+    "attackmodes": ["1"],
+    "strokes": ["0005"]
+   }
+  },
+  {
+   "name": "attackmode/empty-string",
+   "what": "A string with no character is present and empty.",
+   "image": "f1f1 f9f9 f9f9 f1f1",
+   "expect": {
+    "end": "done none",
+    "attackmodes": ["1 man="]
+   }
+  },
+  {
+   "name": "attackmode/second-string",
+   "what": "A second string of one kind replaces the first, also a shorter one: no character of the first stays.",
+   "ruling": "R29",
+   "image": "e8e8 1234 5678 4100 4200 4300 3100 3200 e8e8 f1f1 f9f9 0003 0004 f9f9 f9f9 0005 f9f9 f1f1",
+   "expect": {
+    "end": "done none",
+    "attackmodes": ["1 man=43"]
+   }
+  },
+  {
+   "name": "attackmode/second-id",
+   "what": "A second vendor id replaces the first.",
+   "ruling": "R29",
+   "image": "e8e8 1234 5678 4100 4200 4300 3100 3200 e8e8 f1f1 f5f5 0001 f5f5 0002 f1f1",
+   "expect": {
+    "end": "done none",
+    "attackmodes": ["1 vid=7856"]
+   }
+  },
+  {
+   "name": "attackmode/second-product-id",
+   "what": "A second product id replaces the first.",
+   "ruling": "R29",
+   "image": "e8e8 1234 5678 4100 4200 4300 3100 3200 e8e8 f1f1 f6f6 0001 f6f6 0002 f1f1",
+   "expect": {
+    "end": "done none",
+    "attackmodes": ["1 pid=7856"]
+   }
+  },
+  {
+   "name": "attackmode/longest-string",
+   "what": "A string of 32 characters is passed whole.",
+   "image": "e8e8 1234 5678 4100 4200 4300 3100 3200 e8e8 f1f1 f9f9 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 0003 f9f9 f1f1",
+   "expect": {
+    "end": "done none",
+    "attackmodes": [
+     "1 man=41,41,41,41,41,41,41,41,41,41,41,41,41,41,41,41,41,41,41,41,41,41,41,41,41,41,41,41,41,41,41,41"
+    ]
+   }
+  },
+  {
+   "name": "attackmode/long-string",
+   "what": "A longer string is cut at 32 characters, the first 32, and the statement still ends at its closing word.",
+   "ruling": "R29",
+   "image": "e8e8 4100 4200 4300 4400 4500 4600 4700 4800 4900 4a00 4b00 4c00 4d00 4e00 4f00 5000 5100 5200 5300 5400 5500 5600 5700 5800 5900 5a00 5b00 5c00 5d00 5e00 5f00 6000 6100 e8e8 f1f1 f9f9 0001 0002 0003 0004 0005 0006 0007 0008 0009 000a 000b 000c 000d 000e 000f 0010 0011 0012 0013 0014 0015 0016 0017 0018 0019 001a 001b 001c 001d 001e 001f 0020 0021 f9f9 f1f1 0400",
+   "expect": {
+    "end": "done none",
+    "attackmodes": [
+     "1 man=41,42,43,44,45,46,47,48,49,4a,4b,4c,4d,4e,4f,50,51,52,53,54,55,56,57,58,59,5a,5b,5c,5d,5e,5f,60"
+    ],
+    "strokes": ["0004"]
+   }
+  },
+  {
+   "name": "attackmode/random-beyond-the-cut",
+   "what": "The characters beyond the 32nd are not read: a random value there that nobody draws does not end the payload.",
+   "ruling": "R29",
+   "image": "f1f1 f9f9 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 6842 f342 f9f9 f1f1",
+   "expect": {
+    "end": "done none",
+    "attackmodes": ["1 man=1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1"]
+   }
+  },
+  {
+   "name": "attackmode/wide-characters",
+   "what": "A character of a string is the whole value of its slot, 16 bits wide.",
+   "image": "e8e8 4101 e8e8 f1f1 f9f9 0001 f9f9 f1f1",
+   "expect": {
+    "end": "done none",
+    "attackmodes": ["1 man=141"]
+   }
+  },
+  {
+   "name": "attackmode/leaves-the-flag",
+   "what": "An attack mode statement leaves the flag set.",
+   "ruling": "R1",
+   "image": "e6e9 f1f1 f1f1 0002",
+   "expect": {
+    "end": "done none",
+    "attackmodes": ["1"],
+    "strokes": ["0200"]
+   }
+  }
+ ]
+}

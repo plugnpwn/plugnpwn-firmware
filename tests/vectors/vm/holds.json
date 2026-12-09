@@ -1,0 +1,625 @@
+{
+ "about": "The hold table: held keys and modifiers, the reports they give and the reset.",
+ "cases": [
+  {
+   "name": "hold/modifier-under-stroke",
+   "what": "A keystroke goes out on top of the hold table and takes back only its own key.",
+   "image": "fff8 0002 0400 eee8 0002 0400",
+   "expect": {
+    "end": "done none",
+    "time": 15,
+    "strokes": ["0004", "0004"],
+    "reports": [
+     "0 0200000000000000", "0 0200040000000000", "5 0200000000000000", "5 0000000000000000",
+     "10 0000040000000000", "15 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "hold/stroke-adds-its-modifiers",
+   "what": "A keystroke adds its modifiers to the held ones and takes back only its own.",
+   "image": "fff8 0002 0401",
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "reports": [
+     "0 0200000000000000", "0 0300000000000000", "0 0300040000000000", "5 0300000000000000",
+     "5 0200000000000000"
+    ]
+   }
+  },
+  {
+   "name": "hold/stroke-with-held-modifier",
+   "what": "A keystroke whose modifier is held already sends one report to press and one to release, and the modifier stays down.",
+   "ruling": "R31",
+   "image": "fff8 0002 0b02",
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "strokes": ["020b"],
+    "reports": ["0 0200000000000000", "0 02000b0000000000", "5 0200000000000000"]
+   }
+  },
+  {
+   "name": "hold/key-with-modifiers",
+   "what": "A hold of a key with a modifier sends the modifier first; a release that names both lets the key go first.",
+   "ruling": "R31",
+   "image": "fff8 0b02 eee8 0b02",
+   "expect": {
+    "end": "done none",
+    "time": 0,
+    "strokes": [],
+    "reports": [
+     "0 0200000000000000", "0 02000b0000000000", "0 0200000000000000", "0 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "hold/operand-like-a-slot",
+   "what": "The operand of hold and release is a key unit read as it stands, not as a slot: 68 42 is the usage 68 with the modifiers 42.",
+   "image": "fff8 6842 eee8 6842",
+   "expect": {
+    "end": "done none",
+    "time": 0,
+    "reports": [
+     "0 4200000000000000", "0 4200680000000000", "0 4200000000000000", "0 0000000000000000"
+    ],
+    "boundaries": [0, 2, 4]
+   }
+  },
+  {
+   "name": "hold/key-under-stroke",
+   "what": "A held key stays in the report while another key is struck.",
+   "image": "fff8 0400 0500 eee8 0400",
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "reports": [
+     "0 0000040000000000", "0 0000040500000000", "5 0000040000000000", "5 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "hold/seventh-key",
+   "what": "A seventh held key is dropped and the modifiers of its hold are held; a keystroke beside six held keys sends its modifiers only.",
+   "ruling": "R24",
+   "image": "fff8 0400 fff8 0500 fff8 0600 fff8 0700 fff8 0800 fff8 0900 fff8 0a01 0b02",
+   "expect": {
+    "end": "done none",
+    "reports": [
+     "0 0000040000000000", "0 0000040500000000", "0 0000040506000000", "0 0000040506070000",
+     "0 0000040506070800", "0 0000040506070809", "0 0100040506070809", "0 0100040506070809",
+     "0 0300040506070809", "0 0300040506070809", "5 0300040506070809", "5 0100040506070809"
+    ]
+   }
+  },
+  {
+   "name": "hold/down-and-up",
+   "what": "The down and up instructions take the usage byte, the modifier byte, or both, of their operand, and leave the other byte alone.",
+   "image": "0aea 0402 0cea 0502 0dea 0601 0bea 0401 0fea 0601 0eea 0602",
+   "expect": {
+    "end": "done none",
+    "time": 0,
+    "strokes": [],
+    "reports": [
+     "0 0000040000000000", "0 0200040000000000", "0 0300040000000000", "0 0300040600000000",
+     "0 0300060000000000", "0 0200060000000000", "0 0200000000000000", "0 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "hold/down-and-up-without-change",
+   "what": "Each of the down and up instructions sends a report also when it changes nothing.",
+   "image": "0aea 0400 0aea 0400 0cea 0002 0cea 0002 0dea 0402 0fea 0010 0bea 0500 0eea 0510",
+   "expect": {
+    "end": "done none",
+    "time": 0,
+    "reports": [
+     "0 0000040000000000", "0 0000040000000000", "0 0200040000000000", "0 0200040000000000",
+     "0 0200040000000000", "0 0200040000000000", "0 0200040000000000", "0 0200040000000000",
+     "0 0200040000000000"
+    ]
+   }
+  },
+  {
+   "name": "hold/up-names-its-key",
+   "what": "Key and modifiers up lets go the key that its operand names, and no other held key.",
+   "image": "0aea 0400 0aea 0500 0cea 0002 0eea 0402",
+   "expect": {
+    "end": "done none",
+    "time": 0,
+    "reports": [
+     "0 0000040000000000", "0 0000040500000000", "0 0200040500000000", "0 0200050000000000",
+     "0 0000050000000000"
+    ]
+   }
+  },
+  {
+   "name": "hold/reset",
+   "what": "The reset empties the hold table and tells the host so.",
+   "image": "fff8 0002 fff8 0400 04ed 0500",
+   "expect": {
+    "end": "done none",
+    "time": 10,
+    "reports": [
+     "0 0200000000000000", "0 0200040000000000", "0 0000000000000000", "5 0000050000000000",
+     "10 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "hold/reset-alone",
+   "what": "A reset with nothing held still tells the host.",
+   "image": "04ed",
+   "expect": {
+    "end": "done none",
+    "reports": ["0 0000000000000000"]
+   }
+  },
+  {
+   "name": "hold/held-at-the-end",
+   "what": "Keys that the payload leaves held stay held when it ends.",
+   "ruling": "R17",
+   "image": "fff8 0400",
+   "expect": {
+    "end": "done none",
+    "reports": ["0 0000040000000000"]
+   }
+  },
+  {
+   "name": "hold/twice",
+   "what": "A key that is held is not held twice: one release lets it go.",
+   "image": "fff8 0400 fff8 0400 eee8 0400",
+   "expect": {
+    "end": "done none",
+    "reports": ["0 0000040000000000", "0 0000040000000000", "0 0000000000000000"]
+   }
+  },
+  {
+   "name": "hold/held-key-again-with-modifiers",
+   "what": "A hold of a key that is held adds its modifiers.",
+   "image": "fff8 0400 fff8 0402",
+   "expect": {
+    "end": "done none",
+    "reports": ["0 0000040000000000", "0 0200040000000000", "0 0200040000000000"]
+   }
+  },
+  {
+   "name": "hold/release-not-held",
+   "what": "A release of a key that is not held changes nothing and still reports.",
+   "image": "eee8 0400",
+   "expect": {
+    "end": "done none",
+    "reports": ["0 0000000000000000"]
+   }
+  },
+  {
+   "name": "hold/release-not-held-beside-held-keys",
+   "what": "A release of a key that is not held leaves the held keys as they are, and still reports.",
+   "image": "fff8 0400 fff8 0500 eee8 0600",
+   "expect": {
+    "end": "done none",
+    "reports": ["0 0000040000000000", "0 0000040500000000", "0 0000040500000000"]
+   }
+  },
+  {
+   "name": "hold/release-not-held-with-modifiers",
+   "what": "A release of a key that is not held lets its modifiers go.",
+   "image": "fff8 0002 eee8 0402",
+   "expect": {
+    "end": "done none",
+    "reports": ["0 0200000000000000", "0 0200000000000000", "0 0000000000000000"]
+   }
+  },
+  {
+   "name": "hold/stroke-of-held-key",
+   "what": "A keystroke of a key that is held leaves it held.",
+   "image": "fff8 0400 0400",
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004"],
+    "reports": ["0 0000040000000000", "0 0000040000000000", "5 0000040000000000"]
+   }
+  },
+  {
+   "name": "hold/held-key-behind-another-again",
+   "what": "A key that is held behind another one is found as well: a second hold of it and a keystroke of it add nothing to the report.",
+   "image": "fff8 0400 fff8 0500 fff8 0500 0500",
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "reports": [
+     "0 0000040000000000", "0 0000040500000000", "0 0000040500000000", "0 0000040500000000",
+     "5 0000040500000000"
+    ]
+   }
+  },
+  {
+   "name": "hold/release-keeps-order",
+   "what": "Releasing a held key moves the keys behind it up: the report has no empty place between two keys, and a key held after the release goes behind them.",
+   "ruling": "R31",
+   "image": "fff8 0400 fff8 0500 fff8 0600 eee8 0500 fff8 0700",
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "reports": [
+     "0 0000040000000000", "0 0000040500000000", "0 0000040506000000", "0 0000040600000000",
+     "5 0000040607000000"
+    ]
+   }
+  },
+  {
+   "name": "hold/order-of-the-keys",
+   "what": "A report has the held keys in the order in which they went down, and the key of a keystroke behind them.",
+   "ruling": "R31",
+   "image": "fff8 0600 fff8 0400 0500",
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "reports": [
+     "0 0000060000000000", "0 0000060400000000", "0 0000060405000000", "5 0000060400000000"
+    ]
+   }
+  },
+  {
+   "name": "hold/usage-01",
+   "what": "The usage 01 is a key like any other: it is struck, held under other changes of the table, and released.",
+   "image": "0100 fff8 0100 0cea 0002 0fea 0002 fff8 0400 eee8 0400 eee8 0100",
+   "expect": {
+    "end": "done none",
+    "time": 15,
+    "reports": [
+     "0 0000010000000000", "5 0000000000000000", "10 0000010000000000", "10 0200010000000000",
+     "10 0000010000000000", "15 0000010400000000", "15 0000010000000000",
+     "15 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "hold/modifiers-only",
+   "what": "A hold with usage zero holds its modifiers alone.",
+   "image": "fff8 0005 eee8 0001",
+   "expect": {
+    "end": "done none",
+    "reports": ["0 0500000000000000", "0 0400000000000000"]
+   }
+  },
+  {
+   "name": "hold/press-after-release",
+   "what": "A hold after a release waits for the gap like any other press.",
+   "ruling": "R26",
+   "image": "fff8 0400 eee8 0400 fff8 0500",
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "reports": ["0 0000040000000000", "0 0000000000000000", "5 0000050000000000"]
+   }
+  },
+  {
+   "name": "hold/key-down-after-key-up",
+   "what": "A key down after a key up waits for the gap.",
+   "ruling": "R26",
+   "image": "0aea 0400 0bea 0400 0aea 0500",
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "reports": ["0 0000040000000000", "0 0000000000000000", "5 0000050000000000"]
+   }
+  },
+  {
+   "name": "hold/stroke-after-reset",
+   "what": "A keystroke after the reset waits for the gap.",
+   "ruling": "R26",
+   "image": "04ed 0400",
+   "expect": {
+    "end": "done none",
+    "time": 10,
+    "reports": ["0 0000000000000000", "5 0000040000000000", "10 0000000000000000"]
+   }
+  },
+  {
+   "name": "hold/stroke-after-modifiers-up",
+   "what": "A keystroke after modifiers up waits for the gap.",
+   "ruling": "R26",
+   "image": "0cea 0002 0fea 0002 0400",
+   "expect": {
+    "end": "done none",
+    "time": 10,
+    "reports": [
+     "0 0200000000000000", "0 0000000000000000", "5 0000040000000000", "10 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "hold/stroke-after-key-and-modifiers-up",
+   "what": "A keystroke after key and modifiers up waits for the gap.",
+   "ruling": "R26",
+   "image": "0dea 0402 0eea 0402 0500",
+   "expect": {
+    "end": "done none",
+    "time": 10,
+    "reports": [
+     "0 0200000000000000", "0 0200040000000000", "0 0200000000000000", "0 0000000000000000",
+     "5 0000050000000000", "10 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "hold/modifiers-down-after-stroke",
+   "what": "Modifiers down after a keystroke waits for the gap.",
+   "ruling": "R26",
+   "image": "0400 0cea 0002",
+   "expect": {
+    "end": "done none",
+    "time": 10,
+    "reports": ["0 0000040000000000", "5 0000000000000000", "10 0200000000000000"]
+   }
+  },
+  {
+   "name": "hold/key-and-modifiers-down-after-stroke",
+   "what": "Key and modifiers down after a keystroke waits for the gap.",
+   "ruling": "R26",
+   "image": "0400 0dea 0502",
+   "expect": {
+    "end": "done none",
+    "time": 10,
+    "reports": [
+     "0 0000040000000000", "5 0000000000000000", "10 0200000000000000", "10 0200050000000000"
+    ]
+   }
+  },
+  {
+   "name": "hold/stroke-after-stroke-under-hold",
+   "what": "The release of a keystroke is followed by the gap also while another key stays held.",
+   "ruling": "R26",
+   "image": "fff8 0400 0500 0600",
+   "expect": {
+    "end": "done none",
+    "time": 15,
+    "reports": [
+     "0 0000040000000000", "0 0000040500000000", "5 0000040000000000", "10 0000040600000000",
+     "15 0000040000000000"
+    ]
+   }
+  },
+  {
+   "name": "hold/stroke-after-key-and-modifiers-down",
+   "what": "Key and modifiers down lets nothing go: a keystroke after it does not wait.",
+   "ruling": "R26",
+   "image": "0dea 0402 0500",
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "reports": [
+     "0 0200000000000000", "0 0200040000000000", "0 0200040500000000", "5 0200040000000000"
+    ]
+   }
+  },
+  {
+   "name": "hold/press-after-release-of-nothing",
+   "what": "A release starts the gap also when it lets nothing go.",
+   "ruling": "R26",
+   "image": "eee8 0500 fff8 0400",
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "reports": ["0 0000000000000000", "5 0000040000000000"]
+   }
+  },
+  {
+   "name": "hold/press-after-key-up-of-nothing",
+   "what": "A key up starts the gap also when it lets nothing go.",
+   "ruling": "R26",
+   "image": "0bea 0500 fff8 0400",
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "reports": ["0 0000000000000000", "5 0000040000000000"]
+   }
+  },
+  {
+   "name": "hold/press-after-modifiers-up-of-nothing",
+   "what": "Modifiers up starts the gap also when it lets nothing go.",
+   "ruling": "R26",
+   "image": "0fea 0001 fff8 0400",
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "reports": ["0 0000000000000000", "5 0000040000000000"]
+   }
+  },
+  {
+   "name": "hold/press-after-key-and-modifiers-up-of-nothing",
+   "what": "Key and modifiers up starts the gap also when it lets nothing go.",
+   "ruling": "R26",
+   "image": "0eea 0501 fff8 0400",
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "reports": ["0 0000000000000000", "0 0000000000000000", "5 0000040000000000"]
+   }
+  },
+  {
+   "name": "hold/stroke-after-stroke-of-held-key",
+   "what": "The release of a keystroke starts the gap also when it lets nothing go: here its key stays held.",
+   "ruling": "R26",
+   "image": "fff8 0400 0400 0500",
+   "expect": {
+    "end": "done none",
+    "time": 15,
+    "reports": [
+     "0 0000040000000000", "0 0000040000000000", "5 0000040000000000", "10 0000040500000000",
+     "15 0000040000000000"
+    ]
+   }
+  },
+  {
+   "name": "hold/held-key-again-after-release",
+   "what": "A hold waits for the gap also when its key is down already.",
+   "ruling": "R26",
+   "image": "fff8 0400 fff8 0500 eee8 0500 fff8 0400",
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "reports": [
+     "0 0000040000000000", "0 0000040500000000", "0 0000040000000000", "5 0000040000000000"
+    ]
+   }
+  },
+  {
+   "name": "hold/stroke-of-held-key-after-release",
+   "what": "A keystroke waits for the gap also when its key is down already.",
+   "ruling": "R26",
+   "image": "fff8 0400 eee8 0500 0400",
+   "expect": {
+    "end": "done none",
+    "time": 10,
+    "reports": [
+     "0 0000040000000000", "0 0000040000000000", "5 0000040000000000", "10 0000040000000000"
+    ]
+   }
+  },
+  {
+   "name": "hold/key-down-again-after-release",
+   "what": "A key down waits for the gap also when its key is down already.",
+   "ruling": "R26",
+   "image": "0aea 0400 eee8 0500 0aea 0400",
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "reports": ["0 0000040000000000", "0 0000040000000000", "5 0000040000000000"]
+   }
+  },
+  {
+   "name": "hold/modifiers-down-again-after-release",
+   "what": "Modifiers down waits for the gap also when its modifiers are down already.",
+   "ruling": "R26",
+   "image": "0cea 0002 eee8 0500 0cea 0002",
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "reports": ["0 0200000000000000", "0 0200000000000000", "5 0200000000000000"]
+   }
+  },
+  {
+   "name": "hold/key-and-modifiers-down-again-after-release",
+   "what": "Key and modifiers down waits for the gap also when its key and modifiers are down already.",
+   "ruling": "R26",
+   "image": "0dea 0402 eee8 0500 0dea 0402",
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "reports": [
+     "0 0200000000000000", "0 0200040000000000", "0 0200040000000000", "5 0200040000000000"
+    ]
+   }
+  },
+  {
+   "name": "hold/let-go-when-unsupported",
+   "what": "Held keys and modifiers are let go when the payload ends at an instruction that the machine does not execute.",
+   "ruling": "R17",
+   "image": "fff8 0402 eaea",
+   "expect": {
+    "end": "done unsupported",
+    "reports": ["0 0200000000000000", "0 0200040000000000", "0 0000000000000000"]
+   }
+  },
+  {
+   "name": "hold/let-go-when-calls-run-out",
+   "what": "Held keys and modifiers are let go when a call finds every frame in use.",
+   "ruling": "R7",
+   "image": "fff8 0402 f7f7 0200",
+   "expect": {
+    "end": "done stack",
+    "reports": ["0 0200000000000000", "0 0200040000000000", "0 0000000000000000"]
+   }
+  },
+  {
+   "name": "hold/kept-on-truncation",
+   "what": "A payload that ends at an instruction that runs past the end leaves the keyboard as it is.",
+   "ruling": "R12",
+   "image": "fff8 0400 e9e8",
+   "expect": {
+    "end": "done truncated",
+    "reports": ["0 0000040000000000"]
+   }
+  },
+  {
+   "name": "hold/kept-on-missing-block-close",
+   "what": "A payload that ends at a false block without its close leaves the keyboard as it is.",
+   "ruling": "R12",
+   "image": "fff8 0400 efef 6742 0001",
+   "expect": {
+    "end": "done block",
+    "reports": ["0 0000040000000000"]
+   }
+  },
+  {
+   "name": "hold/kept-on-missing-handler-close",
+   "what": "A payload that ends at a handler definition without its close leaves the keyboard as it is.",
+   "ruling": "R12",
+   "image": "fff8 0400 eaee 0001",
+   "expect": {
+    "end": "done block",
+    "reports": ["0 0000040000000000"],
+    "writes": []
+   }
+  },
+  {
+   "name": "hold/kept-on-call-beyond",
+   "what": "A payload that ends at a call beyond the image leaves the keyboard as it is.",
+   "ruling": "R12",
+   "image": "fff8 0400 f7f7 0500",
+   "expect": {
+    "end": "done target",
+    "reports": ["0 0000040000000000"]
+   }
+  },
+  {
+   "name": "flag/cleared-by-reset",
+   "what": "The reset clears the flag.",
+   "ruling": "R1",
+   "image": "e6e9 04ed 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 2,
+    "reports": ["0 0000000000000000"]
+   }
+  },
+  {
+   "name": "flag/cleared-by-hold",
+   "what": "A hold clears the flag.",
+   "ruling": "R1",
+   "image": "e6e9 fff8 0002 0002 eee8 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 2,
+    "reports": ["0 0200000000000000", "2 0000000000000000"]
+   }
+  },
+  {
+   "name": "flag/cleared-by-release",
+   "what": "A release clears the flag.",
+   "ruling": "R1",
+   "image": "e6e9 eee8 0400 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 2
+   }
+  },
+  {
+   "name": "flag/cleared-by-down-and-up",
+   "what": "The down and up instructions clear the flag.",
+   "ruling": "R1",
+   "image": "e6e9 0aea 0400 0002 e6e9 0bea 0400 0002 e6e9 0cea 0001 0002 e6e9 0fea 0001 0002 e6e9 0dea 0501 0002 e6e9 0eea 0501 0002",
+   "expect": {
+    "end": "done none",
+    "strokes": [],
+    "delay_ms": 12
+   }
+  }
+ ]
+}

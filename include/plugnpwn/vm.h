@@ -1,0 +1,466 @@
+/*
+ * Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @brief The PnP Script virtual machine.
+ *
+ * The machine runs one PnP Script image. It is plain C: it allocates nothing,
+ * keeps no global state, never waits and never reads a clock. The caller owns
+ * the image and the machine's state, gives the time to every step and carries
+ * out the effects through a table of functions, the port.
+ *
+ * The values of a payload are 16-bit numbers without a sign, from 0 to
+ * 65,535: in its registers, in the reserved variables, in what it exfiltrates
+ * and in the ids and strings of an attack mode statement.
+ */
+
+#ifndef PLUGNPWN_VM_H_
+#define PLUGNPWN_VM_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * @defgroup pnp_vm PnP Script virtual machine
+ * @{
+ */
+
+/** Size of the largest image the machine accepts, in bytes: 65,535 units. */
+#define PNP_VM_IMAGE_MAX 131070U
+
+/** Number of call frames. A call that finds every frame in use ends the payload. */
+#ifdef CONFIG_PNP_VM_CALL_DEPTH
+#define PNP_VM_CALL_DEPTH CONFIG_PNP_VM_CALL_DEPTH
+#else
+#define PNP_VM_CALL_DEPTH 64
+#endif
+
+/** Time between the press and the release of a keystroke, in milliseconds. */
+#ifdef CONFIG_PNP_VM_KEY_DOWN_MS
+#define PNP_VM_KEY_DOWN_MS CONFIG_PNP_VM_KEY_DOWN_MS
+#else
+#define PNP_VM_KEY_DOWN_MS 5
+#endif
+
+/** Time between a release and the next press, in milliseconds. */
+#ifdef CONFIG_PNP_VM_KEY_GAP_MS
+#define PNP_VM_KEY_GAP_MS CONFIG_PNP_VM_KEY_GAP_MS
+#else
+#define PNP_VM_KEY_GAP_MS 5
+#endif
+
+/** Size of a keyboard report, in bytes: modifiers, zero, six usages. */
+#define PNP_VM_REPORT_SIZE 8
+
+/** Number of usages a keyboard report holds. */
+#define PNP_VM_REPORT_KEYS 6
+
+/** Most characters of an identifier string that the machine hands over: a longer one is cut. */
+#define PNP_VM_STRING_MAX 32
+
+/** Number of reserved variables. */
+#define PNP_VM_RESERVED_COUNT 44
+
+/**
+ * @name Ids of reserved variables that a caller is likely to need
+ * @{
+ */
+/** The button is enabled. */
+#define PNP_VM_ID_BUTTON_ENABLED      0x4280U
+/** The payload has defined a button handler. */
+#define PNP_VM_ID_BUTTON_USER_DEFINED 0x4281U
+/** The device shows its own states on the LED. */
+#define PNP_VM_ID_SYSTEM_LEDS_ENABLED 0x4286U
+/**
+ * While this variable is not 0, the gap before every key press is to grow by
+ * a random number of milliseconds from 0 to the value of
+ * #PNP_VM_ID_JITTER_MAX, both included. The machine keeps the value and does
+ * not vary the gap yet.
+ */
+#define PNP_VM_ID_JITTER_ENABLED      0x42A2U
+/**
+ * The most that the gap before a key press is to grow by while
+ * #PNP_VM_ID_JITTER_ENABLED is not 0, in milliseconds. The machine keeps the
+ * value and does not vary the gap yet.
+ */
+#define PNP_VM_ID_JITTER_MAX          0x42A3U
+/** @} */
+
+/** What pnp_vm_step() tells its caller to do next. */
+enum pnp_vm_status {
+	/** Call pnp_vm_step() again. */
+	PNP_VM_RUNNING,
+	/** Call pnp_vm_step() again at the time pnp_vm_deadline() gives. */
+	PNP_VM_WAITING,
+	/**
+	 * The payload restarted itself. Do what a start of the payload needs,
+	 * then call pnp_vm_step() again.
+	 */
+	PNP_VM_RESTART,
+	/** The payload has ended. Further steps do nothing. */
+	PNP_VM_DONE,
+};
+
+/**
+ * @brief Why a payload ended before its end, for diagnosis.
+ *
+ * The keys that a payload holds stay held when it ends. Two faults are the
+ * exception, as they say.
+ */
+enum pnp_vm_fault {
+	/** No fault. */
+	PNP_VM_FAULT_NONE,
+	/** The operands of an instruction run past the end of the image. */
+	PNP_VM_FAULT_TRUNCATED,
+	/** The register pool has no closing bracket. */
+	PNP_VM_FAULT_POOL,
+	/** A false block, or the definition of the button handler, has no close. */
+	PNP_VM_FAULT_BLOCK,
+	/** The target of a jump or a call lies beyond the end of the image. */
+	PNP_VM_FAULT_TARGET,
+	/**
+	 * A call found every call frame in use. The machine lets every key go:
+	 * it empties the hold table and sends an empty report.
+	 */
+	PNP_VM_FAULT_STACK,
+	/**
+	 * The machine cannot carry out the instruction: it needs a part of the
+	 * device that is not built, or a random value that nobody supplies. The
+	 * machine lets every key go, as for #PNP_VM_FAULT_STACK.
+	 */
+	PNP_VM_FAULT_UNSUPPORTED,
+};
+
+/** The colours of the status LED that a payload can ask for. */
+enum pnp_vm_led {
+	/** The LED is off. */
+	PNP_VM_LED_OFF,
+	/** Green. */
+	PNP_VM_LED_GREEN,
+	/** Red. */
+	PNP_VM_LED_RED,
+};
+
+/** The attack modes. The values are those of the variable that reports the mode. */
+enum pnp_vm_mode {
+	/** No USB function. */
+	PNP_VM_MODE_OFF,
+	/** A keyboard. */
+	PNP_VM_MODE_HID,
+	/** A mass storage device. */
+	PNP_VM_MODE_STORAGE,
+	/** A keyboard and a mass storage device. */
+	PNP_VM_MODE_HID_STORAGE,
+};
+
+/** One identifier string of an attack mode statement. */
+struct pnp_vm_string {
+	/** The statement has this string. */
+	bool present;
+	/** Number of characters. */
+	uint8_t length;
+	/**
+	 * The characters, one value of the image per character. The entries
+	 * from the length on are zero.
+	 */
+	uint16_t text[PNP_VM_STRING_MAX];
+};
+
+/**
+ * @brief An attack mode statement with its operands resolved.
+ *
+ * The machine does not interpret the identifiers: it hands over the values
+ * that the image holds.
+ */
+struct pnp_vm_attackmode {
+	/** The mode that the statement asks for. */
+	enum pnp_vm_mode mode;
+	/** The statement has a vendor id. */
+	bool has_vid;
+	/** The statement has a product id. */
+	bool has_pid;
+	/** The vendor id: the value of its operand, as the image holds it. */
+	uint16_t vid;
+	/** The product id, in the same way. */
+	uint16_t pid;
+	/** The manufacturer string. */
+	struct pnp_vm_string manufacturer;
+	/** The product string. */
+	struct pnp_vm_string product;
+	/** The serial number string. */
+	struct pnp_vm_string serial;
+};
+
+/** What a trace call reports. */
+enum pnp_vm_trace {
+	/** An instruction starts: @p at is its unit, @p value its first word. */
+	PNP_VM_TRACE_INSTRUCTION,
+	/**
+	 * A delay starts: @p at is the unit of its instruction, @p value its
+	 * length in milliseconds.
+	 */
+	PNP_VM_TRACE_DELAY,
+	/**
+	 * A keystroke starts: @p at is the unit of its instruction, @p value the
+	 * usage, with the modifiers in the high byte.
+	 */
+	PNP_VM_TRACE_STROKE,
+};
+
+/**
+ * @brief The port: what the machine asks of its caller.
+ *
+ * Every member may be NULL: the effect then does not happen, and a read of a
+ * reserved variable takes the value that the machine keeps; a read of a
+ * random value, which the machine does not keep, ends the payload with
+ * #PNP_VM_FAULT_UNSUPPORTED.
+ *
+ * The machine calls these functions only from inside pnp_vm_step(). A
+ * function of the port must not call pnp_vm_init() or pnp_vm_step() on the
+ * machine that called it. A pointer that a function receives is valid only
+ * during the call: a caller that needs the report or the statement later
+ * copies it.
+ */
+struct pnp_vm_port {
+	/**
+	 * @brief Send one keyboard report.
+	 *
+	 * Returns once the host has taken the report, or cannot take it. The
+	 * machine does not send a report again when the host could not take
+	 * it. Two reports in a row can be equal.
+	 */
+	void (*report)(void *ctx, const uint8_t report[PNP_VM_REPORT_SIZE]);
+	/** @brief Set the status LED. */
+	void (*led)(void *ctx, enum pnp_vm_led led);
+	/** @brief Take one value that the payload exfiltrates. */
+	void (*exfil)(void *ctx, uint16_t value);
+	/** @brief Carry out an attack mode statement. */
+	void (*attackmode)(void *ctx, const struct pnp_vm_attackmode *mode);
+	/**
+	 * @brief Supply the value of a reserved variable.
+	 *
+	 * Called for every read of a reserved variable by the payload. The
+	 * machine never changes a variable that a payload cannot write and that
+	 * is not random, such as the lock-key states or the current attack mode,
+	 * vendor id and product id: when this function gives no value, such a
+	 * variable reads its start value, zero.
+	 *
+	 * @retval true @p value holds the variable's value.
+	 * @retval false The machine uses the value it keeps. It keeps none for
+	 *               a random value, 0x42A8 and 0x42F3 to 0x42FF: there the
+	 *               payload ends with #PNP_VM_FAULT_UNSUPPORTED.
+	 */
+	bool (*reserved_get)(void *ctx, uint16_t id, uint16_t *value);
+	/**
+	 * @brief Learn that the payload wrote a reserved variable.
+	 *
+	 * Called after the machine has kept the value, also when the value is
+	 * the one that the variable had.
+	 */
+	void (*reserved_set)(void *ctx, uint16_t id, uint16_t value);
+	/** @brief Follow the execution, for tests and diagnosis. */
+	void (*trace)(void *ctx, enum pnp_vm_trace what, uint32_t at, uint32_t value);
+};
+
+/** One call frame. */
+struct pnp_vm_frame {
+	/** The unit to return to. */
+	uint16_t resume;
+	/** The id of the function's block. */
+	uint16_t id;
+};
+
+/**
+ * @brief The state of one machine.
+ *
+ * The caller provides the storage and reads no member: the functions below
+ * are the interface.
+ */
+struct pnp_vm {
+	/** @cond INTERNAL_HIDDEN */
+	const struct pnp_vm_port *port;
+	void *ctx;
+	uint8_t *image;
+	/* Number of units in the image. */
+	uint32_t units;
+	/* Number of registers in the pool. */
+	uint32_t registers;
+	/* First instruction. */
+	uint32_t start;
+	/* The next instruction. */
+	uint32_t pc;
+	/* When the present wait ends. */
+	int64_t deadline;
+	/* The earliest time of the next report that presses a key. */
+	int64_t next_press;
+	uint8_t state;
+	uint8_t fault;
+	/* The modifier flag. */
+	bool flag;
+	/* An operand of the present instruction reads a random value that nobody supplies. */
+	bool unsupported;
+	/* The hold table. */
+	uint8_t held_modifiers;
+	uint8_t held_keys[PNP_VM_REPORT_KEYS];
+	/*
+	 * The modifiers that the keystroke in progress added before its key: its
+	 * release lets them go after the key. 0 when they go together.
+	 */
+	uint8_t stroke_modifiers;
+	/* The call stack. */
+	uint16_t depth;
+	struct pnp_vm_frame frames[PNP_VM_CALL_DEPTH];
+	/* The values of the reserved variables. */
+	uint16_t reserved[PNP_VM_RESERVED_COUNT];
+	/** @endcond */
+};
+
+/**
+ * @brief Prepare a machine for an image.
+ *
+ * The image is used in place and is written to: the registers of a payload
+ * live in it. It must stay valid, and untouched by others, for as long as the
+ * machine is used, and so must the port. Nothing in the content of an image
+ * makes this call fail.
+ *
+ * @param vm The machine.
+ * @param port The port; may be NULL.
+ * @param ctx Passed to every function of @p port.
+ * @param image The image.
+ * @param size Its size in bytes.
+ *
+ * @retval 0 The machine is ready for its first step.
+ * @retval -EINVAL @p vm or @p image is NULL, or @p size is zero, odd or
+ *                 larger than #PNP_VM_IMAGE_MAX. A machine that was given
+ *                 holds no payload then: a step returns #PNP_VM_DONE, and
+ *                 the reserved variables have their start values.
+ */
+int pnp_vm_init(struct pnp_vm *vm, const struct pnp_vm_port *port, void *ctx, uint8_t *image,
+		size_t size);
+
+/**
+ * @brief Do the next piece of work.
+ *
+ * One step executes one instruction, or one half of a keystroke. A step
+ * before the end of a wait changes nothing. A late step counts from its own
+ * time: the machine does not catch up.
+ *
+ * A step sends at most two keyboard reports, one after the other. An
+ * instruction that presses a key together with modifiers that are not held
+ * yet sends two: the first adds the modifiers, the second the key as well.
+ * When it is a keystroke, its release sends two as well: the first without
+ * the key, the second without the modifiers that the keystroke added. A
+ * release or an up instruction that names a key and modifiers sends two in the
+ * same way: the key goes first, then the modifiers. Other modifiers that are
+ * held stay down throughout.
+ *
+ * The work of one step is bounded by the size of the image, not by a
+ * constant: a false block and the body of the button handler's definition
+ * are walked to their close, and an attack mode statement is read whole,
+ * within one step.
+ *
+ * @param vm The machine.
+ * @param now_ms The present time in milliseconds, from any origin, never
+ *               earlier than in the step before. A wait that would end
+ *               after INT64_MAX ends there.
+ *
+ * @return What the caller does next.
+ */
+enum pnp_vm_status pnp_vm_step(struct pnp_vm *vm, int64_t now_ms);
+
+/**
+ * @brief The time at which the present wait ends.
+ *
+ * Valid after a step returned #PNP_VM_WAITING.
+ *
+ * @param vm The machine.
+ *
+ * @return The time, on the scale of the times that the steps are given.
+ */
+int64_t pnp_vm_deadline(const struct pnp_vm *vm);
+
+/**
+ * @brief The reason why the payload ended early.
+ *
+ * @param vm The machine.
+ *
+ * @return The fault, or #PNP_VM_FAULT_NONE.
+ */
+enum pnp_vm_fault pnp_vm_fault(const struct pnp_vm *vm);
+
+/**
+ * @brief Whether the payload starts with its attack mode.
+ *
+ * Says whether the image's first instruction, the one at pnp_vm_start(), is
+ * an attack mode statement. A payload whose first instruction is any other
+ * runs as a keyboard from its start: after a successful pnp_vm_init(), when
+ * this function returns false, the caller presents the keyboard,
+ * #PNP_VM_MODE_HID, before the first step. When it returns true, the first
+ * step carries out the statement through the port, or ends the payload when
+ * the statement needs a random value that nobody supplies. A later attack
+ * mode statement changes the mode in either case.
+ *
+ * The answer belongs to the image: it does not change while the payload
+ * runs, a restart included. The function changes nothing and calls no
+ * function of the port.
+ *
+ * @param vm The machine.
+ *
+ * @retval true The first instruction is an attack mode statement.
+ * @retval false The first instruction is another one, or an attack mode
+ *               statement that runs past the end of the image, which ends
+ *               the payload at its first step; or the machine holds no
+ *               payload: its image was refused, or no instruction was found
+ *               in it.
+ */
+bool pnp_vm_mode_first(const struct pnp_vm *vm);
+
+/**
+ * @brief The value that the machine keeps for a reserved variable.
+ *
+ * @param vm The machine.
+ * @param id The variable's id.
+ *
+ * @return The kept value; 0 for a random value, of which the machine keeps
+ *         none, and for an id that is not a reserved variable.
+ */
+uint16_t pnp_vm_reserved(const struct pnp_vm *vm, uint16_t id);
+
+/**
+ * @brief The unit of the first instruction.
+ *
+ * @param vm The machine.
+ *
+ * @return The unit after the register pool; 0 for an image without a pool,
+ *         and for one whose pool has no closing bracket.
+ */
+uint32_t pnp_vm_start(const struct pnp_vm *vm);
+
+/**
+ * @brief The number of units of the instruction that starts at a unit.
+ *
+ * Together with pnp_vm_start() it frames an image without running it.
+ *
+ * @param vm The machine.
+ * @param at The unit.
+ *
+ * @return The number of units, or 0 when the instruction runs past the end
+ *         of the image or @p at is no unit of the image.
+ */
+uint32_t pnp_vm_width(const struct pnp_vm *vm, uint32_t at);
+
+/** @} */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* PLUGNPWN_VM_H_ */

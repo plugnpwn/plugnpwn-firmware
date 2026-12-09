@@ -107,6 +107,8 @@ void vm_slot_write(struct pnp_vm *vm, uint32_t at, uint16_t value);
 
 /* vm_kbd.c */
 void vm_kbd_report(struct pnp_vm *vm, uint8_t usage, uint8_t modifiers);
+void vm_kbd_hold(struct pnp_vm *vm, uint8_t usage, uint8_t modifiers);
+void vm_kbd_let_go(struct pnp_vm *vm, uint8_t usage, uint8_t modifiers);
 void vm_kbd_reset(struct pnp_vm *vm);
 
 #endif /* PLUGNPWN_LIB_VM_VM_PRIV_H_ */

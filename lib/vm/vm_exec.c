@@ -154,6 +154,10 @@ static bool vm_presses(const struct pnp_vm *vm, uint32_t at, enum vm_kind kind)
 	case VM_KEY:
 	case VM_INJECT:
 	case VM_INJECT_VAR:
+	case VM_HOLD:
+	case VM_KEY_DOWN:
+	case VM_MOD_DOWN:
+	case VM_MOD_KEY_DOWN:
 		return true;
 	case VM_SHORT:
 		return vm_short_is_stroke(vm, at);
@@ -208,6 +212,44 @@ static enum pnp_vm_status vm_delay(struct pnp_vm *vm, int64_t now, uint32_t at, 
 	vm->deadline = vm_after(now, (int64_t)ms);
 
 	return PNP_VM_WAITING;
+}
+
+/*
+ * Adds a key and modifiers to the hold table and tells the host. A key that
+ * comes with modifiers that are not held yet goes down after them.
+ */
+static void vm_table_hold(struct pnp_vm *vm, uint8_t usage, uint8_t modifiers)
+{
+	vm->flag = false;
+
+	if (usage != 0U && (modifiers & (uint8_t)~vm->held_modifiers) != 0U) {
+		/* The modifiers first, in a report of their own. */
+		vm_kbd_hold(vm, 0U, modifiers);
+		vm_kbd_report(vm, 0U, 0U);
+	}
+
+	vm_kbd_hold(vm, usage, modifiers);
+	vm_kbd_report(vm, 0U, 0U);
+}
+
+/*
+ * Takes a key and modifiers out of the hold table and tells the host. A key
+ * that goes with modifiers goes up before them. The gap before the next press
+ * starts also when nothing was held.
+ */
+static void vm_table_let_go(struct pnp_vm *vm, int64_t now, uint8_t usage, uint8_t modifiers)
+{
+	vm->flag = false;
+
+	if (usage != 0U && modifiers != 0U) {
+		/* The key first, in a report of its own. */
+		vm_kbd_let_go(vm, usage, 0U);
+		vm_kbd_report(vm, 0U, 0U);
+	}
+
+	vm_kbd_let_go(vm, usage, modifiers);
+	vm_kbd_report(vm, 0U, 0U);
+	vm->next_press = vm_after(now, PNP_VM_KEY_GAP_MS);
 }
 
 static enum pnp_vm_status vm_execute(struct pnp_vm *vm, int64_t now)
@@ -265,6 +307,31 @@ static enum pnp_vm_status vm_execute(struct pnp_vm *vm, int64_t now)
 		}
 
 		return vm_stroke(vm, now, at, (uint8_t)value, (uint8_t)(value >> 8));
+	case VM_HOLD:
+	case VM_MOD_KEY_DOWN:
+		vm_table_hold(vm, vm_first(vm, at + 1U), vm_second(vm, at + 1U));
+		return PNP_VM_RUNNING;
+	case VM_RELEASE:
+	case VM_MOD_KEY_UP:
+		vm_table_let_go(vm, now, vm_first(vm, at + 1U), vm_second(vm, at + 1U));
+		return PNP_VM_RUNNING;
+	case VM_KEY_DOWN:
+		vm_table_hold(vm, vm_first(vm, at + 1U), 0U);
+		return PNP_VM_RUNNING;
+	case VM_KEY_UP:
+		vm_table_let_go(vm, now, vm_first(vm, at + 1U), 0U);
+		return PNP_VM_RUNNING;
+	case VM_MOD_DOWN:
+		vm_table_hold(vm, 0U, vm_second(vm, at + 1U));
+		return PNP_VM_RUNNING;
+	case VM_MOD_UP:
+		vm_table_let_go(vm, now, 0U, vm_second(vm, at + 1U));
+		return PNP_VM_RUNNING;
+	case VM_RESET:
+		vm->flag = false;
+		vm_kbd_reset(vm);
+		vm->next_press = vm_after(now, PNP_VM_KEY_GAP_MS);
+		return PNP_VM_RUNNING;
 	case VM_ASSIGN:
 		value = vm_slot_read(vm, at + 2U);
 		if (width == 5U) {

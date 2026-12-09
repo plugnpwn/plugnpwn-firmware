@@ -237,6 +237,7 @@
   {
    "name": "keyboard/unsupported",
    "what": "A payload that cannot go on resets the keyboard.",
+   "ruling": "R17",
    "image": "0400 eaea 0500",
    "expect": {
     "end": "done unsupported",

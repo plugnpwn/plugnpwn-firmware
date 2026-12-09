@@ -50,6 +50,45 @@ void vm_kbd_report(struct pnp_vm *vm, uint8_t usage, uint8_t modifiers)
 	}
 }
 
+/* Adds a key and modifiers to the hold table. A seventh key is dropped. */
+void vm_kbd_hold(struct pnp_vm *vm, uint8_t usage, uint8_t modifiers)
+{
+	vm->held_modifiers |= modifiers;
+
+	if (usage == 0U || vm_kbd_holds(vm, usage)) {
+		return;
+	}
+
+	for (size_t i = 0U; i < PNP_VM_REPORT_KEYS; i++) {
+		if (vm->held_keys[i] == 0U) {
+			vm->held_keys[i] = usage;
+			break;
+		}
+	}
+}
+
+/* Takes a key and modifiers out of the hold table. */
+void vm_kbd_let_go(struct pnp_vm *vm, uint8_t usage, uint8_t modifiers)
+{
+	size_t kept = 0U;
+
+	vm->held_modifiers &= (uint8_t)~modifiers;
+
+	if (usage == 0U) {
+		return;
+	}
+
+	for (size_t i = 0U; i < PNP_VM_REPORT_KEYS; i++) {
+		uint8_t held = vm->held_keys[i];
+
+		vm->held_keys[i] = 0U;
+		if (held != 0U && held != usage) {
+			vm->held_keys[kept] = held;
+			kept++;
+		}
+	}
+}
+
 /* Empties the hold table and tells the host that no key is down. */
 void vm_kbd_reset(struct pnp_vm *vm)
 {

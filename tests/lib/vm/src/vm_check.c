@@ -1118,7 +1118,8 @@ static bool vm_check_gap_ends(char message[VM_CHECK_MESSAGE_SIZE], struct pnp_vm
 
 /*
  * At the last time that can be told a wait ends there, and the payload goes
- * on. A gap that would end after the last time ends at it.
+ * on. A gap that would end after the last time ends at it, whatever lets the
+ * key go before it.
  */
 static bool vm_check_clock(char message[VM_CHECK_MESSAGE_SIZE])
 {
@@ -1126,8 +1127,10 @@ static bool vm_check_clock(char message[VM_CHECK_MESSAGE_SIZE])
 	struct vm_check_counter counter = {0};
 	/* A keystroke, a delay of 20 ms, a keystroke. */
 	uint8_t image[6] = {0x04, 0x00, 0x00, 0x14, 0x05, 0x00};
-	/* A keystroke after a keystroke. */
+	/* A keystroke after each of these: a keystroke, a hold and its release, the reset. */
 	uint8_t stroke[4] = {0x04, 0x00, 0x05, 0x00};
+	uint8_t hold[10] = {0xFF, 0xF8, 0x06, 0x00, 0xEE, 0xE8, 0x06, 0x00, 0x05, 0x00};
+	uint8_t reset[4] = {0x04, 0xED, 0x05, 0x00};
 	const int64_t last = INT64_MAX;
 
 	return vm_check_expect(message,
@@ -1156,7 +1159,11 @@ static bool vm_check_clock(char message[VM_CHECK_MESSAGE_SIZE])
 				       pnp_vm_fault(vm) == PNP_VM_FAULT_NONE,
 			       "a payload does not end at the last time") &&
 	       vm_check_gap_ends(message, vm, stroke, sizeof(stroke), last - 1 - PNP_VM_KEY_DOWN_MS,
-				 2, "the gap after a keystroke does not end at the last time");
+				 2, "the gap after a keystroke does not end at the last time") &&
+	       vm_check_gap_ends(message, vm, hold, sizeof(hold), last - 1, 2,
+				 "the gap after a release does not end at the last time") &&
+	       vm_check_gap_ends(message, vm, reset, sizeof(reset), last - 1, 1,
+				 "the gap after the reset does not end at the last time");
 }
 
 /*

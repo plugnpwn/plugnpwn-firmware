@@ -19,10 +19,10 @@ Early development: there is no release, and nothing in this repository has run o
 device yet.
 
 The repository was started from Zephyr's [example application][example-application]. It
-still holds that template's example application, board and drivers, and the application is
-what the build command below builds. The project's own board and code will replace them
-step by step, and at each step this section will say what works and whether it ran on the
-device or only in emulation.
+still holds that template's example application and drivers, and the application is what
+the build command below builds. The project's own code will replace them step by step, and
+at each step this section will say what works and whether it ran on the device or only in
+emulation.
 
 So far the repository has the board definition of the device, `plugnpwn/rp2350a/m33_0`
 (see [its page](boards/plugnpwn/plugnpwn/README.md)). The example application builds for
@@ -61,11 +61,11 @@ west packages pip --install
 west sdk install -t arm-zephyr-eabi
 ```
 
-Then build the application, here for the template's example board:
+Then build the application for the device's board:
 
 ```sh
 cd plugnpwn-firmware
-west build -b custom_plank -d build/custom_plank app
+west build -b plugnpwn/rp2350a/m33_0 -d build/plugnpwn app
 ```
 
 ## Testing

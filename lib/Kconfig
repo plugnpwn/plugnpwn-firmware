@@ -6,6 +6,7 @@ menu "Libraries"
 
 rsource "card/Kconfig"
 rsource "status_led/Kconfig"
+rsource "usb_early/Kconfig"
 rsource "vm/Kconfig"
 
 endmenu

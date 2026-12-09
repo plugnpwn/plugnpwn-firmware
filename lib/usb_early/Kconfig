@@ -1,0 +1,20 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+config PNP_USB_EARLY
+	bool "Connect to the host before the device stack starts"
+	depends on USB_DEVICE_STACK_NEXT
+	depends on !CDC_ACM_SERIAL_INITIALIZE_AT_BOOT
+	depends on !LTO
+	depends on !SMP
+	help
+	  A library that connects the USB device controller to the host
+	  before the device stack is initialised and keeps the host's request
+	  unanswered until the stack starts. usbd_enable() then takes the
+	  connected controller over and answers the request. The library
+	  intercepts udc_init(), udc_enable() and udc_shutdown() at link time.
+
+	  The ready-made CDC ACM device starts the stack at boot, before an
+	  early connect could come. With link-time optimisation a call may be
+	  resolved without the interception. The hand-over relies on
+	  k_sched_lock() and irq_lock(), and neither holds across cores.

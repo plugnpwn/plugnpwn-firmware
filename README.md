@@ -50,6 +50,12 @@ that a payload sets, under ranked indications with blink patterns, and it never 
 both colours at once. It has run only in emulation, in QEMU. It builds for the device's
 board but has not run there, and the application does not use it yet.
 
+A library under `lib/usb_early/` connects the device to the USB host before the USB device
+stack is initialised. It keeps the host's request unanswered until the stack takes the
+controller over and answers it. It has run only in emulation, in QEMU on Zephyr's virtual
+USB controllers. It builds for the device's board but has not run there, and the
+application does not use it yet.
+
 ## Building
 
 This is a [west][west] manifest repository: west creates a workspace around it and
@@ -106,7 +112,7 @@ pull request.
 | `bringup/` | Bring-up images: small applications for the first power-up of a board |
 | `boards/` | Board definitions |
 | `drivers/`, `dts/bindings/` | Drivers and their devicetree bindings |
-| `lib/` | Libraries: the PnP Script virtual machine, the card read and the status LED |
+| `lib/` | Libraries: the PnP Script virtual machine, the card read, the status LED and the early connect of the USB device |
 | `include/plugnpwn/` | Public headers of the board and the libraries |
 | `tests/` | Test suites, the test vectors and the host test program |
 | `scripts/` | Host tools |

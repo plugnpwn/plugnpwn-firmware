@@ -1,0 +1,20 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+config PNP_USB_KEYBOARD
+	bool "USB keyboard with an identity set at run time"
+	depends on USB_DEVICE_STACK_NEXT
+	depends on USBD_HID_SUPPORT
+	depends on !CDC_ACM_SERIAL_INITIALIZE_AT_BOOT
+	help
+	  A USB HID boot keyboard on the device stack, on the controller
+	  zephyr_udc0 at full speed. Its vendor and product ids and its
+	  manufacturer, product and serial number strings are set each time it
+	  is presented to the host, and it can be removed and presented again
+	  without a shutdown of the stack. It sends 8-byte reports with key
+	  usages up to 0xE7 and keeps the LED byte that the host sets.
+
+	  The library defines the device context on zephyr_udc0, so the
+	  ready-made CDC ACM device, which starts a context of its own there at
+	  boot, cannot be enabled with it. The image declares the keyboard's
+	  interface as its only enabled zephyr,hid-device node.

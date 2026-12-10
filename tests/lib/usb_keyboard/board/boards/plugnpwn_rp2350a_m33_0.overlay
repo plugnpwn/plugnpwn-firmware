@@ -1,0 +1,16 @@
+/*
+ * Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* The keyboard's HID interface, on the board's USB device controller. */
+/ {
+	keyboard: keyboard {
+		compatible = "zephyr,hid-device";
+		protocol-code = "keyboard";
+		in-report-size = <8>;
+		in-polling-period-us = <1000>;
+		out-report-size = <8>;
+		out-polling-period-us = <1000>;
+	};
+};

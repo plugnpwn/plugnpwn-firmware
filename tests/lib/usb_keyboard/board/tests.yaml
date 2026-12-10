@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+tests:
+  lib.usb_keyboard.board:
+    # The library linked against the board's controller driver. The behaviour
+    # needs a host on the port: the suite in the directory above runs it on
+    # the virtual controllers.
+    build_only: true
+    tags:
+      - usb
+    platform_allow:
+      - plugnpwn/rp2350a/m33_0
+    integration_platforms:
+      - plugnpwn/rp2350a/m33_0

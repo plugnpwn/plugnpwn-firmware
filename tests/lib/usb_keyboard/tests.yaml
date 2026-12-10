@@ -1,0 +1,13 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+tests:
+  # The test is the host, through the host controller interface, on Zephyr's
+  # virtual controller pair.
+  lib.usb_keyboard:
+    tags:
+      - usb
+    platform_allow:
+      - qemu_cortex_m3
+    integration_platforms:
+      - qemu_cortex_m3

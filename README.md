@@ -56,6 +56,12 @@ request stays unanswered until the stack takes the controller over and answers i
 run only in emulation, in QEMU on Zephyr's virtual USB controllers. It builds for the
 device's board but has not run there, and the application does not use it yet.
 
+A library under `lib/usb_keyboard/` presents the device to the USB host as a keyboard. Its
+vendor and product ids and its strings are set each time it is presented, and it can be
+removed and presented again with another identity without a restart of the USB device
+stack. It has run only in emulation, in QEMU on Zephyr's virtual USB controllers. It builds
+for the device's board but has not run there, and the application does not use it yet.
+
 ## Building
 
 This is a [west][west] manifest repository: west creates a workspace around it and
@@ -112,7 +118,7 @@ pull request.
 | `bringup/` | Bring-up images: small applications for the first power-up of a board |
 | `boards/` | Board definitions |
 | `drivers/`, `dts/bindings/` | Drivers and their devicetree bindings |
-| `lib/` | Libraries: the PnP Script virtual machine, the card read, the status LED and the early connect of the USB device |
+| `lib/` | Libraries: the PnP Script virtual machine, the card read, the status LED, the early connect of the USB device and the USB keyboard |
 | `include/plugnpwn/` | Public headers of the board and the libraries |
 | `tests/` | Test suites, the test vectors and the host test program |
 | `scripts/` | Host tools |

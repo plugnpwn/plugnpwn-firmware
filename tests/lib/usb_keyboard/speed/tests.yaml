@@ -1,0 +1,18 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+common:
+  tags:
+    - usb
+  platform_allow:
+    - qemu_cortex_m3
+  integration_platforms:
+    - qemu_cortex_m3
+tests:
+  # The default options: the device stack supports high speed.
+  lib.usb_keyboard.speed.high: {}
+  # The device stack built for full speed only, on the same high-speed controller.
+  lib.usb_keyboard.speed.full:
+    extra_configs:
+      - CONFIG_UDC_DRIVER_HIGH_SPEED_SUPPORT_ENABLED=n
+      - CONFIG_USBD_MAX_SPEED_FULL=y

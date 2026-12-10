@@ -18,15 +18,15 @@ The firmware is built on the [Zephyr RTOS][zephyr].
 Early development: there is no release, and nothing in this repository has run on the
 device yet.
 
-The repository was started from Zephyr's [example application][example-application]. It
-still holds that template's example application and drivers, and the application is what
-the build command below builds. The project's own code will replace them step by step, and
-at each step this section will say what works and whether it ran on the device or only in
+The repository was started from Zephyr's [example application][example-application], whose
+example code it no longer holds. The application is what the build command below builds;
+for now it only starts and returns. The project's own code will fill it step by step, and at
+each step this section will say what works and whether it ran on the device or only in
 emulation.
 
 So far the repository has the board definition of the device, `plugnpwn/rp2350a/m33_0`
-(see [its page](boards/plugnpwn/plugnpwn/README.md)). The example application builds for
-it; it has not run on the device.
+(see [its page](boards/plugnpwn/plugnpwn/README.md)). The application builds for it; it has
+not run on the device.
 
 It also has bring-up images, small applications for the first power-up of the board, under
 `bringup/` (see [their page](bringup/README.md)). They build; none has run on the device.
@@ -102,12 +102,12 @@ pull request.
 |---|---|
 | `west.yml` | The manifest: the Zephyr revision and the modules the firmware needs |
 | `zephyr/module.yml` | Makes the repository a Zephyr module, so that Zephyr finds its boards, bindings and drivers |
-| `app/` | The application, still the template's example |
+| `app/` | The application, which only starts for now |
 | `bringup/` | Bring-up images: small applications for the first power-up of a board |
 | `boards/` | Board definitions |
 | `drivers/`, `dts/bindings/` | Drivers and their devicetree bindings |
 | `lib/` | Libraries: the PnP Script virtual machine, the card read and the status LED |
-| `include/plugnpwn/` | Public headers of the board, drivers and libraries |
+| `include/plugnpwn/` | Public headers of the board and the libraries |
 | `tests/` | Test suites, the test vectors and the host test program |
 | `scripts/` | Host tools |
 

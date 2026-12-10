@@ -40,6 +40,11 @@ RP2350's PIO and DMA, under `drivers/sdhc/`. Its bus formats and its request log
 tested in emulation, against a model of a card. The board describes the device's microSD
 socket with it. The driver builds; it has not run on the device.
 
+A library under `lib/card/` reads one file whole from the FAT volume of the microSD card.
+It mounts the volume read-only, and it never formats the card or writes to it. It has run
+only in emulation, in QEMU against a disk in RAM. It builds for the device's board but has
+not run there, and the application does not use it yet.
+
 ## Building
 
 This is a [west][west] manifest repository: west creates a workspace around it and
@@ -96,7 +101,7 @@ pull request.
 | `bringup/` | Bring-up images: small applications for the first power-up of a board |
 | `boards/` | Board definitions |
 | `drivers/`, `dts/bindings/` | Drivers and their devicetree bindings |
-| `lib/` | Libraries: the PnP Script virtual machine |
+| `lib/` | Libraries: the PnP Script virtual machine and the card read |
 | `include/plugnpwn/` | Public headers of the board, drivers and libraries |
 | `tests/` | Test suites, the test vectors and the host test program |
 | `scripts/` | Host tools |

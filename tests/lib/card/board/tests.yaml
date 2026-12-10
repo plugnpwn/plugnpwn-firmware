@@ -1,0 +1,13 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+tests:
+  # The library on the board's SD disk, built against its SD host and disk drivers.
+  lib.card.board:
+    build_only: true
+    tags:
+      - card
+    platform_allow:
+      - plugnpwn/rp2350a/m33_0
+    integration_platforms:
+      - plugnpwn/rp2350a/m33_0

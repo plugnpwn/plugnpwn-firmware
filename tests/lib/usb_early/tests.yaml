@@ -1,0 +1,17 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+common:
+  tags:
+    - usb
+  platform_allow:
+    - qemu_cortex_m3
+  integration_platforms:
+    - qemu_cortex_m3
+tests:
+  # Zephyr's host stack is the host: cases A and B.
+  lib.usb_early.host_stack: {}
+  # The test is the host, through the host controller interface: cases C to J.
+  lib.usb_early.uhc:
+    extra_configs:
+      - CONFIG_USB_HOST_STACK=n

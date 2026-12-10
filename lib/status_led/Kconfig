@@ -1,0 +1,26 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+config PNP_STATUS_LED
+	bool "Status LED"
+	depends on MULTITHREADING && SYS_CLOCK_EXISTS
+	help
+	  The renderer of one LED with a red and a green half, never both lit
+	  at once. It shows the blink pattern of the highest-ranked category
+	  that is active and not hidden by its gate, or else the colour that
+	  the user set, and drives the two halves through functions that the
+	  caller supplies. It refreshes the LED from a kernel timer and the
+	  system work queue. With CONFIG_LED it also provides an output that
+	  drives two LEDs of the LED API.
+
+if PNP_STATUS_LED
+
+config PNP_STATUS_LED_MAX_CATEGORIES
+	int "Largest number of categories of one LED"
+	default 8
+	range 1 16
+	help
+	  How many categories the table that a caller gives at initialisation
+	  may hold. Each category takes 16 bytes of the LED's state.
+
+endif # PNP_STATUS_LED

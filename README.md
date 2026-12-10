@@ -45,6 +45,11 @@ It mounts the volume read-only, and it never formats the card or writes to it. I
 only in emulation, in QEMU against a disk in RAM. It builds for the device's board but has
 not run there, and the application does not use it yet.
 
+A library under `lib/status_led/` drives the device's two-colour LED. It shows the colour
+that a payload sets, under ranked indications with blink patterns, and it never lights
+both colours at once. It has run only in emulation, in QEMU. It builds for the device's
+board but has not run there, and the application does not use it yet.
+
 ## Building
 
 This is a [west][west] manifest repository: west creates a workspace around it and
@@ -101,7 +106,7 @@ pull request.
 | `bringup/` | Bring-up images: small applications for the first power-up of a board |
 | `boards/` | Board definitions |
 | `drivers/`, `dts/bindings/` | Drivers and their devicetree bindings |
-| `lib/` | Libraries: the PnP Script virtual machine and the card read |
+| `lib/` | Libraries: the PnP Script virtual machine, the card read and the status LED |
 | `include/plugnpwn/` | Public headers of the board, drivers and libraries |
 | `tests/` | Test suites, the test vectors and the host test program |
 | `scripts/` | Host tools |

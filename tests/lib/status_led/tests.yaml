@@ -1,0 +1,21 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+common:
+  tags:
+    - status_led
+  integration_platforms:
+    - qemu_cortex_m3
+tests:
+  lib.status_led: {}
+  # The output over the LED API as well, on two GPIO LEDs of an emulated controller.
+  lib.status_led.leds:
+    extra_configs:
+      - CONFIG_GPIO=y
+      - CONFIG_LED=y
+    extra_dtc_overlay_files:
+      - leds.overlay
+  # The most categories that the option allows.
+  lib.status_led.most_categories:
+    extra_configs:
+      - CONFIG_PNP_STATUS_LED_MAX_CATEGORIES=16

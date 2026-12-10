@@ -4,17 +4,36 @@
 config PNP_USB_EARLY
 	bool "Connect to the host before the device stack starts"
 	depends on USB_DEVICE_STACK_NEXT
+	depends on UDC_RPI_PICO || UDC_VIRTUAL
 	depends on !CDC_ACM_SERIAL_INITIALIZE_AT_BOOT
 	depends on !LTO
 	depends on !SMP
 	help
 	  A library that connects the USB device controller to the host
-	  before the device stack is initialised and keeps the host's request
-	  unanswered until the stack starts. usbd_enable() then takes the
-	  connected controller over and answers the request. The library
-	  intercepts udc_init(), udc_enable() and udc_shutdown() at link time.
+	  before the device stack is initialised. Until then, it completes
+	  the host's Set Address itself and keeps any other request
+	  unanswered. usbd_enable() then takes the connected controller over
+	  and answers the request. The library intercepts udc_init(),
+	  udc_enable(), udc_shutdown(), udc_setup_received() and usbd_enable()
+	  at link time.
 
 	  The ready-made CDC ACM device starts the stack at boot, before an
 	  early connect could come. With link-time optimisation a call may be
-	  resolved without the interception. The hand-over relies on
-	  k_sched_lock() and irq_lock(), and neither holds across cores.
+	  resolved without the interception. The hand-over and the early Set
+	  Address rely on k_sched_lock() and irq_lock(), and neither holds
+	  across cores.
+
+	  The library serves the RP2350's controller and Zephyr's virtual
+	  one: it relies on how their two drivers report a bus reset and on
+	  their threads.
+
+	  The library completes Set Address on the controller driver's
+	  thread, so it raises the default stack size of that thread for the
+	  RP2350's controller driver and for the virtual one.
+
+# The early Set Address allocates, queues and frees buffers on the driver's thread.
+configdefault UDC_RPI_PICO_STACK_SIZE
+	default 1024 if PNP_USB_EARLY
+
+configdefault UDC_VIRTUAL_STACK_SIZE
+	default 1024 if PNP_USB_EARLY

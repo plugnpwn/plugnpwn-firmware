@@ -10,6 +10,14 @@
 
 #include "test_device.h"
 
+/* The library raises the default stack of the controller driver's thread. */
+#ifdef CONFIG_UDC_VIRTUAL
+BUILD_ASSERT(CONFIG_UDC_VIRTUAL_STACK_SIZE >= 1024, "the driver thread's stack is too small");
+#endif
+#ifdef CONFIG_UDC_RPI_PICO
+BUILD_ASSERT(CONFIG_UDC_RPI_PICO_STACK_SIZE >= 1024, "the driver thread's stack is too small");
+#endif
+
 /* The one instance of the loopback class, by the name the class gives it. */
 #define LOOPBACK_INSTANCE "loopback_0"
 

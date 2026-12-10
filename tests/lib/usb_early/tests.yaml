@@ -11,7 +11,7 @@ common:
 tests:
   # Zephyr's host stack is the host: cases A and B.
   lib.usb_early.host_stack: {}
-  # The test is the host, through the host controller interface: cases C and D.
+  # The test is the host, through the host controller interface: cases C to J.
   lib.usb_early.uhc:
     extra_configs:
       - CONFIG_USB_HOST_STACK=n

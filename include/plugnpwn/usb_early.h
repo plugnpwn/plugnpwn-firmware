@@ -9,16 +9,22 @@
  *
  * The library connects the USB device controller to the host before the
  * device stack is initialised, so that the device is on the bus while the
- * firmware does slow work. Until the stack starts, the controller keeps the
- * host's latest request unanswered. The stack is then initialised and enabled
- * as usual: usbd_enable() takes the connected controller over and answers the
- * request that was kept.
+ * firmware does slow work. Until usbd_init(), and again after a
+ * usbd_shutdown() that gives the controller back, the library completes the
+ * host's Set Address itself. The controller keeps any other request of the
+ * host, and a Set Address that comes between usbd_init() and usbd_enable(),
+ * unanswered for the stack, so usbd_enable() should follow usbd_init()
+ * closely. The stack is then initialised and enabled as usual: usbd_enable()
+ * takes the connected controller over, at the address that the host gave, and
+ * answers the request that was kept.
  *
- * The library intercepts udc_init(), udc_enable() and udc_shutdown() at link
- * time, and only for the controller given to pnp_usb_early_connect(). It
- * serves one controller and one context of the device stack, on one core, and
- * its functions are called from thread context. It accepts controllers
- * without high speed and without VBUS detection.
+ * The library intercepts udc_init(), udc_enable(), udc_shutdown(),
+ * udc_setup_received() and usbd_enable() at link time, and acts only for the
+ * controller given to pnp_usb_early_connect(). It serves one controller and
+ * one context of the device stack, on one core, and its functions are called
+ * from thread context. That controller is the RP2350's or Zephyr's virtual
+ * controller, and pnp_usb_early_connect() refuses a controller with high speed
+ * or VBUS detection.
  *
  * Available with CONFIG_PNP_USB_EARLY.
  */
@@ -63,7 +69,7 @@ struct pnp_usb_early_status {
 	uint32_t resumes;
 	/** VBUS events while the library received the controller's events. */
 	uint32_t vbus_events;
-	/** Error events, and buffers that the library failed to free. */
+	/** Error events, and calls of the library to the controller layer that failed. */
 	uint32_t errors;
 	/** Start-of-frame events; only with CONFIG_UDC_ENABLE_SOF. */
 	uint32_t sofs;
@@ -92,6 +98,20 @@ struct pnp_usb_early_status {
 	bool kept;
 	/** The kept request, when it is valid; zeros otherwise. */
 	uint8_t kept_setup[8];
+
+	/**
+	 * Uptime in ms when the kept request arrived. 0 when no request is kept,
+	 * and in OFF, where the library does not see requests arrive.
+	 */
+	uint32_t kept_ms;
+	/** The address that the host gave in the early phase; 0 if none, or after a reset. */
+	uint8_t early_address;
+	/** The early address at the latest hand-over; 0 if it had none. */
+	uint8_t handed_address;
+	/** Set Address requests whose address the library applied in the early phase. */
+	uint32_t early_set_addresses;
+	/** The library's own buffers, allocated and not yet freed. */
+	uint32_t buffers_in_use;
 };
 
 /**

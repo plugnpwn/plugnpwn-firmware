@@ -4,14 +4,16 @@
  */
 
 /*
- * The linker sends the calls of udc_init(), udc_enable() and udc_shutdown()
- * made in other object files to the __wrap_ functions below; the functions of
- * the controller layer stay reachable as __real_udc_init(), __real_udc_enable()
- * and __real_udc_shutdown(). Calls for any controller but the one given to
- * pnp_usb_early_connect(), and every call in OFF, go to the controller layer.
+ * The linker sends the calls of udc_init(), udc_enable(), udc_shutdown(),
+ * udc_setup_received() and usbd_enable() made in other object files to the
+ * __wrap_ functions below; the original functions stay reachable as
+ * __real_udc_init() and so on. Calls for any controller but the one given to
+ * pnp_usb_early_connect(), and every call in OFF, go to the controller layer;
+ * the wrap of usbd_enable() always calls the stack's function.
  *
- * The state changes only under the controller's lock; the event handler
- * changes nothing but counters, with atomic operations.
+ * The state changes only under the controller's lock. The event handler
+ * changes counters and the early address with atomic operations, and in
+ * thread context it completes the library's own Set Address.
  */
 
 #include <errno.h>
@@ -25,13 +27,28 @@
 #include <zephyr/kernel.h>
 #include <zephyr/net_buf.h>
 #include <zephyr/sys/atomic.h>
+#include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
+#include <zephyr/usb/usb_ch9.h>
+#include <zephyr/usb/usbd.h>
 
 #include <plugnpwn/usb_early.h>
+
+/* The drivers' own header of the controller layer: it declares udc_setup_received(). */
+#include <udc_common.h>
 
 BUILD_ASSERT(SIZEOF_FIELD(struct pnp_usb_early_status, kept_setup) ==
 		     SIZEOF_FIELD(struct udc_data, setup),
 	     "the kept request does not fit the status");
+
+BUILD_ASSERT(sizeof(struct usb_setup_packet) == SIZEOF_FIELD(struct udc_data, setup),
+	     "the kept request is not a SETUP packet");
+
+/* The highest address that Set Address can give. */
+#define EARLY_ADDRESS_MAX 127U
+
+/* How long the hand-over waits for a status stage of the library that is still queued. */
+#define EARLY_STATUS_WAIT K_MSEC(50)
 
 /* The functions of the controller layer, under the names that the linker gives them. */
 int __real_udc_init(const struct device *dev, udc_event_cb_t event_cb, const void *const event_ctx);
@@ -51,6 +68,24 @@ BUILD_ASSERT(SAME_TYPE(udc_init, __wrap_udc_init) && SAME_TYPE(udc_init, __real_
 		     SAME_TYPE(udc_shutdown, __real_udc_shutdown),
 	     "the wraps no longer match the controller layer");
 
+/* The function through which the drivers pass every SETUP. */
+void __real_udc_setup_received(const struct device *dev, const void *const setup);
+void __wrap_udc_setup_received(const struct device *dev, const void *const setup);
+
+BUILD_ASSERT(SAME_TYPE(udc_setup_received, __wrap_udc_setup_received) &&
+		     SAME_TYPE(udc_setup_received, __real_udc_setup_received),
+	     "the wrap no longer matches the controller layer");
+
+int __real_usbd_enable(struct usbd_context *uds_ctx);
+int __wrap_usbd_enable(struct usbd_context *uds_ctx);
+
+BUILD_ASSERT(SAME_TYPE(usbd_enable, __wrap_usbd_enable) &&
+		     SAME_TYPE(usbd_enable, __real_usbd_enable),
+	     "the wrap no longer matches the device stack");
+
+/* Given by the handler when the library's status stage comes back; the hand-over waits on it. */
+static K_SEM_DEFINE(early_status_done, 0, 1);
+
 struct usb_early {
 	/* The controller of the latest early connect; NULL before the first one. */
 	const struct device *dev;
@@ -58,6 +93,28 @@ struct usb_early {
 	/* What the stack's udc_init() gave in EARLY, for the hand-over. */
 	udc_event_cb_t stack_cb;
 	const void *stack_ctx;
+	/*
+	 * The library's Set Address, written under the controller's lock. The
+	 * handler knows the two buffers by these pointers: the SETUP buffer
+	 * until the controller layer returns it, which happens at once, and the
+	 * status buffer while it is queued, that is while a Set Address is in
+	 * progress.
+	 */
+	struct net_buf *setup_buf;
+	struct net_buf *status_buf;
+	uint8_t address;
+	/* The reset generation when the Set Address was taken. */
+	atomic_val_t address_gen;
+	/* The hand-over's note for the wrap of usbd_enable(). */
+	const void *handed_ctx;
+	uint8_t handed_address;
+	/* Grows with every reset: a Set Address that a reset overtakes sets no address. */
+	atomic_t reset_gen;
+	/* Fields of struct pnp_usb_early_status, written by the handler or the SETUP wrap. */
+	atomic_t early_address;
+	atomic_t kept_ms;
+	atomic_t early_set_addresses;
+	atomic_t buffers_in_use;
 	/* The counters of struct pnp_usb_early_status. */
 	atomic_t resets;
 	atomic_t suspends;
@@ -106,9 +163,42 @@ static void early_count_reset(void)
 }
 
 /*
- * A finished transfer while the library receives the controller's events.
- * The library queues no buffer, so this one is not its own: count it and
- * free it. Called in thread context.
+ * After a reset the host addresses the device at 0. The new generation keeps
+ * a Set Address in progress from setting its address. Its status stage stays
+ * queued: the host's next SETUP returns it, and freeing it here would free it
+ * twice.
+ */
+static void early_reset_address(const struct device *dev)
+{
+	int ret;
+
+	(void)atomic_inc(&early.reset_gen);
+	(void)atomic_clear(&early.early_address);
+
+	/*
+	 * The RP2350's controller driver reports the reset from its interrupt
+	 * handler, after it has written address 0 itself. Zephyr's virtual
+	 * controller driver reports it from its thread and leaves the address to
+	 * the upper layer, so the library writes it, as the stack's reset handler
+	 * does.
+	 */
+	if (k_is_in_isr()) {
+		return;
+	}
+
+	/*
+	 * -EPERM: the controller is disabled. The device is off the bus, and a
+	 * connect writes address 0 after its enable.
+	 */
+	ret = udc_set_address(dev, 0U);
+	if ((ret != 0) && (ret != -EPERM)) {
+		(void)atomic_inc(&early.errors);
+	}
+}
+
+/*
+ * A finished transfer of a buffer that the library did not queue: count it
+ * and free it. Called in thread context.
  */
 static void early_transfer(const struct device *dev, struct net_buf *const buf)
 {
@@ -119,18 +209,108 @@ static void early_transfer(const struct device *dev, struct net_buf *const buf)
 	}
 }
 
+/* Frees a buffer of the library's own. Called in thread context. */
+static void early_free_own(const struct device *dev, struct net_buf *const buf)
+{
+	if (udc_ep_buf_free(dev, buf) != 0) {
+		(void)atomic_inc(&early.errors);
+		return;
+	}
+
+	(void)atomic_dec(&early.buffers_in_use);
+}
+
+/*
+ * Sets the address once the host has collected the status stage, and returns
+ * whether the library applied it. A reset that comes in between undoes it: an
+ * interrupt handler that reports a reset can preempt this thread, so the
+ * generation is read again afterwards.
+ */
+static bool early_apply_address(const struct device *dev)
+{
+	const uint8_t address = early.address;
+
+	if (atomic_get(&early.reset_gen) != early.address_gen) {
+		/* A reset came after the SETUP: the device stays at address 0. */
+		return false;
+	}
+
+	if (udc_caps(dev).addr_before_status == 0U) {
+		if (udc_set_address(dev, address) != 0) {
+			(void)atomic_inc(&early.errors);
+			return false;
+		}
+	}
+
+	(void)atomic_set(&early.early_address, (atomic_val_t)address);
+
+	if (atomic_get(&early.reset_gen) != early.address_gen) {
+		(void)atomic_clear(&early.early_address);
+
+		if (udc_set_address(dev, 0U) != 0) {
+			(void)atomic_inc(&early.errors);
+		}
+
+		return false;
+	}
+
+	return true;
+}
+
+/*
+ * The library's own buffers come back in thread context: in the driver's
+ * thread, or nested under the controller's lock in udc_ep_enqueue(),
+ * udc_ep_dequeue() or udc_setup_received(). A driver's thread may return one
+ * without the lock, so the function takes it: the library's state changes
+ * only under it. Each pointer is cleared before its buffer goes back to the
+ * pool, so that a buffer allocated again later is never taken for the
+ * library's.
+ */
+static void early_own_transfer(const struct device *dev, struct net_buf *const buf)
+{
+	const int err = udc_get_buf_info(buf)->err;
+
+	early_lock(dev);
+
+	if (buf == early.setup_buf) {
+		/* It carries the kept request, which is the library's now. */
+		early.setup_buf = NULL;
+		early_free_own(dev, buf);
+	} else {
+		/*
+		 * The status stage. -ECONNRESET means that a newer SETUP returned
+		 * it, -ECONNABORTED a dequeue: the host never collected it. After a
+		 * disconnect the controller is shut down: it takes no address.
+		 */
+		if ((err == 0) && (early.state != PNP_USB_EARLY_STATE_OFF)) {
+			/* Only an address that the library applied counts. */
+			if (early_apply_address(dev)) {
+				(void)atomic_inc(&early.early_set_addresses);
+			}
+		}
+
+		early.status_buf = NULL;
+		early_free_own(dev, buf);
+		k_sem_give(&early_status_done);
+	}
+
+	early_unlock(dev);
+}
+
 /*
  * The controller's events in EARLY and CLAIMED. Bus events may come in an
- * interrupt, so they only touch atomic counters and the uptime. A transfer
- * comes in thread context, where freeing its buffer may take the controller's
- * lock, which is recursive. Nothing is logged. A non-zero return would come
- * back as an error event, so the handler always returns 0.
+ * interrupt, so there they only touch atomic variables and the uptime; in
+ * thread context a reset also sets address 0. A transfer comes in thread
+ * context, where freeing its buffer and setting the address take the
+ * controller's lock, which is recursive. Nothing is logged. A non-zero return
+ * would come back as an error event, so the handler always returns 0.
  */
 static int early_event(const struct device *dev, const struct udc_event *const event)
 {
 	switch (event->type) {
 	case UDC_EVT_RESET:
 		early_count_reset();
+		early_reset_address(dev);
 		break;
 	case UDC_EVT_SUSPEND:
 		(void)atomic_inc(&early.suspends);
@@ -146,7 +326,11 @@ static int early_event(const struct device *dev, const struct udc_event *const e
 		(void)atomic_inc(&early.sofs);
 		break;
 	case UDC_EVT_EP_REQUEST:
-		early_transfer(dev, event->buf);
+		if ((event->buf == early.setup_buf) || (event->buf == early.status_buf)) {
+			early_own_transfer(dev, event->buf);
+		} else {
+			early_transfer(dev, event->buf);
+		}
 		break;
 	case UDC_EVT_ERROR:
 		(void)atomic_inc(&early.errors);
@@ -160,6 +344,133 @@ static int early_event(const struct device *dev, const struct udc_event *const e
 }
 
 /*
+ * Whether the kept request is one that the library completes itself: Set
+ * Address in its standard form. Any other form stays kept for the stack. The
+ * stack refuses most of them, but with no data stage it ignores the direction
+ * bit, so it also completes a Set Address with that bit set, after the
+ * hand-over. Called under the controller's lock.
+ */
+static bool early_kept_set_address(const struct udc_data *const data, uint8_t *const address)
+{
+	struct usb_setup_packet setup;
+
+	if (!data->setup_pending || !data->setup_valid) {
+		return false;
+	}
+
+	memcpy(&setup, data->setup, sizeof(setup));
+
+	if ((setup.RequestType.direction != USB_REQTYPE_DIR_TO_DEVICE) ||
+	    (setup.RequestType.type != USB_REQTYPE_TYPE_STANDARD) ||
+	    (setup.RequestType.recipient != USB_REQTYPE_RECIPIENT_DEVICE) ||
+	    (setup.bRequest != USB_SREQ_SET_ADDRESS) ||
+	    (sys_le16_to_cpu(setup.wValue) > EARLY_ADDRESS_MAX) || (setup.wIndex != 0U) ||
+	    (setup.wLength != 0U)) {
+		return false;
+	}
+
+	*address = (uint8_t)sys_le16_to_cpu(setup.wValue);
+
+	return true;
+}
+
+/*
+ * A queue or a write failed: frees the buffers that the controller layer has
+ * not taken and forgets the address. Called under the controller's lock.
+ */
+static void early_cancel_set_address(const struct device *dev)
+{
+	struct net_buf *const setup_buf = early.setup_buf;
+	struct net_buf *const status_buf = early.status_buf;
+
+	early.setup_buf = NULL;
+	early.status_buf = NULL;
+
+	if (setup_buf != NULL) {
+		early_free_own(dev, setup_buf);
+	}
+
+	if (status_buf != NULL) {
+		early_free_own(dev, status_buf);
+	}
+
+	(void)atomic_inc(&early.errors);
+	k_sem_give(&early_status_done);
+}
+
+/*
+ * Completes the kept Set Address up to its status stage. Called in the
+ * driver's thread, under the controller's lock, in EARLY.
+ */
+static void early_set_address(const struct device *dev, const uint8_t address)
+{
+	struct net_buf *setup_buf;
+	struct net_buf *status_buf = NULL;
+	int ret;
+
+	/* Both buffers first: when one is missing, the request stays kept for the stack. */
+	setup_buf = udc_ctrl_setup_alloc(dev);
+	if (setup_buf != NULL) {
+		status_buf = udc_ctrl_status_alloc(dev, USB_CONTROL_EP_IN);
+		if (status_buf == NULL) {
+			/* Not counted in buffers_in_use yet; the failure is counted below. */
+			(void)udc_ep_buf_free(dev, setup_buf);
+		}
+	}
+
+	if (status_buf == NULL) {
+		(void)atomic_inc(&early.errors);
+		return;
+	}
+
+	(void)atomic_add(&early.buffers_in_use, 2);
+
+	early.address = address;
+	early.address_gen = atomic_get(&early.reset_gen);
+	k_sem_reset(&early_status_done);
+	early.setup_buf = setup_buf;
+	early.status_buf = status_buf;
+
+	/* Such a controller takes the address before the status stage, as from the stack. */
+	if (udc_caps(dev).addr_before_status != 0U) {
+		if (udc_set_address(dev, address) != 0) {
+			/* Nothing is queued yet: the request stays kept for the stack. */
+			early_cancel_set_address(dev);
+			return;
+		}
+	}
+
+	/*
+	 * A SETUP is kept, so the controller layer completes the SETUP buffer at
+	 * once with it and empties the cache; the handler frees the buffer.
+	 */
+	ret = udc_ep_enqueue(dev, setup_buf);
+	if (ret == 0) {
+		/* The status stage waits for the host. */
+		ret = udc_ep_enqueue(dev, status_buf);
+	}
+
+	if (ret != 0) {
+		/* Once the cache is empty the request is lost; the host will ask again. */
+		early_cancel_set_address(dev);
+	}
+}
+
+/*
+ * A status stage of the library that is still queued has been abandoned by
+ * the host. The dequeue returns it to the handler, which frees it. Called
+ * under the controller's lock.
+ */
+static void early_dequeue_status(const struct device *dev)
+{
+	if (early.status_buf != NULL) {
+		if (udc_ep_dequeue(dev, USB_CONTROL_EP_IN) != 0) {
+			(void)atomic_inc(&early.errors);
+		}
+	}
+}
+
+/*
  * Gives the controller to the stack: from here on every event goes to the
  * handler and context that the stack passed to udc_init(). Called under the
  * controller's lock; nothing here blocks.
@@ -169,8 +480,13 @@ static void early_handover(const struct device *dev)
 	struct udc_data *data = dev->data;
 	unsigned int key;
 
-	/* An event from an interrupt sees both writes or neither. */
+	/*
+	 * An event from an interrupt sees both writes or neither. The early
+	 * address is read with them: a reset that comes before has taken it
+	 * away, and one that comes after reaches the stack.
+	 */
 	key = irq_lock();
+	early.handed_address = (uint8_t)atomic_get(&early.early_address);
 	data->event_ctx = early.stack_ctx;
 	data->event_cb = early.stack_cb;
 	irq_unlock(key);
@@ -192,6 +508,9 @@ static int early_release(const struct device *dev)
 	struct udc_data *data = dev->data;
 	int ret;
 	int err;
+
+	/* The purge below would free a queued status stage of the library behind its back. */
+	early_dequeue_status(dev);
 
 	ret = udc_disable(dev);
 
@@ -282,9 +601,24 @@ int __wrap_udc_enable(const struct device *dev)
 		return pass_enable(dev);
 	}
 
+	/*
+	 * A status stage of the library that is still queued gets time to come
+	 * back before the hand-over. It comes back in the driver's thread, which
+	 * may need the controller's lock: the wait is outside it.
+	 */
+	if ((early.state == PNP_USB_EARLY_STATE_CLAIMED) && (early.status_buf != NULL)) {
+		/* After a time-out the dequeue below returns the buffer. */
+		(void)k_sem_take(&early_status_done, EARLY_STATUS_WAIT);
+	}
+
 	early_lock(dev);
 
 	if (early.state == PNP_USB_EARLY_STATE_CLAIMED) {
+		early_dequeue_status(dev);
+
+		/* The wrap of usbd_enable() sets the state that the handed address needs. */
+		early.handed_ctx = early.stack_ctx;
+
 		/*
 		 * usbd_enable() queues its SETUP buffer next, and the controller
 		 * layer completes it with the kept request.
@@ -323,6 +657,82 @@ int __wrap_udc_shutdown(const struct device *dev)
 	}
 
 	early_unlock(dev);
+
+	return ret;
+}
+
+void __wrap_udc_setup_received(const struct device *dev, const void *const setup)
+{
+	struct udc_data *const data = dev->data;
+	uint32_t now;
+	uint8_t address;
+
+	/*
+	 * The real function returns the control transfers still queued with
+	 * -ECONNRESET, a status stage of the library included, then caches the
+	 * SETUP.
+	 */
+	__real_udc_setup_received(dev, setup);
+	now = k_uptime_get_32();
+
+	if ((dev != early.dev) || (early.state == PNP_USB_EARLY_STATE_OFF)) {
+		return;
+	}
+
+	/* Recursive: on some controllers this thread holds the lock already. */
+	early_lock(dev);
+
+	/*
+	 * The decision rests on the cache, not on the driver's bytes, which the
+	 * next SETUP may already have rewritten. In CLAIMED usbd_enable() comes
+	 * soon, and a Set Address in progress would only delay the hand-over.
+	 */
+	if (early.state == PNP_USB_EARLY_STATE_EARLY) {
+		if (early_kept_set_address(data, &address)) {
+			early_set_address(dev, address);
+		}
+	}
+
+	/* What stays in the cache waits for the stack, and its deadline runs from now. */
+	if ((early.state != PNP_USB_EARLY_STATE_OFF) && data->setup_pending) {
+		(void)atomic_set(&early.kept_ms, (atomic_val_t)now);
+	}
+
+	early_unlock(dev);
+}
+
+/*
+ * usbd_enable() ends in the stack's default state, after the hand-over. When
+ * the host gave the device its address in the early phase, the stack needs
+ * the Address state, or it refuses Set Configuration. The scheduler stays
+ * locked until the state is right: the stack's thread, which is cooperative,
+ * handles the kept request and any later reset only afterwards. The context's
+ * mutex is taken before usbd_enable() takes it again, so that writing the
+ * state never waits for it: a wait would let the stack's thread run first.
+ * Only if usbd_enable() blocks on the controller's lock after the hand-over
+ * can the stack's thread handle a reset first. The stack is then in the
+ * Address state at address 0 until the host's next Set Address, which it
+ * accepts there.
+ */
+int __wrap_usbd_enable(struct usbd_context *const uds_ctx)
+{
+	atomic_val_t handovers;
+	int ret;
+
+	k_sched_lock();
+	(void)k_mutex_lock(&uds_ctx->mutex, K_FOREVER);
+
+	handovers = atomic_get(&early.handovers);
+	ret = __real_usbd_enable(uds_ctx);
+
+	if ((ret == 0) && (atomic_get(&early.handovers) != handovers) &&
+	    (early.handed_ctx == uds_ctx) && (early.handed_address != 0U) &&
+	    (uds_ctx->ch9_data.state == USBD_STATE_DEFAULT)) {
+		uds_ctx->ch9_data.state = USBD_STATE_ADDRESS;
+	}
+
+	(void)k_mutex_unlock(&uds_ctx->mutex);
+	k_sched_unlock();
 
 	return ret;
 }
@@ -388,6 +798,10 @@ int pnp_usb_early_connect(const struct device *dev)
 		goto out;
 	}
 
+	/* The new connection starts at address 0, with no request kept. */
+	(void)atomic_clear(&early.early_address);
+	(void)atomic_clear(&early.kept_ms);
+
 	early.dev = dev;
 	early.state = PNP_USB_EARLY_STATE_EARLY;
 
@@ -445,6 +859,9 @@ void pnp_usb_early_status(struct pnp_usb_early_status *status)
 		.passed_inits = (uint32_t)atomic_get(&early.passed_inits),
 		.passed_enables = (uint32_t)atomic_get(&early.passed_enables),
 		.passed_shutdowns = (uint32_t)atomic_get(&early.passed_shutdowns),
+		.early_address = (uint8_t)atomic_get(&early.early_address),
+		.early_set_addresses = (uint32_t)atomic_get(&early.early_set_addresses),
+		.buffers_in_use = (uint32_t)atomic_get(&early.buffers_in_use),
 	};
 
 	/* Before the first connect there is no controller to read. */
@@ -461,6 +878,13 @@ void pnp_usb_early_status(struct pnp_usb_early_status *status)
 	if (data->setup_pending && data->setup_valid) {
 		memcpy(status->kept_setup, data->setup, sizeof(status->kept_setup));
 	}
+
+	/* The library sees a request arrive only while it holds the controller. */
+	if (data->setup_pending && (early.state != PNP_USB_EARLY_STATE_OFF)) {
+		status->kept_ms = (uint32_t)atomic_get(&early.kept_ms);
+	}
+
+	status->handed_address = early.handed_address;
 
 	early_unlock(held);
 }

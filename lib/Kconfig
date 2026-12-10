@@ -4,6 +4,7 @@
 
 menu "Libraries"
 
+rsource "card/Kconfig"
 rsource "vm/Kconfig"
 
 endmenu

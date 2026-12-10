@@ -1,0 +1,31 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+config PNP_CARD
+	bool "Card file read"
+	depends on FILE_SYSTEM
+	depends on FAT_FILESYSTEM_ELM
+	depends on DISK_ACCESS
+	depends on !FS_FATFS_MOUNT_MKFS
+	help
+	  Reads one file whole from the FAT volume of a disk, such as the SD
+	  card, into a buffer of the library. It never formats the disk and
+	  never writes to it, and every read gives the disk back to its driver.
+	  It cannot be enabled while a mount may format a disk without a file
+	  system (FS_FATFS_MOUNT_MKFS).
+
+if PNP_CARD
+
+config PNP_CARD_BUFFER_SIZE
+	int "Size of the buffer that holds the file [bytes]"
+	default 131070
+	range 2 131070
+	help
+	  The longest file that a read takes. A longer file is refused before
+	  any of it is read.
+
+module = PNP_CARD
+module-str = card
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # PNP_CARD

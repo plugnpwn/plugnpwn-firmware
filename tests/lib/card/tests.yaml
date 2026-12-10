@@ -1,0 +1,12 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+tests:
+  # The default buffer of 131,070 bytes and a disk of 1 MiB need the RAM of mps2/an385.
+  lib.card:
+    tags:
+      - card
+    platform_allow:
+      - mps2/an385
+    integration_platforms:
+      - mps2/an385

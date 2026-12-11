@@ -1,0 +1,15 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+mainmenu "Raspberry Pi Pico BOOTSEL button bench"
+
+config TEST_RPI_PICO_BOOTSEL_BENCH_DURATION_SEC
+	int "Length of the run in seconds"
+	default 60
+	range 1 86400
+	help
+	  The bench prints its counts once a second, and its verdict after
+	  this many seconds. A run longer than about 100 seconds needs a
+	  longer twister timeout than the scenario's.
+
+source "Kconfig.zephyr"

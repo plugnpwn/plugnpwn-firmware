@@ -1,0 +1,17 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+mainmenu "Raspberry Pi Pico BOOTSEL button driver test"
+
+config TEST_RPI_PICO_BOOTSEL_HELD
+	bool "Line low from boot"
+	help
+	  The scripted line is low from boot, as with the button held while
+	  the device starts.
+
+config TEST_RPI_PICO_BOOTSEL_PAD_FAIL
+	bool "Pad check fails"
+	help
+	  The fake pad check reports a pad that is not set up for the button.
+
+source "Kconfig.zephyr"

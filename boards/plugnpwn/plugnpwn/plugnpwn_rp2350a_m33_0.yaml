@@ -14,6 +14,7 @@ supported:
   - counter
   - entropy
   - gpio
+  - input
   - pwm
   - sdhc
   - uart

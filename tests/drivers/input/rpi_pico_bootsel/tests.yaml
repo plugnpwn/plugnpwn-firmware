@@ -1,0 +1,22 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+common:
+  tags:
+    - drivers
+    - input
+  platform_allow:
+    - qemu_cortex_m3
+  integration_platforms:
+    - qemu_cortex_m3
+tests:
+  drivers.input.rpi_pico_bootsel.logic: {}
+  drivers.input.rpi_pico_bootsel.held:
+    extra_configs:
+      - CONFIG_TEST_RPI_PICO_BOOTSEL_HELD=y
+  drivers.input.rpi_pico_bootsel.pm:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+  drivers.input.rpi_pico_bootsel.padfail:
+    extra_configs:
+      - CONFIG_TEST_RPI_PICO_BOOTSEL_PAD_FAIL=y

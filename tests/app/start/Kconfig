@@ -1,0 +1,140 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+choice TEST_START_CASE
+	prompt "Case of the start-up flow"
+	default TEST_START_DEFAULT_KEYBOARD
+	help
+	  The case that the image runs. Each case needs an image of its own:
+	  the flow keeps static state, and the early connect comes once per
+	  boot.
+
+config TEST_START_DEFAULT_KEYBOARD
+	bool "A payload without a leading statement: the default keyboard"
+
+config TEST_START_STATEMENT_KEYBOARD
+	bool "A leading attack mode statement with its own ids and strings"
+
+config TEST_START_ID_LITERAL
+	bool "Ids written in the statement"
+
+config TEST_START_ID_VARIABLE
+	bool "Ids taken from variables"
+
+config TEST_START_UNCLOSED_POOL
+	bool "A cut image whose opening pool never closes"
+
+config TEST_START_NO_CARD
+	bool "No card"
+
+config TEST_START_CARD_FAILS
+	bool "A card that does not initialise"
+
+config TEST_START_NO_VOLUME
+	bool "A card without a FAT volume"
+
+config TEST_START_NO_FILE
+	bool "A volume without the payload file"
+
+config TEST_START_ODD_FILE
+	bool "A payload file of an odd size"
+
+config TEST_START_EMPTY_FILE
+	bool "An empty payload file"
+
+config TEST_START_BIG_FILE
+	bool "A payload file longer than the card buffer"
+
+config TEST_START_KEPT_DEADLINE
+	bool "A kept request and a slow card: the request's deadline"
+
+config TEST_START_STALE_REQUEST
+	bool "A request kept before the latest bus reset: the cap"
+
+config TEST_START_LEADING_OFF
+	bool "A leading OFF with a kept request, then ATTACKMODE HID"
+
+config TEST_START_MID_OFF
+	bool "OFF in mid-payload, then ATTACKMODE HID"
+
+config TEST_START_STORAGE_FIRST
+	bool "ATTACKMODE STORAGE before any identity"
+
+config TEST_START_HID_STORAGE
+	bool "ATTACKMODE HID STORAGE: the keyboard alone"
+
+config TEST_START_OUTPUT_REPORT
+	bool "The host's lock LEDs inside a delay"
+
+config TEST_START_STORAGE_HELD
+	bool "ATTACKMODE STORAGE while a key is held"
+
+config TEST_START_UNSUPPORTED_END
+	bool "A payload that types, then reaches an instruction it lacks"
+
+config TEST_START_TRUNCATED_HOLD
+	bool "A HOLD, then a HOLD that the end of the image cuts off"
+
+config TEST_START_NEVER_CONFIGURED
+	bool "A host that never configures the keyboard"
+
+config TEST_START_LATE_CONFIGURE
+	bool "A host that configures shortly before the time-out"
+
+config TEST_START_CONFIGURE_RESET
+	bool "A configuration and a bus reset between two wakes of the keyboard wait"
+
+config TEST_START_NEVER_POLLED
+	bool "A host that configures the keyboard and never polls it"
+
+config TEST_START_RESET_RECONFIGURE
+	bool "A bus reset in mid-payload and a new configuration"
+
+config TEST_START_RESET_UNCONFIGURED
+	bool "A bus reset in mid-payload, and no configuration after it"
+
+config TEST_START_SUSPEND_SHORT
+	bool "A suspend shorter than the limit in mid-payload"
+
+config TEST_START_SUSPEND_LONG
+	bool "A suspend longer than the limit in mid-payload"
+
+config TEST_START_SUSPEND_DELAY
+	bool "A suspend longer than the limit inside a delay, with a key held"
+
+config TEST_START_SUSPEND_RESET
+	bool "A suspend that a bus reset ends while a report waits"
+
+config TEST_START_LED_OFF_EARLY_END
+	bool "LED_OFF, then the early end"
+
+config TEST_START_LED_OFF_GAVE_UP
+	bool "LED_OFF, then the give-up"
+
+config TEST_START_EARLY_END_GAVE_UP
+	bool "An early end whose release meets the give-up"
+
+config TEST_START_LED_RED_STROKES
+	bool "LED_R between key strokes"
+
+config TEST_START_LED_RED_END
+	bool "A payload that ends on LED_R"
+
+config TEST_START_SYSTEM_LEDS_OFF
+	bool "DISABLE_SYSTEM_LEDS, a new identity, and the end"
+
+config TEST_START_INJECTING_LEDS_OFF
+	bool "FALSE on the injecting LED flag"
+
+config TEST_START_LED_OFF_END
+	bool "LED_OFF, then the end"
+
+endchoice
+
+rsource "../../../app/Kconfig.start"
+
+module = APP
+module-str = APP
+source "subsys/logging/Kconfig.template.log_config"
+
+source "Kconfig.zephyr"

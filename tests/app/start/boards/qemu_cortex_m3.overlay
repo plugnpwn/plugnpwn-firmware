@@ -1,0 +1,32 @@
+/*
+ * Copyright (c) 2023 Nordic Semiconductor ASA
+ * Modifications Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
+ * Test set-up, not a product: the virtual host controller and the full-speed
+ * virtual device controller that reports to it, declared as Zephyr's own USB
+ * device tests declare them, and the keyboard's HID interface as the
+ * application declares it.
+ */
+/ {
+	zephyr_uhc0: uhc_vrt0 {
+		compatible = "zephyr,uhc-virtual";
+
+		zephyr_udc0: udc_vrt0 {
+			compatible = "zephyr,udc-virtual";
+			num-bidir-endpoints = <8>;
+			maximum-speed = "full-speed";
+
+			hid_keyboard: hid_keyboard {
+				compatible = "zephyr,hid-device";
+				protocol-code = "keyboard";
+				in-report-size = <8>;
+				in-polling-period-us = <1000>;
+				out-report-size = <8>;
+				out-polling-period-us = <1000>;
+			};
+		};
+	};
+};

@@ -1,0 +1,134 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+# The start-up flow on Zephyr's virtual controller pair, with the test as the
+# host. Each case boots an image of its own.
+common:
+  tags:
+    - usb
+    - card
+  platform_allow:
+    - qemu_cortex_m3
+  integration_platforms:
+    - qemu_cortex_m3
+tests:
+  app.start.default_keyboard:
+    extra_configs:
+      - CONFIG_TEST_START_DEFAULT_KEYBOARD=y
+  app.start.statement_keyboard:
+    extra_configs:
+      - CONFIG_TEST_START_STATEMENT_KEYBOARD=y
+  app.start.id_literal:
+    extra_configs:
+      - CONFIG_TEST_START_ID_LITERAL=y
+  app.start.id_variable:
+    extra_configs:
+      - CONFIG_TEST_START_ID_VARIABLE=y
+  app.start.unclosed_pool:
+    extra_configs:
+      - CONFIG_TEST_START_UNCLOSED_POOL=y
+  app.start.no_card:
+    extra_configs:
+      - CONFIG_TEST_START_NO_CARD=y
+  app.start.card_fails:
+    extra_configs:
+      - CONFIG_TEST_START_CARD_FAILS=y
+  app.start.no_volume:
+    extra_configs:
+      - CONFIG_TEST_START_NO_VOLUME=y
+  app.start.no_file:
+    extra_configs:
+      - CONFIG_TEST_START_NO_FILE=y
+  app.start.odd_file:
+    extra_configs:
+      - CONFIG_TEST_START_ODD_FILE=y
+  app.start.empty_file:
+    extra_configs:
+      - CONFIG_TEST_START_EMPTY_FILE=y
+  app.start.big_file:
+    extra_configs:
+      - CONFIG_TEST_START_BIG_FILE=y
+  app.start.kept_deadline:
+    extra_configs:
+      - CONFIG_TEST_START_KEPT_DEADLINE=y
+  app.start.stale_request:
+    extra_configs:
+      - CONFIG_TEST_START_STALE_REQUEST=y
+  app.start.leading_off:
+    extra_configs:
+      - CONFIG_TEST_START_LEADING_OFF=y
+  app.start.mid_off:
+    extra_configs:
+      - CONFIG_TEST_START_MID_OFF=y
+  app.start.storage_first:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_FIRST=y
+  app.start.hid_storage:
+    extra_configs:
+      - CONFIG_TEST_START_HID_STORAGE=y
+  app.start.output_report:
+    extra_configs:
+      - CONFIG_TEST_START_OUTPUT_REPORT=y
+  app.start.storage_held:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_HELD=y
+  app.start.unsupported_end:
+    extra_configs:
+      - CONFIG_TEST_START_UNSUPPORTED_END=y
+  app.start.truncated_hold:
+    extra_configs:
+      - CONFIG_TEST_START_TRUNCATED_HOLD=y
+  app.start.never_configured:
+    extra_configs:
+      - CONFIG_TEST_START_NEVER_CONFIGURED=y
+  app.start.late_configure:
+    extra_configs:
+      - CONFIG_TEST_START_LATE_CONFIGURE=y
+  app.start.configure_reset:
+    extra_configs:
+      - CONFIG_TEST_START_CONFIGURE_RESET=y
+  app.start.never_polled:
+    extra_configs:
+      - CONFIG_TEST_START_NEVER_POLLED=y
+  app.start.reset_reconfigure:
+    extra_configs:
+      - CONFIG_TEST_START_RESET_RECONFIGURE=y
+  app.start.reset_unconfigured:
+    extra_configs:
+      - CONFIG_TEST_START_RESET_UNCONFIGURED=y
+  app.start.suspend_short:
+    extra_configs:
+      - CONFIG_TEST_START_SUSPEND_SHORT=y
+  app.start.suspend_long:
+    extra_configs:
+      - CONFIG_TEST_START_SUSPEND_LONG=y
+  app.start.suspend_delay:
+    extra_configs:
+      - CONFIG_TEST_START_SUSPEND_DELAY=y
+  app.start.suspend_reset:
+    extra_configs:
+      - CONFIG_TEST_START_SUSPEND_RESET=y
+  app.start.led_off_early_end:
+    extra_configs:
+      - CONFIG_TEST_START_LED_OFF_EARLY_END=y
+  app.start.led_off_gave_up:
+    extra_configs:
+      - CONFIG_TEST_START_LED_OFF_GAVE_UP=y
+  app.start.early_end_gave_up:
+    extra_configs:
+      - CONFIG_TEST_START_EARLY_END_GAVE_UP=y
+  app.start.led_red_strokes:
+    extra_configs:
+      - CONFIG_TEST_START_LED_RED_STROKES=y
+  app.start.led_red_end:
+    extra_configs:
+      - CONFIG_TEST_START_LED_RED_END=y
+  app.start.system_leds_off:
+    extra_configs:
+      - CONFIG_TEST_START_SYSTEM_LEDS_OFF=y
+  app.start.injecting_leds_off:
+    extra_configs:
+      - CONFIG_TEST_START_INJECTING_LEDS_OFF=y
+  app.start.led_off_end:
+    extra_configs:
+      - CONFIG_TEST_START_LED_OFF_END=y

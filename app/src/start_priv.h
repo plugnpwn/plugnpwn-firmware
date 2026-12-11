@@ -1,0 +1,125 @@
+/*
+ * Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
+ * What the files of the start-up flow share. start.c runs the flow and the
+ * payload, card_read.c reads the card under its deadline, keyboard.c presents
+ * the identities and waits for the host, port.c carries out the payload's
+ * effects, and led.c keeps the status LED's categories.
+ */
+
+#ifndef PLUGNPWN_APP_START_PRIV_H_
+#define PLUGNPWN_APP_START_PRIV_H_
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include <plugnpwn/card.h>
+#include <plugnpwn/vm.h>
+
+#include "start.h"
+
+/* led.c */
+
+/* The categories of the status LED, in rank order: the first is the highest. */
+enum start_led_cat {
+	/* Terminal: no card, or no payload on it. */
+	START_LED_MISSING,
+	/* Terminal: an invalid payload, or one that ended early. */
+	START_LED_INVALID,
+	/* Terminal: stopped by the host side, by the give-up or the suspend limit. */
+	START_LED_HOST_STOP,
+	/* From power-up to the card's result. */
+	START_LED_BOOT,
+	/* From the start of a presentation to usbd_enable(). */
+	START_LED_ATTACKMODE,
+	/* While the keyboard wait runs, until its hold-off has passed. */
+	START_LED_ENUMERATION,
+	/* While reports go out, and one blink period after the last. */
+	START_LED_INJECTING,
+	/* While the runner steps, until the end or the payload's first LED command. */
+	START_LED_PROCESSING,
+	/* After the payload's end without a fault, without an LED command. */
+	START_LED_IDLE,
+	START_LED_COUNT,
+};
+
+void start_led_init(pnp_start_led_output_t led_output);
+void start_led_open(enum start_led_cat cat);
+void start_led_close(enum start_led_cat cat);
+void start_led_latch(enum start_led_cat cat);
+void start_led_user(enum pnp_vm_led led);
+bool start_led_commanded(void);
+void start_led_flag(uint16_t id, uint16_t value);
+void start_led_running(bool running);
+void start_led_waiting(bool waiting);
+void start_led_injecting(bool sending);
+
+/* card_read.c */
+
+int64_t start_card_begin(void);
+bool start_card_wait(int64_t read_start, struct pnp_card_result *res);
+
+/* keyboard.c */
+
+/* The waits for the host, as the log names them. */
+enum start_wait {
+	/* The default keyboard, at the start or at a restart. */
+	START_WAIT_FIRST,
+	/* The keyboard of an attack mode statement. */
+	START_WAIT_STATEMENT,
+	/* A report, while the keyboard is away or the host does not take it. */
+	START_WAIT_REPORT,
+};
+
+/* A string of an identity, as the payload gave it. */
+struct start_string {
+	uint8_t len;
+	uint16_t text[PNP_VM_STRING_MAX];
+};
+
+/* An identity with its values resolved: the payload's, or the defaults. */
+struct start_identity {
+	/* PNP_VM_MODE_OFF or PNP_VM_MODE_HID. */
+	enum pnp_vm_mode mode;
+	uint16_t vid;
+	uint16_t pid;
+	struct start_string manufacturer;
+	struct start_string product;
+	struct start_string serial;
+};
+
+void start_keyboard_init(void);
+void start_identity_default(struct start_identity *id);
+void start_identity_from(const struct pnp_vm_attackmode *mode, struct start_identity *id);
+int start_present(const struct start_identity *id, enum start_wait kind);
+int start_keyboard_wait(enum start_wait kind, unsigned int *timeouts);
+int start_keyboard_timeout(enum start_wait kind, unsigned int *timeouts);
+void start_leave_bus(void);
+bool start_has_identity(void);
+bool start_keyboard_presented(uint16_t *vid, uint16_t *pid);
+
+/* port.c */
+
+extern const struct pnp_vm_port start_port;
+void start_release_keys(void);
+void start_suspend_watch(bool on);
+
+/* start.c */
+
+/* Why the runner stops before its next step. */
+enum start_stop {
+	START_STOP_NONE,
+	/* ATTACKMODE STORAGE, which this firmware cannot present. */
+	START_STOP_STORAGE,
+	/* The third enumeration time-out of a wait. */
+	START_STOP_GAVE_UP,
+	/* A suspend longer than the limit. */
+	START_STOP_SUSPEND,
+};
+
+void start_stop(enum start_stop cause);
+
+#endif /* PLUGNPWN_APP_START_PRIV_H_ */

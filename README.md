@@ -8,8 +8,9 @@ SPDX-License-Identifier: Apache-2.0
 Firmware for PlugnPwn, a USB device for authorised security testing, education and
 automation. The device is designed to run payloads written in PnP Script:
 [PlugnPwn Studio][studio] compiles a script into a file named `inject.bin`, the file goes
-on the device's microSD card, and the firmware will run it when the device is plugged into
-a computer. It cannot do that yet: see [State](#state).
+on the device's microSD card, and the firmware runs it when the device is plugged into a
+computer. So far it runs a payload only as a keyboard, and only in emulation: see
+[State](#state).
 
 The firmware is built on the [Zephyr RTOS][zephyr].
 
@@ -19,10 +20,15 @@ Early development: there is no release, and nothing in this repository has run o
 device yet.
 
 The repository was started from Zephyr's [example application][example-application], whose
-example code it no longer holds. The application is what the build command below builds;
-for now it only starts and returns. The project's own code will fill it step by step, and at
-each step this section will say what works and whether it ran on the device or only in
-emulation.
+example code it no longer holds. The application is what the build command below builds.
+It connects the device to the USB host at once, reads `inject.bin` from the microSD card
+meanwhile, presents the keyboard that the payload asks for, or a default one, and runs the
+payload as that keyboard; the status LED shows each stage. It uses the libraries below. It
+has run only in emulation, in QEMU on Zephyr's virtual USB controllers against a disk in
+RAM. It builds for the device's board but has not run there. Later steps add the storage
+modes, the use of the button and the payload features that a keyboard alone does not cover,
+and at each step this section will say what works and whether it ran on the device or only
+in emulation.
 
 So far the repository has the board definition of the device, `plugnpwn/rp2350a/m33_0`
 (see [its page](boards/plugnpwn/plugnpwn/README.md)). The application builds for it; it has
@@ -33,7 +39,7 @@ It also has bring-up images, small applications for the first power-up of the bo
 
 The virtual machine that will run payloads is a library under `lib/vm/`.
 [Its page](lib/vm/README.md) says what it executes so far and how it is tested. It has not
-run on the device, and the application does not use it yet.
+run on the device.
 
 It also has a driver for an SD host controller that runs the native SD bus on the
 RP2350's PIO and DMA, under `drivers/sdhc/`. Its bus formats and its request logic are
@@ -43,24 +49,24 @@ socket with it. The driver builds; it has not run on the device.
 A library under `lib/card/` reads one file whole from the FAT volume of the microSD card.
 It mounts the volume read-only, and it never formats the card or writes to it. It has run
 only in emulation, in QEMU against a disk in RAM. It builds for the device's board but has
-not run there, and the application does not use it yet.
+not run there.
 
 A library under `lib/status_led/` drives the device's two-colour LED. It shows the colour
 that a payload sets, under ranked indications with blink patterns, and it never lights
 both colours at once. It has run only in emulation, in QEMU. It builds for the device's
-board but has not run there, and the application does not use it yet.
+board but has not run there.
 
 A library under `lib/usb_early/` connects the device to the USB host before the USB device
 stack is initialised. Until then it completes the host's Set Address itself, and any other
 request stays unanswered until the stack takes the controller over and answers it. It has
 run only in emulation, in QEMU on Zephyr's virtual USB controllers. It builds for the
-device's board but has not run there, and the application does not use it yet.
+device's board but has not run there.
 
 A library under `lib/usb_keyboard/` presents the device to the USB host as a keyboard. Its
 vendor and product ids and its strings are set each time it is presented, and it can be
 removed and presented again with another identity without a restart of the USB device
 stack. It has run only in emulation, in QEMU on Zephyr's virtual USB controllers. It builds
-for the device's board but has not run there, and the application does not use it yet.
+for the device's board but has not run there.
 
 ## Building
 
@@ -114,7 +120,7 @@ pull request.
 |---|---|
 | `west.yml` | The manifest: the Zephyr revision and the modules the firmware needs |
 | `zephyr/module.yml` | Makes the repository a Zephyr module, so that Zephyr finds its boards, bindings and drivers |
-| `app/` | The application, which only starts for now |
+| `app/` | The application: the start-up flow, which reads the payload from the card and runs it as a keyboard |
 | `bringup/` | Bring-up images: small applications for the first power-up of a board |
 | `boards/` | Board definitions |
 | `drivers/`, `dts/bindings/` | Drivers and their devicetree bindings |

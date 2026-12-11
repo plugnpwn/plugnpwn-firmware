@@ -1,0 +1,82 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+#
+# The options of the start-up flow. The application and the flow's test both
+# read this file.
+
+menu "Start-up flow"
+
+config PNP_START_ANSWER_MARGIN_MS
+	int "Time from the card's result to the answer of a kept request [ms]"
+	default 100
+	range 0 499
+	help
+	  The host waits up to 500 ms for the first data packet of a request.
+	  When the device keeps a request of the host while it reads the card,
+	  the read ends at the latest this long before those 500 ms run out.
+	  The margin covers what comes between the card's result and the
+	  answer: the machine's initialisation and first step, the identity,
+	  usbd_init(), usbd_enable() and the stack's answer.
+
+config PNP_START_CARD_CAP_MS
+	int "Longest time for the card read [ms]"
+	default 1500
+	range 1 60000
+	help
+	  The card read ends at the latest this long after it started, with
+	  or without a request of the host. A card may take up to one second
+	  to initialise; the rest covers the mount and the read. A read that
+	  ends here gives the state of a missing card.
+
+config PNP_START_ENUM_TIMEOUT_MS
+	int "Time for the host to configure the keyboard [ms]"
+	default 5000
+	range 100 60000
+	help
+	  How long the flow waits for the host to configure the keyboard, from
+	  usbd_enable() or from the start of a report's wait. The time starts
+	  again whenever the keyboard leaves the configuration. A report that
+	  a configured host does not take within this time counts as a
+	  time-out as well. The first and the second time-out each take the
+	  device off the bus and connect it again; the third takes it off the
+	  bus for good and stops the payload. A presentation counts its own
+	  time-outs; reports count theirs together until the host takes one.
+
+config PNP_USB_DETACH_MS
+	int "Shortest time off the bus [ms]"
+	default 100
+	range 1 1000
+	help
+	  After every disconnect, the device stays off the bus at least this
+	  long before it connects again, so that every hub reports the
+	  detach to its host.
+
+config PNP_SUSPEND_LIMIT_MS
+	int "Longest suspend of a running payload [ms]"
+	default 5000
+	range 100 600000
+	help
+	  A suspend of the bus that begins after the keyboard's first
+	  configuration and lasts longer than this stops the payload. The
+	  device stays attached and suspended. Shorter suspends change
+	  nothing.
+
+config PNP_USB_DEFAULT_VID
+	hex "Default vendor id"
+	default 0x2E8A
+	range 0x0000 0xFFFF
+	help
+	  The vendor id of the keyboard when the payload names none. The
+	  default is the vendor id of Raspberry Pi, under which the product id
+	  below is assigned to this product.
+
+config PNP_USB_DEFAULT_PID
+	hex "Default product id"
+	default 0x11A7
+	range 0x0000 0xFFFF
+	help
+	  The product id of the keyboard when the payload names none. The
+	  default is the product id assigned to this product under the vendor
+	  id of Raspberry Pi.
+
+endmenu

@@ -1,0 +1,728 @@
+/*
+ * Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <errno.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+#include <zephyr/device.h>
+#include <zephyr/devicetree.h>
+#include <zephyr/drivers/usb/uhc.h>
+#include <zephyr/kernel.h>
+#include <zephyr/net_buf.h>
+#include <zephyr/spinlock.h>
+#include <zephyr/sys/atomic.h>
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/util.h>
+#include <zephyr/usb/class/hid.h>
+#include <zephyr/usb/class/usbd_hid.h>
+#include <zephyr/usb/usb_ch9.h>
+#include <zephyr/usb/usbd.h>
+#include <zephyr/ztest.h>
+
+#include <plugnpwn/usb_early.h>
+#include <plugnpwn/usb_keyboard.h>
+
+#include "host.h"
+
+/* Every wait polls once per millisecond and sleeps in between. */
+#define WAIT_MS(cond, ms) WAIT_FOR((cond), (ms) * USEC_PER_MSEC, k_msleep(1))
+
+/* The size of the virtual device's control packets. */
+#define CONTROL_MPS 64U
+
+/* The keyboard's interrupt endpoints and its input report. */
+#define EP_IN       0x81U
+#define EP_OUT      0x01U
+#define REPORT_SIZE 8U
+
+/* bmRequestType: direction, type and recipient. */
+#define REQTYPE_DEVICE_IN       0x80U
+#define REQTYPE_DEVICE_OUT      0x00U
+#define REQTYPE_CLASS_IFACE_OUT 0x21U
+
+/* The keyboard's interface, the only one of its configuration, as wIndex. */
+#define KEYBOARD_IFACE 0U
+
+/* The one language of the strings, English (United States), as wIndex. */
+#define LANGID_EN_US 0x0409U
+
+/* The wLength of a GET_DESCRIPTOR: the device sends no more than it has. */
+#define DESC_REQUEST_LENGTH 255U
+
+/* The longest string descriptor: its header and two bytes per code unit. */
+#define STRING_DESC_MAX (2U + (2U * PNP_USB_KEYBOARD_STR_MAX))
+
+#define REPORT_MAX 64U
+
+/* The reports that the flow submits: more than any case submits. */
+#define SUBMIT_MAX 64U
+
+static const struct device *const uhc = DEVICE_DT_GET(DT_NODELABEL(zephyr_uhc0));
+static const struct device *const udc = DEVICE_DT_GET(DT_NODELABEL(zephyr_udc0));
+
+/* The host's view of the device. Its address changes only while no transfer for it is queued. */
+static struct usb_device test_udev = {
+	.dev_desc = {.bMaxPacketSize0 = CONTROL_MPS},
+};
+
+/* The configuration descriptor as the device sent it: the host's view of the endpoints. */
+static uint8_t config_desc[64];
+static size_t config_len;
+
+static K_SEM_DEFINE(host_connected, 0, 1);
+static K_SEM_DEFINE(host_removed, 0, 1);
+static K_SEM_DEFINE(host_done, 0, 1);
+static int host_done_err;
+static int64_t connected_ms;
+static int64_t removed_ms;
+
+/* A transfer of the test, with its buffer. */
+struct host_req {
+	struct uhc_transfer *xfer;
+	struct net_buf *buf;
+};
+
+/*
+ * The test's one transfer, its enqueue, its dequeue and its release are under
+ * the mutex: a wrap takes the transfer back from the flow's thread.
+ */
+static K_MUTEX_DEFINE(host_mutex);
+static struct host_req req;
+/* Set from the enqueue until the host controller gives the transfer back. */
+static atomic_t req_queued;
+/* Set by a wrap; the host sends nothing until the device connects again. */
+static bool host_stopped;
+/* The bus is suspended: the host controller sends no frames. */
+static bool host_suspended;
+
+static struct host_report reports[REPORT_MAX];
+static size_t report_count;
+
+/* The uptimes of the flow's report submits that the keyboard accepted, as far as they fit. */
+static struct k_spinlock submit_lock;
+static int64_t submits[SUBMIT_MAX];
+static size_t submit_count;
+
+static struct host_disconnects disconnects;
+
+/* Runs on the system work queue: it only records and gives. */
+static int host_event(const struct device *dev, const struct uhc_event *const event)
+{
+	ARG_UNUSED(dev);
+
+	switch (event->type) {
+	case UHC_EVT_DEV_CONNECTED_FS:
+		connected_ms = k_uptime_get();
+		k_sem_give(&host_connected);
+		break;
+	case UHC_EVT_DEV_REMOVED:
+		removed_ms = k_uptime_get();
+		/* A connect from before the removal is no longer of interest. */
+		k_sem_reset(&host_connected);
+		k_sem_give(&host_removed);
+		break;
+	case UHC_EVT_EP_REQUEST:
+		host_done_err = event->xfer->err;
+		(void)atomic_clear(&req_queued);
+		k_sem_give(&host_done);
+		break;
+	default:
+		/* Nothing else concerns the cases. */
+		break;
+	}
+
+	return 0;
+}
+
+void host_init(void)
+{
+	zassert_ok(uhc_init(uhc, host_event, NULL));
+	zassert_ok(uhc_enable(uhc));
+}
+
+int host_wait_connect(k_timeout_t timeout)
+{
+	if (k_sem_take(&host_connected, timeout) != 0) {
+		return -EAGAIN;
+	}
+
+	/*
+	 * From the connect on, as the enumeration needs the control endpoint. The
+	 * cases poll the keyboard only after host_configure(), so no poll is queued
+	 * before the keyboard joins the configuration.
+	 */
+	k_mutex_lock(&host_mutex, K_FOREVER);
+	host_stopped = false;
+	k_mutex_unlock(&host_mutex);
+	test_udev.addr = 0U;
+
+	return 0;
+}
+
+int host_wait_removed(k_timeout_t timeout)
+{
+	return (k_sem_take(&host_removed, timeout) == 0) ? 0 : -EAGAIN;
+}
+
+int64_t host_connect_ms(void)
+{
+	return connected_ms;
+}
+
+int64_t host_removed_ms(void)
+{
+	return removed_ms;
+}
+
+/* Allocates the transfer for @p ep in req, with a buffer of @p size bytes unless it is 0. */
+static void host_alloc(const uint8_t ep, const size_t size)
+{
+	k_mutex_lock(&host_mutex, K_FOREVER);
+	req.buf = NULL;
+	req.xfer = uhc_xfer_alloc(uhc, ep, &test_udev, NULL, NULL);
+	if ((req.xfer != NULL) && (size > 0U)) {
+		req.buf = uhc_xfer_buf_alloc(uhc, size);
+		if (req.buf != NULL) {
+			(void)uhc_xfer_buf_add(uhc, req.xfer, req.buf);
+		}
+	}
+
+	k_mutex_unlock(&host_mutex);
+
+	zassert_not_null(req.xfer, "no transfer for endpoint 0x%02x", ep);
+	zassert_true((size == 0U) || (req.buf != NULL), "no buffer of %zu bytes", size);
+}
+
+/* Queues the transfer in req, unless a wrap has stopped the host. */
+static int host_submit(void)
+{
+	int err;
+
+	k_mutex_lock(&host_mutex, K_FOREVER);
+	if (host_stopped) {
+		err = -ECANCELED;
+	} else {
+		k_sem_reset(&host_done);
+		/* Set first: the transfer may come back before uhc_ep_enqueue() returns. */
+		(void)atomic_set(&req_queued, 1);
+		err = uhc_ep_enqueue(uhc, req.xfer);
+		if (err != 0) {
+			(void)atomic_clear(&req_queued);
+		}
+	}
+
+	k_mutex_unlock(&host_mutex);
+
+	return err;
+}
+
+/* The result of the queued transfer once it comes back, or -EAGAIN. */
+static int host_wait(k_timeout_t timeout)
+{
+	if (k_sem_take(&host_done, timeout) != 0) {
+		return -EAGAIN;
+	}
+
+	return host_done_err;
+}
+
+/* Frees the transfer and its buffer, unless the host controller still holds them. */
+static void host_free(void)
+{
+	k_mutex_lock(&host_mutex, K_FOREVER);
+	if (atomic_get(&req_queued) == 0) {
+		if (req.buf != NULL) {
+			uhc_xfer_buf_free(uhc, req.buf);
+			req.buf = NULL;
+		}
+
+		if (req.xfer != NULL) {
+			(void)uhc_xfer_free(uhc, req.xfer);
+			req.xfer = NULL;
+		}
+	}
+
+	k_mutex_unlock(&host_mutex);
+}
+
+/*
+ * Takes the queued transfer back and waits for it, @p stop set from a wrap.
+ * Returns false when the transfer did not come back.
+ */
+static bool host_cancel(bool stop)
+{
+	bool queued;
+
+	k_mutex_lock(&host_mutex, K_FOREVER);
+	if (stop) {
+		host_stopped = true;
+	}
+
+	queued = atomic_get(&req_queued) != 0;
+	if (queued) {
+		(void)uhc_ep_dequeue(uhc, req.xfer);
+	}
+
+	k_mutex_unlock(&host_mutex);
+
+	if (!queued) {
+		return true;
+	}
+
+	/* The controller gives a dequeued transfer back at the next frame. */
+	if (!WAIT_MS(atomic_get(&req_queued) == 0, 1000)) {
+		return false;
+	}
+
+	/* A packet of the cancelled transfer may still be on the bus: the device answers it. */
+	k_msleep(20);
+
+	return true;
+}
+
+void host_take_back(void)
+{
+	zassert_true(host_cancel(false), "the transfer did not come back");
+	host_free();
+}
+
+void host_reset(void)
+{
+	zassert_equal(atomic_get(&req_queued), 0, "a transfer is queued");
+	/* A reset ends a suspend: the controller sends frames again. */
+	zassert_ok(uhc_bus_reset(uhc));
+	host_suspended = false;
+	test_udev.addr = 0U;
+}
+
+void host_suspend(void)
+{
+	zassert_equal(atomic_get(&req_queued), 0, "a transfer is queued");
+	zassert_ok(uhc_bus_suspend(uhc));
+	host_suspended = true;
+	zassert_true(WAIT_MS(pnp_usb_keyboard_suspended(), 1000), "the device did not suspend");
+}
+
+void host_resume(void)
+{
+	zassert_ok(uhc_bus_resume(uhc));
+	host_suspended = false;
+	zassert_true(WAIT_MS(!pnp_usb_keyboard_suspended(), 1000), "the device did not resume");
+}
+
+static void setup_make(uint8_t setup[8], const uint8_t type, const uint8_t request,
+		       const uint16_t value, const uint16_t index, const uint16_t length)
+{
+	setup[0] = type;
+	setup[1] = request;
+	sys_put_le16(value, &setup[2]);
+	sys_put_le16(index, &setup[4]);
+	sys_put_le16(length, &setup[6]);
+}
+
+/*
+ * Queues a control request with a buffer of wLength bytes for its data stage,
+ * if it has one. A data stage to the device sends wLength bytes from @p out.
+ */
+static int host_queue_control(const uint8_t setup[8], const uint8_t *out)
+{
+	const uint16_t length = sys_get_le16(&setup[6]);
+	const bool in = (setup[0] & USB_EP_DIR_IN) != 0U;
+
+	host_alloc((in && (length > 0U)) ? USB_CONTROL_EP_IN : USB_CONTROL_EP_OUT, length);
+	memcpy(req.xfer->setup_pkt, setup, 8U);
+	if (!in && (length > 0U)) {
+		net_buf_add_mem(req.buf, out, length);
+	}
+
+	return host_submit();
+}
+
+/*
+ * Runs a control request to the address in test_udev. Up to @p size bytes of
+ * a data stage to the host go to @p data, their number to @p len; a data stage
+ * to the device sends wLength bytes from @p data.
+ */
+static int host_control(const uint8_t setup[8], uint8_t *data, size_t size, size_t *len)
+{
+	const bool in = (setup[0] & USB_EP_DIR_IN) != 0U;
+	int err = host_queue_control(setup, in ? NULL : data);
+
+	if (err == 0) {
+		err = host_wait(K_SECONDS(1));
+		zassert_not_equal(err, -EAGAIN, "the control transfer did not come back");
+	}
+
+	if (len != NULL) {
+		*len = 0U;
+	}
+
+	if ((err == 0) && in && (req.buf != NULL) && (data != NULL)) {
+		memcpy(data, req.buf->data, MIN(size, (size_t)req.buf->len));
+		if (len != NULL) {
+			*len = req.buf->len;
+		}
+	}
+
+	host_free();
+
+	return err;
+}
+
+static int host_get_descriptor(const uint8_t type, const uint8_t index, const uint16_t langid,
+			       uint8_t *data, size_t size, size_t *len)
+{
+	uint8_t setup[8];
+
+	setup_make(setup, REQTYPE_DEVICE_IN, USB_SREQ_GET_DESCRIPTOR,
+		   (uint16_t)((type << 8) | index), langid, DESC_REQUEST_LENGTH);
+
+	return host_control(setup, data, size, len);
+}
+
+static void host_set_address(void)
+{
+	uint8_t setup[8];
+
+	setup_make(setup, REQTYPE_DEVICE_OUT, USB_SREQ_SET_ADDRESS, HOST_ADDRESS, 0U, 0U);
+	zassert_ok(host_control(setup, NULL, 0U, NULL), "Set Address failed");
+	test_udev.addr = HOST_ADDRESS;
+}
+
+static bool early_kept(void)
+{
+	struct pnp_usb_early_status status;
+
+	pnp_usb_early_status(&status);
+
+	return status.kept;
+}
+
+void host_keep_request(void)
+{
+	uint8_t setup[8];
+
+	zassert_ok(host_wait_connect(K_SECONDS(1)), "the device did not connect early");
+	zassert_ok(uhc_bus_reset(uhc));
+	host_set_address();
+
+	setup_make(setup, REQTYPE_DEVICE_IN, USB_SREQ_GET_DESCRIPTOR,
+		   (uint16_t)(USB_DESC_DEVICE << 8), 0U, sizeof(struct usb_device_descriptor));
+	zassert_ok(host_queue_control(setup, NULL));
+	zassert_true(WAIT_MS(early_kept(), 1000), "the device kept no request");
+}
+
+int host_kept_result(struct usb_device_descriptor *desc, k_timeout_t timeout)
+{
+	const int err = host_wait(timeout);
+
+	if (err == -EAGAIN) {
+		/* Still queued: the after hook takes it back. */
+		return err;
+	}
+
+	if (err == 0) {
+		zassert_equal(req.buf->len, sizeof(*desc), "device descriptor of %u bytes",
+			      req.buf->len);
+		memcpy(desc, req.buf->data, sizeof(*desc));
+	}
+
+	host_free();
+
+	return err;
+}
+
+void host_enumerate(struct usb_device_descriptor *desc)
+{
+	size_t len;
+
+	host_reset();
+	zassert_ok(
+		host_get_descriptor(USB_DESC_DEVICE, 0U, 0U, (uint8_t *)desc, sizeof(*desc), &len));
+	zassert_equal(len, sizeof(*desc), "device descriptor of %zu bytes", len);
+	host_set_address();
+}
+
+void host_attach(struct usb_device_descriptor *desc)
+{
+	zassert_ok(host_wait_connect(K_SECONDS(2)), "the device did not connect");
+	host_enumerate(desc);
+}
+
+static void host_check_string(const uint8_t index, const char *text)
+{
+	const size_t n = strlen(text);
+	uint8_t desc[STRING_DESC_MAX];
+	size_t len;
+
+	zassert_not_equal(index, 0U, "no string for \"%s\"", text);
+	zassert_ok(host_get_descriptor(USB_DESC_STRING, index, LANGID_EN_US, desc, sizeof(desc),
+				       &len));
+	zassert_equal(len, 2U + (2U * n), "string %u of %zu bytes", index, len);
+
+	for (size_t i = 0U; i < n; i++) {
+		zassert_equal(sys_get_le16(&desc[2U + (2U * i)]), (uint16_t)text[i],
+			      "string %u, unit %zu", index, i);
+	}
+}
+
+void host_check_strings(const struct usb_device_descriptor *desc, const char *manufacturer,
+			const char *product, const char *serial)
+{
+	host_check_string(desc->iManufacturer, manufacturer);
+	host_check_string(desc->iProduct, product);
+	host_check_string(desc->iSerialNumber, serial);
+}
+
+void host_configure(void)
+{
+	uint8_t setup[8];
+	size_t len;
+
+	zassert_ok(host_get_descriptor(USB_DESC_CONFIGURATION, 0U, 0U, config_desc,
+				       sizeof(config_desc), &len));
+	zassert_true(len <= sizeof(config_desc), "configuration of %zu bytes", len);
+	config_len = len;
+
+	for (size_t off = 0U; (off + 2U) <= len; off += config_desc[off]) {
+		struct usb_ep_descriptor *const ep = (void *)&config_desc[off];
+
+		zassert_true(config_desc[off] >= 2U, "descriptor of %u bytes", config_desc[off]);
+		if ((config_desc[off + 1U] == USB_DESC_ENDPOINT) && ((off + sizeof(*ep)) <= len)) {
+			if (USB_EP_DIR_IS_IN(ep->bEndpointAddress)) {
+				test_udev.ep_in[USB_EP_GET_IDX(ep->bEndpointAddress) & 0xFU].desc =
+					ep;
+			} else {
+				test_udev.ep_out[USB_EP_GET_IDX(ep->bEndpointAddress) & 0xFU].desc =
+					ep;
+			}
+		}
+	}
+
+	setup_make(setup, REQTYPE_DEVICE_OUT, USB_SREQ_SET_CONFIGURATION, 1U, 0U, 0U);
+	zassert_ok(host_control(setup, NULL, 0U, NULL), "Set Configuration failed");
+}
+
+size_t host_interface_classes(uint8_t *classes, size_t max)
+{
+	size_t n = 0U;
+
+	/* host_configure() has checked the length of every descriptor. */
+	for (size_t off = 0U; (off + 2U) <= config_len; off += config_desc[off]) {
+		const struct usb_if_descriptor *const ifd = (const void *)&config_desc[off];
+
+		if ((config_desc[off + 1U] != USB_DESC_INTERFACE) ||
+		    ((off + sizeof(*ifd)) > config_len)) {
+			continue;
+		}
+
+		if (n < max) {
+			classes[n] = ifd->bInterfaceClass;
+		}
+
+		n++;
+	}
+
+	return n;
+}
+
+void host_set_leds(uint8_t leds)
+{
+	uint8_t setup[8];
+
+	setup_make(setup, REQTYPE_CLASS_IFACE_OUT, USB_HID_SET_REPORT,
+		   (uint16_t)(HID_REPORT_TYPE_OUTPUT << 8), KEYBOARD_IFACE, sizeof(leds));
+	zassert_ok(host_control(setup, &leds, sizeof(leds), NULL), "SET_REPORT failed");
+}
+
+void host_send_leds(uint8_t leds)
+{
+	int err;
+
+	host_alloc(EP_OUT, sizeof(leds));
+	net_buf_add_u8(req.buf, leds);
+	err = host_submit();
+	if (err == 0) {
+		err = host_wait(K_SECONDS(1));
+		zassert_not_equal(err, -EAGAIN, "the output report did not come back");
+	}
+
+	host_free();
+	zassert_ok(err, "the output report failed");
+}
+
+void host_clear_reports(void)
+{
+	report_count = 0U;
+}
+
+int host_poll(size_t count, int64_t until_ms)
+{
+	int err;
+
+	while (report_count < count) {
+		host_alloc(EP_IN, REPORT_SIZE);
+		err = host_submit();
+		if (err == -ECANCELED) {
+			host_free();
+			return err;
+		}
+
+		zassert_ok(err, "the poll was not queued");
+		err = host_wait(K_TIMEOUT_ABS_MS(until_ms));
+		if (err == -EAGAIN) {
+			/* The host's own time is up: it takes the poll back. */
+			zassert_true(host_cancel(false), "the poll did not come back");
+			host_free();
+			return -ETIMEDOUT;
+		}
+
+		if (err == -ECONNRESET) {
+			/* A wrap took the poll back: the device is leaving. */
+			host_free();
+			return -ECANCELED;
+		}
+
+		zassert_ok(err, "the poll failed");
+		zassert_equal(req.buf->len, REPORT_SIZE, "a report of %u bytes", req.buf->len);
+		zassert_true(report_count < REPORT_MAX, "too many reports");
+		reports[report_count].ms = k_uptime_get();
+		memcpy(reports[report_count].data, req.buf->data, REPORT_SIZE);
+		report_count++;
+		host_free();
+	}
+
+	return 0;
+}
+
+size_t host_reports(const struct host_report **out)
+{
+	*out = reports;
+
+	return report_count;
+}
+
+void host_disconnects(struct host_disconnects *out)
+{
+	k_mutex_lock(&host_mutex, K_FOREVER);
+	*out = disconnects;
+	k_mutex_unlock(&host_mutex);
+}
+
+/* Called by both wraps: stops the host and takes its transfer back. */
+static void host_wrap(bool early)
+{
+	const int64_t called = k_uptime_get();
+	const bool back = host_cancel(true);
+
+	k_mutex_lock(&host_mutex, K_FOREVER);
+	if (early) {
+		disconnects.early++;
+	} else {
+		disconnects.disables++;
+	}
+
+	disconnects.called_ms = called;
+	disconnects.real_ms = k_uptime_get();
+	disconnects.stuck = disconnects.stuck || !back;
+	k_mutex_unlock(&host_mutex);
+}
+
+int __real_usbd_disable(struct usbd_context *const uds_ctx);
+
+int __wrap_usbd_disable(struct usbd_context *const uds_ctx)
+{
+	host_wrap(false);
+
+	return __real_usbd_disable(uds_ctx);
+}
+
+int __real_pnp_usb_early_disconnect(const struct device *dev);
+
+int __wrap_pnp_usb_early_disconnect(const struct device *dev)
+{
+	host_wrap(true);
+
+	return __real_pnp_usb_early_disconnect(dev);
+}
+
+int __real_pnp_usb_keyboard_send(const uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE]);
+
+/* Records when the flow submits a report: the host receives it only when it polls. */
+int __wrap_pnp_usb_keyboard_send(const uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE])
+{
+	const int64_t called = k_uptime_get();
+	const int err = __real_pnp_usb_keyboard_send(report);
+	k_spinlock_key_t key;
+
+	if (err == 0) {
+		key = k_spin_lock(&submit_lock);
+		if (submit_count < SUBMIT_MAX) {
+			submits[submit_count] = called;
+			submit_count++;
+		}
+
+		k_spin_unlock(&submit_lock, key);
+	}
+
+	return err;
+}
+
+int64_t host_first_submit_ms(int64_t from_ms)
+{
+	int64_t first = -1;
+	k_spinlock_key_t key;
+
+	key = k_spin_lock(&submit_lock);
+	for (size_t i = 0U; i < submit_count; i++) {
+		if (submits[i] >= from_ms) {
+			first = submits[i];
+			break;
+		}
+	}
+
+	k_spin_unlock(&submit_lock, key);
+
+	return first;
+}
+
+void host_down(void)
+{
+	zassert_true(host_cancel(true), "the poll did not come back");
+	host_free();
+	k_sem_reset(&host_removed);
+	zassert_ok(pnp_usb_keyboard_remove());
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the host did not see the device go");
+}
+
+void host_cleanup(void)
+{
+	struct pnp_usb_early_status status;
+
+	/* A case that failed may leave the bus suspended: nothing comes back without frames. */
+	if (host_suspended) {
+		(void)uhc_bus_resume(uhc);
+		host_suspended = false;
+	}
+
+	(void)host_cancel(true);
+	host_free();
+
+	/* -EALREADY when nothing is presented. */
+	if (pnp_usb_keyboard_remove() == 0) {
+		(void)host_wait_removed(K_SECONDS(1));
+	}
+
+	pnp_usb_early_status(&status);
+	if (status.state == PNP_USB_EARLY_STATE_EARLY) {
+		(void)pnp_usb_early_disconnect(udc);
+	}
+
+	/* A report in flight completes once the keyboard is off the bus. */
+	(void)pnp_usb_keyboard_wait_sent(K_SECONDS(1));
+}

@@ -1,0 +1,17 @@
+/*
+ * Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
+/*
+ * The Pico 2's BOOTSEL button is wired as the device's button, on the flash
+ * chip-select pad; the board's own devicetree does not describe it.
+ */
+/ {
+	bootsel_button: bootsel-button {
+		compatible = "raspberrypi,pico-bootsel";
+		zephyr,code = <INPUT_KEY_0>;
+	};
+};

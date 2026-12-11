@@ -1,0 +1,26 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+config INPUT_RPI_PICO_BOOTSEL
+	bool "Raspberry Pi Pico BOOTSEL button input driver"
+	default y
+	depends on DT_HAS_RASPBERRYPI_PICO_BOOTSEL_ENABLED
+	depends on SOC_SERIES_RP2350 && CPU_CORTEX_M33
+	depends on INPUT
+	help
+	  Input driver for the button that pulls the flash chip-select pad to
+	  ground, the BOOTSEL button of the Pico 2. The pad has no GPIO, so the
+	  driver polls it: at each sample it runs from RAM, masks interrupts for
+	  about 10 microseconds, at most about 20, and releases the pad from the
+	  memory interface while it reads the line. While TIMER0 is paused, by a
+	  stopped counter on timer0 or by a debugger holding a core halted, a
+	  sample masks interrupts for longer: about 85 microseconds, about 130
+	  with debug optimisations, and more while the flash is in use.
+
+	  While the button is enabled, no driver may read flash by DMA: a read
+	  during a sample returns wrong data.
+
+	  Do not halt or step a core inside the sample: the flash chip select
+	  stays released there, so any flash read meanwhile, by the debugger or
+	  in the background, returns wrong data and may leave it in the XIP
+	  cache. After such a halt, reset instead of resuming.

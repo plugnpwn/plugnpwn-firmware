@@ -1,0 +1,66 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Raspberry Pi Pico BOOTSEL button
+
+  The button that pulls the flash chip-select pad (QSPI SS) to ground, the
+  BOOTSEL button of the Pico 2. The pad has no GPIO and raises no interrupt
+  for the button, so the driver polls it: at each sample it runs from RAM
+  with interrupts masked, disables the pad's output for about 8
+  microseconds and reads the line. Each press and release is reported as an
+  INPUT_EV_KEY event with zephyr,code.
+
+  While the button is enabled, no driver may read flash by DMA: a read
+  during a sample, while the chip select is released, returns wrong data.
+
+  The driver does not use run-time power management. With
+  zephyr,pm-device-runtime-auto on the node, or
+  CONFIG_PM_DEVICE_RUNTIME_DEFAULT_ENABLE in the image, the device stays
+  suspended after init, and nothing polls the button until
+  pm_device_runtime_get() is called on it.
+
+  Example:
+
+    bootsel_button: bootsel-button {
+      compatible = "raspberrypi,pico-bootsel";
+      zephyr,code = <INPUT_KEY_0>;
+    };
+
+compatible: "raspberrypi,pico-bootsel"
+
+include: base.yaml
+
+properties:
+  zephyr,code:
+    type: int
+    required: true
+    description: Key code reported with INPUT_EV_KEY.
+
+  poll-period-ms:
+    type: int
+    min: 1
+    default: 5
+    description: |
+      Time between two samples, in milliseconds. Each sample masks
+      interrupts for about 10 microseconds, so the default costs about
+      0.2 % of the core, and still takes four samples within the default
+      debounce times.
+
+  debounce-down-ms:
+    type: int
+    default: 20
+    description: |
+      A press is reported once the line has been low for at least this many
+      milliseconds, counted from the first sample that saw it low. The
+      contacts settle within 20 ms, hence the default. Must be at least
+      twice poll-period-ms.
+
+  debounce-up-ms:
+    type: int
+    default: 20
+    description: |
+      A release is reported once the line has been high for at least this
+      many milliseconds, counted from the first sample that saw it high. The
+      contacts settle within 20 ms, hence the default. Must be at least
+      twice poll-period-ms.

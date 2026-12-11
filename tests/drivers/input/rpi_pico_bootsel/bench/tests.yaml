@@ -1,0 +1,22 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+tests:
+  drivers.input.rpi_pico_bootsel.bench:
+    # Runs on a board with twister's device testing; elsewhere twister only
+    # builds it. The run lasts TEST_RPI_PICO_BOOTSEL_BENCH_DURATION_SEC, 60 s
+    # by default: press the button during it to see its events. The regex
+    # takes the verdict, which follows the last of the per-second lines.
+    tags:
+      - drivers
+      - input
+    harness: console
+    harness_config:
+      type: one_line
+      regex:
+        - "bench: PASS after"
+    timeout: 120
+    platform_allow:
+      - rpi_pico2/rp2350a/m33_0
+    integration_platforms:
+      - rpi_pico2/rp2350a/m33_0

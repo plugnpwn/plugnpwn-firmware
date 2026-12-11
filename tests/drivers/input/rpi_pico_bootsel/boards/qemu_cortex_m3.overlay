@@ -1,0 +1,27 @@
+/*
+ * Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
+/ {
+	/* The binding's defaults */
+	bootsel_default: bootsel-default {
+		compatible = "raspberrypi,pico-bootsel";
+		zephyr,code = <INPUT_KEY_0>;
+	};
+
+	/* A shorter time for a press and a longer one for a release */
+	bootsel_custom: bootsel-custom {
+		compatible = "raspberrypi,pico-bootsel";
+		zephyr,code = <INPUT_KEY_1>;
+		debounce-down-ms = <10>;
+		/*
+		 * Samples come 51 ticks apart: at 31 ms one sample falls short of the debounce
+		 * time by less than a millisecond, so a debounce counted in whole milliseconds
+		 * fails.
+		 */
+		debounce-up-ms = <31>;
+	};
+};

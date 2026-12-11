@@ -40,6 +40,11 @@ RP2350's PIO and DMA, under `drivers/sdhc/`. Its bus formats and its request log
 tested in emulation, against a model of a card. The board describes the device's microSD
 socket with it. The driver builds; it has not run on the device.
 
+It also has a driver for the button on the flash chip-select pad, the BOOTSEL button of the
+Raspberry Pi Pico 2, under `drivers/input/`, which reports each press and release as a key
+event. Its logic is tested in emulation, against a scripted button. The driver builds; it
+has not run on the device.
+
 A library under `lib/card/` reads one file whole from the FAT volume of the microSD card.
 It mounts the volume read-only, and it never formats the card or writes to it. It has run
 only in emulation, in QEMU against a disk in RAM. It builds for the device's board but has

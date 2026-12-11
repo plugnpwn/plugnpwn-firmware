@@ -1,8 +1,8 @@
 # Copyright (c) 2026 Anastasios Kaltakis
 # SPDX-License-Identifier: Apache-2.0
 
-# The driver and its sample, which runs from RAM, built into images of the
-# Pico 2: with the default options, with debug optimisations and with a stack
+# The driver and its sample, which runs from RAM, built into images of both
+# boards: with the default options, with debug optimisations and with a stack
 # canary in every function, the options that change the sample's code. The
 # behaviour needs the button: the suite in the directory above runs the logic
 # in emulation, and the bench beside this directory runs on a board.
@@ -12,8 +12,10 @@ common:
     - drivers
     - input
   platform_allow:
+    - plugnpwn/rp2350a/m33_0
     - rpi_pico2/rp2350a/m33_0
   integration_platforms:
+    - plugnpwn/rp2350a/m33_0
     - rpi_pico2/rp2350a/m33_0
 tests:
   drivers.input.rpi_pico_bootsel.build: {}

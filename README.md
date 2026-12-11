@@ -42,8 +42,9 @@ socket with it. The driver builds; it has not run on the device.
 
 It also has a driver for the button on the flash chip-select pad, the BOOTSEL button of the
 Raspberry Pi Pico 2, under `drivers/input/`, which reports each press and release as a key
-event. Its logic is tested in emulation, against a scripted button. The driver builds; it
-has not run on the device.
+event. Its logic is tested in emulation, against a scripted button. The board describes the
+device's button with it, as the key `INPUT_KEY_0`. The driver builds; it has not run on the
+device.
 
 A library under `lib/card/` reads one file whole from the FAT volume of the microSD card.
 It mounts the volume read-only, and it never formats the card or writes to it. It has run

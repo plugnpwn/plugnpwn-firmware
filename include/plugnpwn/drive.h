@@ -22,8 +22,10 @@
  * front disk holds the card library's owner token and the only reference to
  * the card's disk, so that every call of the card library reports the card
  * busy; a withdraw gives both back. For the firmware to use the card while the
- * host has the drive, the caller withdraws it and uses the card through the
- * card library.
+ * host has the drive, the caller withdraws it, uses the card through the card
+ * library, waits until the host has seen the medium go
+ * (pnp_drive_wait_seen()) and lends it again: the host then takes the card as
+ * a new medium and reads its volume afresh.
  *
  * Rules for the caller:
  * - Withdraw the drive before the USB device whose mass-storage class uses it
@@ -50,6 +52,7 @@
 #define PLUGNPWN_DRIVE_H_
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #include <zephyr/kernel.h>
 
@@ -61,6 +64,27 @@ extern "C" {
  * @defgroup pnp_drive Front disk of the card
  * @{
  */
+
+/**
+ * What the front disk has seen of the host.
+ *
+ * A call of the host is a call of the status, read, write or control operation
+ * of the front disk, except the control commands CTRL_INIT and CTRL_DEINIT,
+ * which the mass-storage class never makes. Each call counts once, as answered
+ * or as refused. The counts wrap at 2^32.
+ */
+struct pnp_drive_activity {
+	/** Calls made while the drive was lent, except the status calls counted as refused. */
+	uint32_t answered;
+	/**
+	 * Calls refused: every call while the drive was withdrawn, and each status call while it
+	 * was lent that found the card not ready. A refused status call answers that there is no
+	 * medium.
+	 */
+	uint32_t refused;
+	/** Uptime in milliseconds at the end of the last read or write call; 0 before the first. */
+	int64_t last_io_ms;
+};
 
 /**
  * @brief Register the front disk, withdrawn.
@@ -130,6 +154,9 @@ int pnp_drive_lend(k_timeout_t take);
  * - a host that asked to keep the medium (PREVENT ALLOW MEDIUM REMOVAL, which
  *   the front disk does not see) may lose writes that it had cached.
  *
+ * A caller that wants to avoid the first two waits with pnp_drive_wait_quiet()
+ * first. Whether to take the third risk is the caller's decision.
+ *
  * @retval 0 The drive is withdrawn.
  * @retval -EALREADY The drive was withdrawn already; nothing changed.
  * @retval -errno The first error of the card's sync or release; the drive is
@@ -139,12 +166,85 @@ int pnp_drive_lend(k_timeout_t take);
 int pnp_drive_withdraw(void);
 
 /**
+ * @brief Wait until the host has made no read or write call for a while.
+ *
+ * The quiet time counts from this call at the earliest and starts again at
+ * the end of each read or write call of the host; a read or write in progress
+ * keeps it from ending. @p quiet must be longer than the longest gap between
+ * two disk calls of one command of the host: a shorter one can end inside a
+ * command.
+ *
+ * @param quiet How long the host must have made no read or write call.
+ * @param limit How long to wait at most.
+ *
+ * @retval 0 The host made no read or write call for @p quiet.
+ * @retval -EAGAIN @p limit passed first.
+ */
+int pnp_drive_wait_quiet(k_timeout_t quiet, k_timeout_t limit);
+
+/**
+ * @brief Wait until the host has seen the medium go.
+ *
+ * Returns once, since the last withdraw, the front disk has refused a status
+ * call of the host: the host polled and was told that there is no medium. A
+ * refused read, write or control call does not count, since the
+ * mass-storage class also makes those within a command, where they tell the
+ * host nothing about the medium. Returns 0 at once if the drive was never
+ * withdrawn.
+ *
+ * The mass-storage class reports no UNIT ATTENTION when a medium changes.
+ * Called before the next lend, this wait is how the drive returns as changed:
+ * a host that saw the medium go takes its return as a new medium.
+ *
+ * A host that ejected the medium itself is another case. The class answers
+ * its TEST UNIT READY, READ CAPACITY, READ(10) and WRITE(10) with "no medium"
+ * without calling the front disk, also after a lend, until that host loads
+ * the medium again, resets the mass-storage function or configures the
+ * device again, or the USB device is presented to it again. Only its
+ * READ FORMAT CAPACITIES still reaches the front disk, through the status
+ * operation. If none comes, the wait ends with -EAGAIN, and the caller
+ * presents the USB device again; if one comes, the wait ends with 0, so a 0
+ * does not prove that such a host will see the medium after the lend.
+ *
+ * @param limit How long to wait at most.
+ *
+ * @retval 0 The host has been told that there is no medium, or the drive was
+ *         never withdrawn.
+ * @retval -EAGAIN @p limit passed first.
+ */
+int pnp_drive_wait_seen(k_timeout_t limit);
+
+/**
  * @brief Tell whether the drive is lent.
  *
  * @retval true The drive is lent: the host has the card.
  * @retval false The drive is withdrawn, or not registered.
  */
 bool pnp_drive_is_lent(void);
+
+/**
+ * @brief Get what the front disk has seen of the host so far.
+ *
+ * A NULL @p out breaks the contract. With the default run-time checks
+ * (CONFIG_RUNTIME_ERROR_CHECKS) the call then returns at once.
+ *
+ * @param[out] out The counts of the host's calls and the time of its last read
+ *             or write.
+ */
+void pnp_drive_activity(struct pnp_drive_activity *out);
+
+/**
+ * @brief Wait for the next call of the host.
+ *
+ * Returns once the front disk has answered or refused a call of the host after
+ * this wait began.
+ *
+ * @param timeout How long to wait at most.
+ *
+ * @retval 0 The host made a call.
+ * @retval -EAGAIN @p timeout passed first.
+ */
+int pnp_drive_wait_activity(k_timeout_t timeout);
 
 /** @} */
 

@@ -59,6 +59,15 @@
 #define HOLD_MS       100
 #define HOLD_LIMIT_MS 5000
 
+/* When the host's thread polls the medium, and the limit of a wait that no call ends. */
+#define POLL_DELAY_MS 50
+#define WAIT_LIMIT_MS 200
+
+/* Steady reads of the host, one every STEP_MS, against a quiet time of QUIET_MS. */
+#define STEP_MS        20
+#define QUIET_MS       100
+#define QUIET_LIMIT_MS 500
+
 /* Lends and withdraws that each of two threads tries at once. */
 #define ROUNDS 20
 
@@ -124,6 +133,7 @@ static struct {
 	int lend;
 	int withdraw;
 	bool lent;
+	int seen;
 	uint32_t card_calls;
 	int init;
 	int init_again;
@@ -425,6 +435,12 @@ static void helper_join(size_t i)
 /* The host's side: what its calls returned. */
 static uint8_t host_buf[SECTOR_SIZE];
 static int host_err;
+static int polled_status;
+
+/* Ends the steady reads. */
+static K_SEM_DEFINE(steady_stop, 0, 1);
+static uint32_t steady_reads;
+static int steady_err;
 
 /* The lend and withdraw threads: their results. */
 static int helper_err;
@@ -441,6 +457,35 @@ static void read_entry(void *p1, void *p2, void *p3)
 	ARG_UNUSED(p3);
 
 	host_err = disk_access_read(DRIVE_NAME, host_buf, HELD_SECTOR, 1U);
+}
+
+/* The host polls the medium once, after a while, as the class does at TEST UNIT READY. */
+static void poll_entry(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	k_msleep(POLL_DELAY_MS);
+	polled_status = disk_access_status(DRIVE_NAME);
+}
+
+/* The host reads a sector every STEP_MS until the test stops it. */
+static void steady_entry(void *p1, void *p2, void *p3)
+{
+	int err;
+
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	do {
+		err = disk_access_read(DRIVE_NAME, host_buf, 0U, 1U);
+		if (err != 0) {
+			steady_err = err;
+		}
+		steady_reads++;
+	} while (k_sem_take(&steady_stop, K_MSEC(STEP_MS)) != 0);
 }
 
 static void lend_entry(void *p1, void *p2, void *p3)
@@ -570,6 +615,7 @@ static void *drive_suite_setup(void)
 	early.lend = pnp_drive_lend(K_NO_WAIT);
 	early.withdraw = pnp_drive_withdraw();
 	early.lent = pnp_drive_is_lent();
+	early.seen = pnp_drive_wait_seen(K_NO_WAIT);
 	early.card_calls = card_calls();
 	early.init = pnp_drive_init();
 	early.init_again = pnp_drive_init();
@@ -593,11 +639,12 @@ static void drive_suite_before(void *fixture)
 
 	/*
 	 * A test that stopped half-way leaves no thread, no pending work, no lend, no token held
-	 * and no reference to the card: a held read is let go, and the threads end. Errors here
-	 * concern that earlier test only.
+	 * and no reference to the card: a held read is let go, the steady reads end, and the
+	 * threads with them. Errors here concern that earlier test only.
 	 */
 	disk_state.hold_read = false;
 	k_sem_give(&read_release);
+	k_sem_give(&steady_stop);
 	for (size_t i = 0U; i < HELPERS; i++) {
 		if (helper_running[i] && (k_thread_join(&helpers[i], K_MSEC(HOLD_LIMIT_MS)) != 0)) {
 			k_thread_abort(&helpers[i]);
@@ -617,6 +664,7 @@ static void drive_suite_before(void *fixture)
 
 	k_sem_reset(&read_held);
 	k_sem_reset(&read_release);
+	k_sem_reset(&steady_stop);
 	(void)atomic_clear(&disk_active);
 
 	for (size_t i = 0U; i < sizeof(disk_image); i++) {
@@ -632,6 +680,8 @@ ZTEST(drive, test_init_registers_once)
 	zassert_equal(early.lend, -EPERM, "lend: %d", early.lend);
 	zassert_equal(early.withdraw, -EALREADY, "withdraw: %d", early.withdraw);
 	zassert_false(early.lent);
+	/* A drive that was never withdrawn has nothing for a host to see go. */
+	zassert_ok(early.seen);
 	zassert_equal(early.card_calls, 0U, "the card was called");
 	zassert_ok(early.init);
 	zassert_equal(early.init_again, -EALREADY, "second init: %d", early.init_again);
@@ -1042,5 +1092,216 @@ ZTEST(drive, test_card_library_is_busy_while_lent)
 	pnp_card_write(DISK_NAME, MOUNT_POINT, NEW_PATH, file_data, FILE_SIZE, PNP_CARD_REPLACE,
 		       K_NO_WAIT, &res);
 	zassert_equal(res.status, PNP_CARD_OK, "write: status %d, err %d", res.status, res.err);
+	assert_card_free();
+}
+
+ZTEST(drive, test_wait_seen_ends_on_refused_status)
+{
+	int64_t start;
+	int64_t waited;
+
+	lend();
+	zassert_ok(pnp_drive_withdraw());
+
+	/* Refused reads, writes and control calls do not tell the host that the medium is gone. */
+	zassert_equal(disk_access_read(DRIVE_NAME, host_buf, 0U, 1U), -ENODEV);
+	zassert_equal(disk_access_write(DRIVE_NAME, host_buf, 0U, 1U), -ENODEV);
+	zassert_equal(disk_access_ioctl(DRIVE_NAME, DISK_IOCTL_CTRL_SYNC, NULL), -ENODEV);
+	zassert_equal(pnp_drive_wait_seen(K_NO_WAIT), -EAGAIN);
+
+	/* The host polls from its own thread: the wait ends then, long before its limit. */
+	helper_start(0U, poll_entry);
+	start = k_uptime_get();
+	zassert_ok(pnp_drive_wait_seen(K_MSEC(LONG_MS)));
+	waited = k_uptime_delta(&start);
+	helper_join(0U);
+	zassert_equal(polled_status, DISK_STATUS_NOMEDIA);
+	zassert_true((waited >= POLL_DELAY_MS) && (waited < LONG_MS), "waited %lld ms", waited);
+
+	/* It stays seen until the next withdraw. */
+	zassert_ok(pnp_drive_wait_seen(K_NO_WAIT));
+	lend();
+	zassert_ok(pnp_drive_withdraw());
+	zassert_equal(pnp_drive_wait_seen(K_NO_WAIT), -EAGAIN);
+	assert_card_free();
+}
+
+ZTEST(drive, test_wait_seen_ends_at_limit_without_status)
+{
+	int64_t start;
+
+	lend();
+	zassert_ok(pnp_drive_withdraw());
+
+	start = k_uptime_get();
+	zassert_equal(pnp_drive_wait_seen(K_MSEC(WAIT_LIMIT_MS)), -EAGAIN);
+	zassert_true(k_uptime_delta(&start) >= WAIT_LIMIT_MS);
+	assert_card_free();
+}
+
+ZTEST(drive, test_wait_seen_ignores_answered_calls)
+{
+	uint32_t value = 0U;
+
+	/* Withdrawn, then lent again before the host polled. */
+	lend();
+	zassert_ok(pnp_drive_withdraw());
+	lend();
+
+	/* Calls that the lent drive answers do not tell the host that the medium went. */
+	zassert_equal(disk_access_status(DRIVE_NAME), DISK_STATUS_OK);
+	zassert_ok(disk_access_ioctl(DRIVE_NAME, DISK_IOCTL_GET_SECTOR_COUNT, &value));
+	zassert_ok(disk_access_read(DRIVE_NAME, host_buf, 0U, 1U));
+	zassert_ok(disk_access_write(DRIVE_NAME, host_buf, 0U, 1U));
+	zassert_equal(pnp_drive_wait_seen(K_NO_WAIT), -EAGAIN);
+
+	zassert_ok(pnp_drive_withdraw());
+	assert_card_free();
+}
+
+ZTEST(drive, test_wait_quiet_ends_at_limit_under_steady_reads)
+{
+	int64_t start;
+	int64_t waited;
+
+	lend();
+	helper_start(0U, steady_entry);
+
+	/* A read every STEP_MS: the host is never quiet for QUIET_MS. */
+	start = k_uptime_get();
+	zassert_equal(pnp_drive_wait_quiet(K_MSEC(QUIET_MS), K_MSEC(QUIET_LIMIT_MS)), -EAGAIN);
+	zassert_true(k_uptime_delta(&start) >= QUIET_LIMIT_MS);
+
+	k_sem_give(&steady_stop);
+	helper_join(0U);
+	zassert_ok(steady_err);
+	zassert_true(steady_reads > (QUIET_LIMIT_MS / QUIET_MS), "%u reads", steady_reads);
+
+	/* With the host quiet, the wait ends after the quiet time. */
+	start = k_uptime_get();
+	zassert_ok(pnp_drive_wait_quiet(K_MSEC(QUIET_MS), K_MSEC(QUIET_LIMIT_MS)));
+	waited = k_uptime_delta(&start);
+	zassert_true((waited >= QUIET_MS) && (waited < QUIET_LIMIT_MS), "waited %lld ms", waited);
+
+	zassert_ok(pnp_drive_withdraw());
+	assert_card_free();
+}
+
+ZTEST(drive, test_wait_quiet_waits_for_read_in_progress)
+{
+	int64_t start;
+
+	lend();
+	disk_state.hold_read = true;
+	helper_start(0U, read_entry);
+	zassert_ok(k_sem_take(&read_held, K_MSEC(HOLD_LIMIT_MS)));
+
+	/* The read stays in the card for longer than the quiet time: the host is not quiet. */
+	start = k_uptime_get();
+	zassert_equal(pnp_drive_wait_quiet(K_MSEC(QUIET_MS), K_MSEC(3 * QUIET_MS)), -EAGAIN);
+	zassert_true(k_uptime_delta(&start) >= (3 * QUIET_MS));
+
+	k_sem_give(&read_release);
+	helper_join(0U);
+	zassert_ok(host_err);
+
+	/* Once it has ended, the wait ends after the quiet time. */
+	zassert_ok(pnp_drive_wait_quiet(K_MSEC(QUIET_MS), K_MSEC(QUIET_LIMIT_MS)));
+
+	zassert_ok(pnp_drive_withdraw());
+	assert_card_free();
+}
+
+ZTEST(drive, test_activity_counts_calls)
+{
+	struct pnp_drive_activity before;
+	struct pnp_drive_activity after;
+	uint32_t value;
+	int64_t start;
+
+	/* Given NULL, the call returns at once; a write through NULL would fault here. */
+	if (IS_ENABLED(CONFIG_RUNTIME_ERROR_CHECKS)) {
+		pnp_drive_activity(NULL);
+	}
+
+	/* Withdrawn: a poll of the medium, a read and a write, all refused. */
+	pnp_drive_activity(&before);
+	start = k_uptime_get();
+	assert_no_medium();
+	zassert_equal(disk_access_read(DRIVE_NAME, host_buf, 0U, 1U), -ENODEV);
+	zassert_equal(disk_access_write(DRIVE_NAME, host_buf, 0U, 1U), -ENODEV);
+	pnp_drive_activity(&after);
+	zassert_equal(after.refused - before.refused, 5U, "refused: %u", after.refused);
+	zassert_equal(after.answered, before.answered, "answered: %u", after.answered);
+	zassert_true((after.last_io_ms >= start) && (after.last_io_ms <= k_uptime_get()),
+		     "last read or write at %lld ms", after.last_io_ms);
+
+	/* A user's initialisation and release of the front disk are not calls of the host. */
+	before = after;
+	zassert_ok(disk_access_init(DRIVE_NAME));
+	zassert_ok(disk_access_ioctl(DRIVE_NAME, DISK_IOCTL_CTRL_DEINIT, NULL));
+	pnp_drive_activity(&after);
+	zassert_equal(after.refused, before.refused);
+	zassert_equal(after.answered, before.answered);
+
+	/* Lent: a poll of the medium, a sync, a read and a write, all answered. */
+	lend();
+	pnp_drive_activity(&before);
+	zassert_equal(disk_access_status(DRIVE_NAME), DISK_STATUS_OK);
+	zassert_ok(disk_access_ioctl(DRIVE_NAME, DISK_IOCTL_GET_SECTOR_COUNT, &value));
+	zassert_ok(disk_access_ioctl(DRIVE_NAME, DISK_IOCTL_GET_SECTOR_SIZE, &value));
+	zassert_ok(disk_access_ioctl(DRIVE_NAME, DISK_IOCTL_CTRL_SYNC, NULL));
+	k_msleep(20);
+	start = k_uptime_get();
+	zassert_ok(disk_access_read(DRIVE_NAME, host_buf, 0U, 1U));
+	zassert_ok(disk_access_write(DRIVE_NAME, host_buf, 0U, 1U));
+	pnp_drive_activity(&after);
+	zassert_equal(after.answered - before.answered, 6U, "answered: %u", after.answered);
+	zassert_equal(after.refused, before.refused, "refused: %u", after.refused);
+	zassert_true(after.last_io_ms >= start, "last read or write at %lld ms", after.last_io_ms);
+
+	/* Lent, with a card that reports itself not ready: the status call is refused. */
+	before = after;
+	disk_state.fail[OP_STATUS] = DISK_STATUS_UNINIT;
+	zassert_equal(disk_access_status(DRIVE_NAME), DISK_STATUS_NOMEDIA);
+	pnp_drive_activity(&after);
+	zassert_equal(after.refused - before.refused, 1U);
+	zassert_equal(after.answered, before.answered);
+
+	disk_state.fail[OP_STATUS] = DISK_STATUS_OK;
+	zassert_ok(pnp_drive_withdraw());
+	assert_card_free();
+}
+
+ZTEST(drive, test_wait_activity_ends_at_next_call)
+{
+	int64_t start;
+	int64_t waited;
+
+	/* No call of the host: the limit. */
+	start = k_uptime_get();
+	zassert_equal(pnp_drive_wait_activity(K_MSEC(WAIT_LIMIT_MS)), -EAGAIN);
+	zassert_true(k_uptime_delta(&start) >= WAIT_LIMIT_MS);
+
+	/* The host polls from its own thread and is refused: the wait ends then. */
+	helper_start(0U, poll_entry);
+	start = k_uptime_get();
+	zassert_ok(pnp_drive_wait_activity(K_MSEC(LONG_MS)));
+	waited = k_uptime_delta(&start);
+	helper_join(0U);
+	zassert_equal(polled_status, DISK_STATUS_NOMEDIA);
+	zassert_true((waited >= POLL_DELAY_MS) && (waited < LONG_MS), "waited %lld ms", waited);
+
+	/* Lent, the host's poll is answered: the wait ends then too. */
+	lend();
+	helper_start(0U, poll_entry);
+	start = k_uptime_get();
+	zassert_ok(pnp_drive_wait_activity(K_MSEC(LONG_MS)));
+	waited = k_uptime_delta(&start);
+	helper_join(0U);
+	zassert_equal(polled_status, DISK_STATUS_OK);
+	zassert_true((waited >= POLL_DELAY_MS) && (waited < LONG_MS), "waited %lld ms", waited);
+
+	zassert_ok(pnp_drive_withdraw());
 	assert_card_free();
 }

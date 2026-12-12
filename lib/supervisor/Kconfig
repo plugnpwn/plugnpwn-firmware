@@ -1,0 +1,19 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+config PNP_SUPERVISOR
+	bool "Start cause"
+	help
+	  Reads the chip's reset records once at start-up, before any driver
+	  starts, and maps them to the cause of the start with one ordered
+	  table.
+
+	  The records exist on the RP2350 only.
+
+if PNP_SUPERVISOR
+
+module = PNP_SUPERVISOR
+module-str = supervisor
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # PNP_SUPERVISOR

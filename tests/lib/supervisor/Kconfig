@@ -1,0 +1,12 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+mainmenu "Supervisor library test"
+
+config TEST_SUPERVISOR_CAPTURE
+	bool "Records from the test's capture"
+	help
+	  The test replaces the SoC's capture of the reset records with one
+	  that gives records of its own.
+
+source "Kconfig.zephyr"

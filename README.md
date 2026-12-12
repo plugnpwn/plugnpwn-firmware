@@ -52,10 +52,12 @@ event. Its logic is tested in emulation, against a scripted button. The board de
 device's button with it, as the key `INPUT_KEY_0`. The driver builds; it has not run on the
 device.
 
-A library under `lib/card/` reads one file whole from the FAT volume of the microSD card.
-It mounts the volume read-only, and it never formats the card or writes to it. It has run
-only in emulation, in QEMU against a disk in RAM. It builds for the device's board but has
-not run there.
+A library under `lib/card/` reads one file whole from the FAT volume of the microSD card,
+writes a file whole or adds to its end, and removes a file. A read mounts the volume
+read-only; a write or a removal mounts it without formatting, and the library never formats
+the card or sets its label. The card has one owner at a time: each call holds it for its
+duration, and an owner outside the library can hold it too. It has run only in emulation,
+in QEMU against a disk in RAM. It builds for the device's board but has not run there.
 
 A library under `lib/status_led/` drives the device's two-colour LED. It shows the colour
 that a payload sets, under ranked indications with blink patterns, and it never lights
@@ -138,7 +140,7 @@ pull request.
 | `bringup/` | Bring-up images: small applications for the first power-up of a board |
 | `boards/` | Board definitions |
 | `drivers/`, `dts/bindings/` | Drivers and their devicetree bindings |
-| `lib/` | Libraries: the PnP Script virtual machine, the card read, the status LED, the USB device, its keyboard function and the early connect of the USB device |
+| `lib/` | Libraries: the PnP Script virtual machine, the card's files, the status LED, the USB device, its keyboard function and the early connect of the USB device |
 | `include/plugnpwn/` | Public headers of the board and the libraries |
 | `tests/` | Test suites, the test vectors and the host test program |
 | `scripts/` | Host tools |

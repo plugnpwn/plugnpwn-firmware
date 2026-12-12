@@ -2,17 +2,29 @@
 # SPDX-License-Identifier: Apache-2.0
 
 config PNP_CARD
-	bool "Card file read"
+	bool "Card files"
 	depends on FILE_SYSTEM
 	depends on FAT_FILESYSTEM_ELM
 	depends on DISK_ACCESS
 	depends on !FS_FATFS_MOUNT_MKFS
+	depends on !FS_FATFS_EXFAT
 	help
-	  Reads one file whole from the FAT volume of a disk, such as the SD
-	  card, into a buffer of the library. It never formats the disk and
-	  never writes to it, and every read gives the disk back to its driver.
+	  Reads one file whole from the FAT12, FAT16 or FAT32 volume of a
+	  disk, such as the SD card, into a buffer of the library, writes a
+	  file whole or adds to its end, and removes a file. It writes files
+	  only: it never formats the disk and never sets the volume's label.
 	  It cannot be enabled while a mount may format a disk without a file
-	  system (FS_FATFS_MOUNT_MKFS).
+	  system (FS_FATFS_MOUNT_MKFS), nor with exFAT support
+	  (FS_FATFS_EXFAT): on an exFAT volume a write can also change the
+	  boot sector. Names are 8.3: at most eight characters, a dot and
+	  three more. A replace is not atomic: a power loss during it can
+	  leave the file short or its entry out of step with its clusters. The
+	  data of a write that returns OK or FULL are on the card. With
+	  FS_FATFS_READ_ONLY the file system cannot write, and no write or
+	  removal succeeds. The card has one owner at a time, and every call
+	  gives the disk back to its driver. The calls are made from
+	  preemptible threads: the SD stack waits for a busy card without
+	  yielding.
 
 if PNP_CARD
 
@@ -23,6 +35,15 @@ config PNP_CARD_BUFFER_SIZE
 	help
 	  The longest file that a read takes. A longer file is refused before
 	  any of it is read.
+
+config PNP_CARD_READ_WAIT_MS
+	int "Longest wait of a read for the card [ms]"
+	default 0
+	range 0 60000
+	help
+	  How long pnp_card_read() waits while another owner holds the card. A
+	  read that does not get the card in that time reports it busy. With 0
+	  such a read returns at once.
 
 module = PNP_CARD
 module-str = card

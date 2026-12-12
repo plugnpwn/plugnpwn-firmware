@@ -5,12 +5,26 @@
 
 /**
  * @file
- * @brief Reading one file whole from the FAT volume of a disk.
+ * @brief Files on the FAT volume of a disk: read whole, written, removed.
  *
- * The library reads one file of a disk, such as the SD card, into a buffer of
- * its own. It never formats the disk and never writes to it, and every read
- * ends by giving the disk back, so that the disk's driver can put the card to
- * rest.
+ * The library reads one file of a disk, such as the SD card, whole into a
+ * buffer of its own, writes a file whole or adds to its end, and removes a
+ * file. It writes files only: it never formats the disk and never sets the
+ * volume's label. Names are 8.3: without long file names, FAT keeps a name of
+ * at most eight characters, a dot and three more. Every call ends by giving
+ * the disk back, so that the disk's driver can put the card to rest.
+ *
+ * The card has one owner at a time, and a token stands for it. Every call of
+ * the library takes the token for its whole duration. pnp_card_take() and
+ * pnp_card_give() let one owner outside the library hold it across calls. A
+ * call that does not get the token within its wait reports @ref PNP_CARD_BUSY
+ * and leaves the card alone.
+ *
+ * The calls block and may take seconds. They are made from preemptible
+ * threads: the SD stack waits for a busy card without yielding, which in a
+ * cooperative thread would hold the processor for that time.
+ *
+ * Available with CONFIG_PNP_CARD.
  */
 
 #ifndef PLUGNPWN_CARD_H_
@@ -19,20 +33,25 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <zephyr/kernel.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 /**
- * @defgroup pnp_card Card file read
+ * @defgroup pnp_card Card files
  * @{
  */
 
-/** What a read found. */
+/** What a call of the library found. */
 enum pnp_card_status {
-	/** The file was read whole. */
+	/** The call did what it was asked: the file was read, written or removed. */
 	PNP_CARD_OK = 0,
-	/** No card, a card that does not initialise, or a volume or file that cannot be opened. */
+	/**
+	 * No card, a card that does not initialise, a volume that cannot be mounted, or a file
+	 * that a read cannot open.
+	 */
 	PNP_CARD_NO_CARD,
 	/** The disk holds no FAT volume. */
 	PNP_CARD_NO_VOLUME,
@@ -40,37 +59,88 @@ enum pnp_card_status {
 	PNP_CARD_NO_FILE,
 	/** A read error, or a file longer than the buffer. */
 	PNP_CARD_BAD_FILE,
+	/** Another owner held the card for longer than the call waited for it. */
+	PNP_CARD_BUSY,
+	/** The volume filled up during a write: the file holds the bytes that fitted. */
+	PNP_CARD_FULL,
+	/** Any other error, which @c err gives, such as a name that is not 8.3. */
+	PNP_CARD_FAILED,
 };
 
-/** The result of pnp_card_read(). */
+/** What pnp_card_write() does with the file at its path. */
+enum pnp_card_write_mode {
+	/** Create the file, or empty it if it exists, then write the data. */
+	PNP_CARD_REPLACE = 0,
+	/** Create the file if it is missing, then add the data at its end. */
+	PNP_CARD_APPEND,
+};
+
+/** The result of a call of the library. */
 struct pnp_card_result {
-	/** What the read found. */
+	/** What the call found. */
 	enum pnp_card_status status;
 	/** The error of the step that decided the status; 0 with @ref PNP_CARD_OK. */
 	int err;
-	/** The length of the file in bytes with @ref PNP_CARD_OK, otherwise 0. */
+	/**
+	 * With @ref PNP_CARD_OK the length of the file read or the number of bytes written,
+	 * with @ref PNP_CARD_FULL the number of bytes written, otherwise 0.
+	 */
 	size_t len;
 };
 
 /**
+ * @brief Take the card for an owner outside the library.
+ *
+ * While the token is taken, every call of the library waits for it as long as
+ * that call allows and then reports @ref PNP_CARD_BUSY. There is one token for
+ * the library, whichever disk a call names. @p timeout bounds only the wait
+ * for the token.
+ *
+ * The owner gives the token back with pnp_card_give(), once for each take,
+ * from the thread that took it or from another. Before that it ends every
+ * reference that it took to the disk, so that the library's next call finds
+ * the disk unused.
+ *
+ * @param timeout How long to wait for the token.
+ *
+ * @retval 0 The caller owns the card.
+ * @retval -EBUSY The token was held and @p timeout is K_NO_WAIT.
+ * @retval -EAGAIN The token was still held when @p timeout passed.
+ */
+int pnp_card_take(k_timeout_t timeout);
+
+/**
+ * @brief Give the card back after pnp_card_take().
+ *
+ * Called by the owner that took the token, once for each successful
+ * pnp_card_take(), from any thread. A give without a take breaks the contract:
+ * it would let two owners at the card.
+ */
+void pnp_card_give(void);
+
+/**
  * @brief Read one file whole from the FAT volume of a disk.
  *
- * Initialises @p disk, mounts its FAT volume at @p mount_point read-only and
- * without formatting, and reads the file at @p path into the library's buffer.
- * Once @p disk has initialised, the call undoes a mount that succeeded before
- * it returns, and releases the disk with one forced deinitialisation, which
- * ends every reference to the disk, those that the file system took again
- * during the read included. The disk's driver is therefore deinitialised once,
- * and the next read initialises it again. A disk that did not initialise is
- * not deinitialised. Nothing is written to the disk.
+ * Takes the card's token, waiting for it at most CONFIG_PNP_CARD_READ_WAIT_MS
+ * milliseconds. Then initialises @p disk, mounts its FAT volume at
+ * @p mount_point read-only and without formatting, and reads the file at
+ * @p path into the library's buffer. Once @p disk has initialised, the call
+ * undoes a mount that succeeded before it returns, and releases the disk with
+ * one forced deinitialisation, which ends every reference to the disk, those
+ * that the file system took again during the read included. The disk's driver
+ * is therefore deinitialised once, and the next call initialises it again. A
+ * disk that did not initialise is not deinitialised. Nothing is written to the
+ * disk. The call gives the token back before it returns.
  *
- * The call blocks and may take seconds. One caller at a time. The library owns
- * @p disk for the whole call: nothing else may hold a reference to the disk
- * across a read.
+ * The call blocks and may take seconds. The library owns @p disk for the whole
+ * call: nothing outside it may hold a reference to the disk meanwhile.
  *
  * The result in @p res:
  * - @ref PNP_CARD_OK, @c err 0: the buffer holds the file, @c len bytes; an
  *   empty file gives @c len 0.
+ * - @ref PNP_CARD_BUSY: another owner held the card, @c err -EBUSY when the
+ *   read did not wait (CONFIG_PNP_CARD_READ_WAIT_MS is 0) and -EAGAIN when it
+ *   waited. The disk was not touched.
  * - @ref PNP_CARD_NO_CARD: the disk did not initialise (@c err as the disk
  *   gave it, -ENODEV without a card), or the volume could not be mounted or
  *   the file opened for another reason than the results below.
@@ -100,6 +170,119 @@ void pnp_card_read(const char *disk, const char *mount_point, const char *path,
  *         until the next read.
  */
 const uint8_t *pnp_card_data(void);
+
+/**
+ * @brief Write a file on the FAT volume of a disk.
+ *
+ * Checks @p path first: @p mount_point, then one or more 8.3 names, each after
+ * a slash, such as "/SD:/LOGS/RUN.TXT". A name has a body of one to eight
+ * characters and, optionally, a dot and an extension of one to three. Their
+ * characters are printable ASCII other than the space, the quotation mark, the
+ * backslash and * + , . / : ; < = > ? [ ] |, which FAT does not take in such a
+ * name. Letters may be of either case: FAT stores such a name in upper case. A
+ * path of another form is refused before the card is touched.
+ *
+ * Then takes the card's token, waiting for it at most @p timeout, initialises
+ * @p disk and mounts its FAT volume at @p mount_point for writing, without
+ * formatting. @ref PNP_CARD_REPLACE creates the file, or empties it if it
+ * exists; @ref PNP_CARD_APPEND creates it if it is missing and keeps what it
+ * holds. The data are written at the end of the file in one write, and the
+ * file is closed, which writes its directory entry and the FAT and syncs the
+ * disk. The call then unmounts the volume, releases the disk as
+ * pnp_card_read() does, and gives the token back.
+ *
+ * What a write leaves on the card:
+ * - Only the file's data, its directory, the FAT and, on FAT32, the volume's
+ *   record of free space change. The library never formats the disk and
+ *   never sets the volume's label.
+ * - A replace is not atomic. A power loss during it can leave the file short,
+ *   or with an entry that no longer matches its clusters: the open frees the
+ *   file's clusters, and that can reach the card before the close writes the
+ *   file's new entry.
+ * - The data of a call that returned @ref PNP_CARD_OK or @ref PNP_CARD_FULL
+ *   are on the card: an append is durable once the call returns.
+ *
+ * The call blocks and may take seconds. The library owns @p disk for the whole
+ * call: nothing outside it may hold a reference to the disk meanwhile.
+ *
+ * The result in @p res:
+ * - @ref PNP_CARD_OK, @c err 0: the file holds the data; @c len is @p len.
+ * - @ref PNP_CARD_FULL, @c err -ENOSPC: the volume filled up. The file holds
+ *   the first @c len bytes of the data, closed and synced; an append that is
+ *   tried again writes them a second time.
+ * - @ref PNP_CARD_BUSY: another owner held the card, @c err -EBUSY when
+ *   @p timeout is K_NO_WAIT and -EAGAIN after it. The disk was not touched.
+ * - @ref PNP_CARD_NO_CARD, @ref PNP_CARD_NO_VOLUME: the disk did not
+ *   initialise or its volume could not be mounted, as for pnp_card_read().
+ *   Nothing was written.
+ * - @ref PNP_CARD_FAILED: @c err -EINVAL for an unknown @p mode or a path of
+ *   another form, and the disk was not touched; otherwise the error of the
+ *   open, the write or the close, such as -ENOENT for a directory of the path
+ *   that does not exist, and -EACCES for a directory or a read-only file at
+ *   @p path or for a new file whose directory cannot take another entry.
+ *   After a failed write or close the file may hold part of the data.
+ *
+ * With CONFIG_FS_FATFS_READ_ONLY the file system cannot write: a call that
+ * mounts the volume then ends with @ref PNP_CARD_FAILED, @c err -ENOTSUP, or
+ * -ENOENT when no file exists at @p path.
+ *
+ * A NULL @p disk, @p mount_point, @p path or @p res, or a NULL @p data with a
+ * @p len other than 0, breaks the contract. With the default run-time checks
+ * (CONFIG_RUNTIME_ERROR_CHECKS) the call then returns at once and changes
+ * nothing.
+ *
+ * @param disk Name of the disk in the disk access layer, such as "SD".
+ * @param mount_point Mount point of the FAT volume of @p disk, such as "/SD:".
+ * @param path Absolute path of the file, such as "/SD:/RUN.TXT".
+ * @param data The bytes to write; may be NULL when @p len is 0.
+ * @param len Number of bytes to write; with 0 the call only creates or
+ *        empties the file.
+ * @param mode Whether the data replace what the file holds or follow it.
+ * @param timeout How long to wait for the card's token. It does not bound the
+ *        work on the card that follows.
+ * @param[out] res The result of the write.
+ */
+void pnp_card_write(const char *disk, const char *mount_point, const char *path, const void *data,
+		    size_t len, enum pnp_card_write_mode mode, k_timeout_t timeout,
+		    struct pnp_card_result *res);
+
+/**
+ * @brief Remove a file from the FAT volume of a disk.
+ *
+ * Checks @p path as pnp_card_write() does, takes the card's token, waiting for
+ * it at most @p timeout, initialises @p disk and mounts its FAT volume for
+ * writing, without formatting. Then looks the path up and removes the file. A
+ * directory is never removed, not even an empty one. The removal is on the
+ * card when the call returns. The call releases the disk as pnp_card_read()
+ * does and gives the token back.
+ *
+ * The result in @p res, whose @c len is 0:
+ * - @ref PNP_CARD_OK, @c err 0: the file was removed.
+ * - @ref PNP_CARD_NO_FILE, @c err -ENOENT: the volume holds nothing at
+ *   @p path, or a directory of the path does not exist.
+ * - @ref PNP_CARD_BUSY, @ref PNP_CARD_NO_CARD, @ref PNP_CARD_NO_VOLUME: as for
+ *   pnp_card_write(). Nothing was removed.
+ * - @ref PNP_CARD_FAILED: @c err -EINVAL for a path of another form than
+ *   pnp_card_write() takes, and the disk was not touched; -EISDIR for a
+ *   directory at @p path; otherwise the error of the look-up or the removal,
+ *   such as -EACCES for a read-only file.
+ *
+ * With CONFIG_FS_FATFS_READ_ONLY the file system cannot write: the removal of
+ * a file then fails with @ref PNP_CARD_FAILED, @c err -ENOTSUP.
+ *
+ * A NULL argument breaks the contract. With the default run-time checks
+ * (CONFIG_RUNTIME_ERROR_CHECKS) the call then returns at once and changes
+ * nothing.
+ *
+ * @param disk Name of the disk in the disk access layer, such as "SD".
+ * @param mount_point Mount point of the FAT volume of @p disk, such as "/SD:".
+ * @param path Absolute path of the file, such as "/SD:/RUN.TXT".
+ * @param timeout How long to wait for the card's token. It does not bound the
+ *        work on the card that follows.
+ * @param[out] res The result of the removal.
+ */
+void pnp_card_remove(const char *disk, const char *mount_point, const char *path,
+		     k_timeout_t timeout, struct pnp_card_result *res);
 
 /** @} */
 

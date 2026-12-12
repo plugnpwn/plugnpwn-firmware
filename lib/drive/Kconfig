@@ -1,0 +1,41 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+config PNP_DRIVE
+	bool "Front disk of the card"
+	depends on DISK_ACCESS
+	depends on PNP_CARD
+	help
+	  Registers a disk that stands in front of the card's disk, for a
+	  logical unit of the USB mass-storage class to name. The front disk
+	  is either lent, and the host's reads and writes go to the card's
+	  sectors as they are, or withdrawn, and the host sees no medium. It
+	  starts withdrawn and never mounts anything. While lent it holds the
+	  card library's owner token, so the card has one owner at a time:
+	  the firmware or the host. A withdraw waits for the host's call in
+	  flight, syncs the card and gives the card back.
+
+if PNP_DRIVE
+
+config PNP_DRIVE_NAME
+	string "Name of the front disk"
+	default "DRIVE"
+	help
+	  The name of the front disk in the disk access layer, which the
+	  logical unit of the mass-storage class names. Choose a name that is
+	  neither a disk name of the devicetree nor an entry of
+	  FS_FATFS_CUSTOM_MOUNT_POINTS, so that no file system mounts the
+	  front disk.
+
+config PNP_DRIVE_CARD
+	string "Name of the card's disk"
+	default "SD"
+	help
+	  The disk that the front disk lends to the host: the card's disk in
+	  the disk access layer.
+
+module = PNP_DRIVE
+module-str = drive
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # PNP_DRIVE

@@ -4,13 +4,20 @@
  */
 
 /*
- * The supervisor library against the test's stand-in: the start cause's table row by row and in
- * every order of precedence. The scenarios choose the capture.
+ * The supervisor library against the test's stand-ins: the start cause's table row by row and in
+ * every order of precedence, and the watchdog that the library arms and feeds. The scenarios
+ * choose the capture.
  */
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
+#include <zephyr/drivers/watchdog.h>
+#include <zephyr/kernel.h>
+/* The analyzer's header needs the kernel's first. */
+#include <zephyr/debug/thread_analyzer.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
@@ -181,6 +188,7 @@ ZTEST(supervisor_cause, test_start_cause)
 
 	zassert_equal(fake_capture.calls, 1U);
 	zassert_true(fake_capture.pre_kernel, "the capture ran after the kernel started");
+	zassert_equal(fake_capture.calls_at_device_init, 1U, "a device started before the capture");
 	zassert_not_null(records);
 	zassert_mem_equal(records, &fake_records, sizeof(fake_records));
 	zassert_equal(pnp_supervisor_start_cause(), PNP_START_CAUSE_WATCHDOG);
@@ -192,3 +200,67 @@ ZTEST(supervisor_cause, test_start_cause)
 }
 
 ZTEST_SUITE(supervisor_cause, NULL, NULL, NULL, NULL, NULL);
+
+#if defined(CONFIG_PNP_SUPERVISOR_WATCHDOG)
+
+#define FEED_PERIOD_MS (CONFIG_PNP_SUPERVISOR_TIMEOUT_MS / 4)
+#define FEED_PERIODS   10
+
+ZTEST(supervisor_watchdog, test_armed)
+{
+	zassert_equal(fake_wdt.installs, 1U);
+	zassert_equal(fake_wdt.cfg.window.min, 0U);
+	zassert_equal(fake_wdt.cfg.window.max, CONFIG_PNP_SUPERVISOR_TIMEOUT_MS);
+	zassert_is_null(fake_wdt.cfg.callback);
+	zassert_equal(fake_wdt.cfg.flags, WDT_FLAG_RESET_SOC);
+	zassert_equal(fake_wdt.setups, 1U);
+	zassert_equal(fake_wdt.options, WDT_OPT_PAUSE_HALTED_BY_DBG);
+
+	/*
+	 * Fed on the channel that the timeout got, never before the start, at once after it: within
+	 * a tick for the timer and one more for a tick boundary between the two.
+	 */
+	zassert_equal(fake_wdt.feeds_unarmed, 0U);
+	zassert_true(fake_wdt.feeds > 0U);
+	zassert_equal(fake_wdt.feed_channel, FAKE_WDT_CHANNEL);
+	zassert_true((fake_wdt.first_feed_ms - fake_wdt.setup_ms) <= 2,
+		     "first feed %lld ms after the start",
+		     fake_wdt.first_feed_ms - fake_wdt.setup_ms);
+}
+
+ZTEST(supervisor_watchdog, test_fed_every_quarter)
+{
+	uint32_t before = fake_wdt.feeds;
+	uint32_t fed;
+
+	k_msleep(FEED_PERIODS * FEED_PERIOD_MS);
+	fed = fake_wdt.feeds - before;
+
+	TC_PRINT("%u feeds in %d ms\n", fed, FEED_PERIODS * FEED_PERIOD_MS);
+	zassert_within(fed, FEED_PERIODS, 1);
+}
+
+static struct thread_analyzer_info feeder_info;
+static bool feeder_found;
+
+static void find_feeder(struct thread_analyzer_info *info)
+{
+	if (strcmp(info->name, "pnp_supervisor") == 0) {
+		feeder_info = *info;
+		feeder_found = true;
+	}
+}
+
+ZTEST(supervisor_watchdog, test_feeder_stack)
+{
+	thread_analyzer_run(find_feeder, 0U);
+
+	zassert_true(feeder_found, "no feeder thread");
+	TC_PRINT("feeder stack: %zu of %zu bytes used\n", feeder_info.stack_used,
+		 feeder_info.stack_size);
+	zassert_true(feeder_info.stack_used < feeder_info.stack_size);
+}
+
+ZTEST_SUITE(supervisor_watchdog, NULL, NULL, NULL, NULL, NULL);
+
+#endif /* CONFIG_PNP_SUPERVISOR_WATCHDOG */

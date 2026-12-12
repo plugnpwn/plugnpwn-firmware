@@ -10,10 +10,14 @@
  * watchdog's SCRATCH registers keep their values across every reset but power-on, brown-out,
  * the RUN pin and a debugger's reset. The boot ROM uses SCRATCH4 to SCRATCH7 and the watchdog's
  * driver clears them, so the library's markers live in SCRATCH0 and SCRATCH1.
+ *
+ * Zephyr's own reboot resets the core only: the peripherals keep running and the power manager
+ * records nothing.
  */
 
 #include <stdint.h>
 
+#include <zephyr/sys/util.h>
 #include <zephyr/toolchain.h>
 
 /* The HAL's headers need its base header first. */
@@ -28,6 +32,10 @@
 #include <plugnpwn/supervisor.h>
 
 #include "supervisor_arch.h"
+
+/* A fatal error would end in Zephyr's reboot, which resets the core alone. */
+BUILD_ASSERT(!IS_ENABLED(CONFIG_RESET_ON_FATAL_ERROR),
+	     "CONFIG_RESET_ON_FATAL_ERROR resets the RP2350's core alone: leave it off");
 
 /* The table reads the records with the library's own constants. */
 BUILD_ASSERT(PNP_START_CHIP_RESET_POR == POWMAN_CHIP_RESET_HAD_POR_BITS);

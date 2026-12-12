@@ -9,7 +9,7 @@ common:
   integration_platforms:
     - qemu_cortex_m3
 tests:
-  # The table.
+  # The table and the watchdog.
   lib.supervisor: {}
   # The start cause from records that the test's capture gives.
   lib.supervisor.capture:

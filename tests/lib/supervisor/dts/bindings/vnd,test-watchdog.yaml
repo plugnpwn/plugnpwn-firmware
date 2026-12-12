@@ -1,0 +1,10 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  Watchdog of the supervisor library's test. It resets nothing: it records
+  the timeout, the options and the feeds that it receives.
+
+compatible: "vnd,test-watchdog"
+
+include: base.yaml

@@ -5,11 +5,13 @@
 
 /**
  * @file
- * @brief The cause of the latest start.
+ * @brief The cause of the latest start and a hardware watchdog.
  *
  * The library reads the chip's reset records once at start-up, before any
  * driver can touch them, and maps them to the cause of the start with one
- * ordered table.
+ * ordered table. It arms the hardware watchdog of the @c watchdog0 alias and
+ * feeds it from a cooperative thread of its own, so the watchdog does not
+ * depend on the progress of the application's work.
  *
  * The records exist on the RP2350 only. On another SoC they are unavailable
  * and the cause is @ref PNP_START_CAUSE_OTHER.
@@ -27,7 +29,7 @@ extern "C" {
 #endif
 
 /**
- * @defgroup pnp_supervisor Start cause
+ * @defgroup pnp_supervisor Start cause and watchdog
  * @{
  */
 

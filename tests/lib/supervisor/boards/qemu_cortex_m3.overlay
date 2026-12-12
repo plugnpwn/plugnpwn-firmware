@@ -1,0 +1,15 @@
+/*
+ * Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* Test set-up, not a product: the test's watchdog, which the library uses. */
+/ {
+	aliases {
+		watchdog0 = &test_watchdog;
+	};
+
+	test_watchdog: test-watchdog {
+		compatible = "vnd,test-watchdog";
+	};
+};

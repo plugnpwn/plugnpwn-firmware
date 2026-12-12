@@ -11,6 +11,18 @@
  * its own. It never formats the disk and never writes to it, and every read
  * ends by giving the disk back, so that the disk's driver can put the card to
  * rest.
+ *
+ * The card has one owner at a time, and a token stands for it. Every call of
+ * the library takes the token for its whole duration. pnp_card_take() and
+ * pnp_card_give() let one owner outside the library hold it across calls. A
+ * call that does not get the token within its wait reports @ref PNP_CARD_BUSY
+ * and leaves the card alone.
+ *
+ * The calls block and may take seconds. They are made from preemptible
+ * threads: the SD stack waits for a busy card without yielding, which in a
+ * cooperative thread would hold the processor for that time.
+ *
+ * Available with CONFIG_PNP_CARD.
  */
 
 #ifndef PLUGNPWN_CARD_H_
@@ -18,6 +30,8 @@
 
 #include <stddef.h>
 #include <stdint.h>
+
+#include <zephyr/kernel.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -40,6 +54,8 @@ enum pnp_card_status {
 	PNP_CARD_NO_FILE,
 	/** A read error, or a file longer than the buffer. */
 	PNP_CARD_BAD_FILE,
+	/** Another owner held the card for longer than the call waited for it. */
+	PNP_CARD_BUSY,
 };
 
 /** The result of pnp_card_read(). */
@@ -53,24 +69,58 @@ struct pnp_card_result {
 };
 
 /**
+ * @brief Take the card for an owner outside the library.
+ *
+ * While the token is taken, every call of the library waits for it as long as
+ * that call allows and then reports @ref PNP_CARD_BUSY. There is one token for
+ * the library, whichever disk a call names. @p timeout bounds only the wait
+ * for the token.
+ *
+ * The owner gives the token back with pnp_card_give(), once for each take,
+ * from the thread that took it or from another. Before that it ends every
+ * reference that it took to the disk, so that the library's next call finds
+ * the disk unused.
+ *
+ * @param timeout How long to wait for the token.
+ *
+ * @retval 0 The caller owns the card.
+ * @retval -EBUSY The token was held and @p timeout is K_NO_WAIT.
+ * @retval -EAGAIN The token was still held when @p timeout passed.
+ */
+int pnp_card_take(k_timeout_t timeout);
+
+/**
+ * @brief Give the card back after pnp_card_take().
+ *
+ * Called by the owner that took the token, once for each successful
+ * pnp_card_take(), from any thread. A give without a take breaks the contract:
+ * it would let two owners at the card.
+ */
+void pnp_card_give(void);
+
+/**
  * @brief Read one file whole from the FAT volume of a disk.
  *
- * Initialises @p disk, mounts its FAT volume at @p mount_point read-only and
- * without formatting, and reads the file at @p path into the library's buffer.
- * Once @p disk has initialised, the call undoes a mount that succeeded before
- * it returns, and releases the disk with one forced deinitialisation, which
- * ends every reference to the disk, those that the file system took again
- * during the read included. The disk's driver is therefore deinitialised once,
- * and the next read initialises it again. A disk that did not initialise is
- * not deinitialised. Nothing is written to the disk.
+ * Takes the card's token, waiting for it at most CONFIG_PNP_CARD_READ_WAIT_MS
+ * milliseconds. Then initialises @p disk, mounts its FAT volume at
+ * @p mount_point read-only and without formatting, and reads the file at
+ * @p path into the library's buffer. Once @p disk has initialised, the call
+ * undoes a mount that succeeded before it returns, and releases the disk with
+ * one forced deinitialisation, which ends every reference to the disk, those
+ * that the file system took again during the read included. The disk's driver
+ * is therefore deinitialised once, and the next call initialises it again. A
+ * disk that did not initialise is not deinitialised. Nothing is written to the
+ * disk. The call gives the token back before it returns.
  *
- * The call blocks and may take seconds. One caller at a time. The library owns
- * @p disk for the whole call: nothing else may hold a reference to the disk
- * across a read.
+ * The call blocks and may take seconds. The library owns @p disk for the whole
+ * call: nothing outside it may hold a reference to the disk meanwhile.
  *
  * The result in @p res:
  * - @ref PNP_CARD_OK, @c err 0: the buffer holds the file, @c len bytes; an
  *   empty file gives @c len 0.
+ * - @ref PNP_CARD_BUSY: another owner held the card, @c err -EBUSY when the
+ *   read did not wait (CONFIG_PNP_CARD_READ_WAIT_MS is 0) and -EAGAIN when it
+ *   waited. The disk was not touched.
  * - @ref PNP_CARD_NO_CARD: the disk did not initialise (@c err as the disk
  *   gave it, -ENODEV without a card), or the volume could not be mounted or
  *   the file opened for another reason than the results below.

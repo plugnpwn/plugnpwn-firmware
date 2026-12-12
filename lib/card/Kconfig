@@ -12,7 +12,9 @@ config PNP_CARD
 	  card, into a buffer of the library. It never formats the disk and
 	  never writes to it, and every read gives the disk back to its driver.
 	  It cannot be enabled while a mount may format a disk without a file
-	  system (FS_FATFS_MOUNT_MKFS).
+	  system (FS_FATFS_MOUNT_MKFS). The card has one owner at a time. Reads
+	  are made from preemptible threads: the SD stack waits for a busy card
+	  without yielding.
 
 if PNP_CARD
 
@@ -23,6 +25,15 @@ config PNP_CARD_BUFFER_SIZE
 	help
 	  The longest file that a read takes. A longer file is refused before
 	  any of it is read.
+
+config PNP_CARD_READ_WAIT_MS
+	int "Longest wait of a read for the card [ms]"
+	default 0
+	range 0 60000
+	help
+	  How long pnp_card_read() waits while another owner holds the card. A
+	  read that does not get the card in that time reports it busy. With 0
+	  such a read returns at once.
 
 module = PNP_CARD
 module-str = card

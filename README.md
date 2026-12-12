@@ -53,9 +53,10 @@ device's button with it, as the key `INPUT_KEY_0`. The driver builds; it has not
 device.
 
 A library under `lib/card/` reads one file whole from the FAT volume of the microSD card.
-It mounts the volume read-only, and it never formats the card or writes to it. It has run
-only in emulation, in QEMU against a disk in RAM. It builds for the device's board but has
-not run there.
+It mounts the volume read-only, and it never formats the card or writes to it. The card has
+one owner at a time: each call holds it for its duration, and an owner outside the library
+can hold it too. It has run only in emulation, in QEMU against a disk in RAM. It builds for
+the device's board but has not run there.
 
 A library under `lib/status_led/` drives the device's two-colour LED. It shows the colour
 that a payload sets, under ranked indications with blink patterns, and it never lights

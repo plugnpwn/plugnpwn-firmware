@@ -4,12 +4,13 @@
  */
 
 /*
- * The card read against a disk of the test: 1 MiB of RAM registered as "SD". On demand its
+ * The card library against a disk of the test: 1 MiB of RAM registered as "SD". On demand its
  * initialisation finds no card, fails or waits, its reads fail from a chosen sector on, and its
- * status reports it not initialised from a chosen status call on. It counts the
- * initialisations, status calls, reads, writes and DEINITs that reach it, and keeps the highest
- * reference count that its reads saw. Each test prepares its volume with the file system of the
- * tree before the read under test.
+ * status reports it not initialised from a chosen status call on. It counts the initialisations,
+ * status calls, reads, writes and DEINITs that reach it, and keeps the highest reference count
+ * that its reads saw. While a test watches the card's token, it also counts the initialisations,
+ * reads, writes and DEINITs that found the token free. Each test prepares its volume with the
+ * file system of the tree before the read under test.
  */
 
 #include <errno.h>
@@ -46,6 +47,12 @@
 /* The read's own reference and the mount's: any above them is a power-on by FatFs. */
 #define READ_REFS 2U
 
+/* When the test gives the token back while a read waits for it. */
+#define TOKEN_GIVE_MS 50
+
+/* The stack of the thread that measures the calls. */
+#define MEASURE_STACK_SIZE 4096
+
 /* How the disk behaves, and what reached it. */
 struct disk_state {
 	int init_err;
@@ -59,6 +66,8 @@ struct disk_state {
 	uint32_t writes;
 	uint32_t deinits;
 	uint32_t peak_refs;
+	bool watch_token;
+	uint32_t token_free;
 };
 
 static struct disk_state disk_state;
@@ -69,10 +78,20 @@ static bool in_disk(uint32_t sector, uint32_t count)
 	return (sector < SECTOR_COUNT) && (count <= (SECTOR_COUNT - sector));
 }
 
+/* While the test watches the token, counts a disk call that finds it free, and leaves it free. */
+static void check_token(void)
+{
+	if (disk_state.watch_token && (pnp_card_take(K_NO_WAIT) == 0)) {
+		disk_state.token_free++;
+		pnp_card_give();
+	}
+}
+
 static int test_disk_init(struct disk_info *disk)
 {
 	ARG_UNUSED(disk);
 
+	check_token();
 	disk_state.inits++;
 	if (disk_state.init_delay_ms > 0) {
 		(void)k_msleep(disk_state.init_delay_ms);
@@ -99,6 +118,7 @@ static int test_disk_status(struct disk_info *disk)
 
 static int test_disk_read(struct disk_info *disk, uint8_t *buf, uint32_t sector, uint32_t count)
 {
+	check_token();
 	disk_state.peak_refs = MAX(disk_state.peak_refs, (uint32_t)disk->refcnt);
 	disk_state.reads++;
 	if (!in_disk(sector, count) || ((sector + count) > disk_state.fail_from)) {
@@ -114,6 +134,7 @@ static int test_disk_write(struct disk_info *disk, const uint8_t *buf, uint32_t 
 {
 	ARG_UNUSED(disk);
 
+	check_token();
 	disk_state.writes++;
 	if (!in_disk(sector, count)) {
 		return -EIO;
@@ -132,6 +153,7 @@ static int test_disk_ioctl(struct disk_info *disk, uint8_t cmd, void *buf)
 		ret = test_disk_init(disk);
 		break;
 	case DISK_IOCTL_CTRL_DEINIT:
+		check_token();
 		disk_state.deinits++;
 		disk_state.initialised = false;
 		break;
@@ -259,12 +281,27 @@ static void read_card(struct pnp_card_result *res)
 	pnp_card_read(DISK_NAME, MOUNT_POINT, FILE_PATH, res);
 }
 
-/* What every read leaves: no reference, no write, and this many DEINITs at the disk. */
+static void assert_token_free(void)
+{
+	zassert_ok(pnp_card_take(K_NO_WAIT), "the token is held");
+	pnp_card_give();
+}
+
+/* What every read leaves: no reference, no write, this many DEINITs, and the token free. */
 static void assert_disk_released(uint32_t deinits)
 {
 	zassert_equal(disk_state.deinits, deinits, "DEINITs: %u", disk_state.deinits);
 	zassert_equal(test_disk.refcnt, 0U, "references: %u", (unsigned int)test_disk.refcnt);
 	zassert_equal(disk_state.writes, 0U, "writes: %u", disk_state.writes);
+	assert_token_free();
+}
+
+static void assert_result(const struct pnp_card_result *res, enum pnp_card_status status, int err,
+			  size_t len)
+{
+	zassert_equal(res->status, status, "status %d, err %d", res->status, res->err);
+	zassert_equal(res->err, err, "err %d", res->err);
+	zassert_equal(res->len, len, "len %zu", res->len);
 }
 
 static void assert_file_read(const struct pnp_card_result *res, size_t len)
@@ -293,6 +330,43 @@ static void check_file_of_length(size_t len)
 	assert_disk_released(1U);
 }
 
+/* Gives the token back from the system work queue, while the test waits in a call. */
+static void give_token(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	pnp_card_give();
+}
+
+static K_WORK_DELAYABLE_DEFINE(give_work, give_token);
+
+static K_THREAD_STACK_DEFINE(measure_stack, MEASURE_STACK_SIZE);
+static struct k_thread measure_thread;
+static struct pnp_card_result measure_res;
+
+static void measure_read(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	read_card(&measure_res);
+}
+
+/* Runs entry in a preemptible thread on a fresh stack: the bytes of the stack that it used. */
+static size_t stack_used_by(k_thread_entry_t entry)
+{
+	size_t unused;
+
+	(void)k_thread_create(&measure_thread, measure_stack, K_THREAD_STACK_SIZEOF(measure_stack),
+			      entry, NULL, NULL, NULL, K_PRIO_PREEMPT(1), 0, K_NO_WAIT);
+	zassert_ok(k_thread_join(&measure_thread, K_SECONDS(10)), "the calls did not end");
+	zassert_ok(k_thread_stack_space_get(&measure_thread, &unused));
+	zassert_true(unused > 0U, "the stack was used up");
+
+	return measure_thread.stack_info.size - unused;
+}
+
 static void *card_suite_setup(void)
 {
 	zassert_ok(disk_access_register(&test_disk));
@@ -303,6 +377,11 @@ static void *card_suite_setup(void)
 static void card_suite_before(void *fixture)
 {
 	ARG_UNUSED(fixture);
+
+	/* A token test that stopped half-way leaves no give pending and the token free. */
+	(void)k_work_cancel_delayable(&give_work);
+	(void)pnp_card_take(K_NO_WAIT);
+	pnp_card_give();
 
 	/* A test that stopped half-way leaves no mount and no reference to the next one. */
 	if (prep_mounted) {
@@ -514,4 +593,94 @@ ZTEST(card, test_null_argument_changes_nothing)
 	zassert_equal(res.status, PNP_CARD_BAD_FILE);
 	zassert_equal(res.err, 1);
 	zassert_equal(res.len, 1U);
+	assert_token_free();
+}
+
+ZTEST(card, test_token_held_makes_calls_busy)
+{
+	struct pnp_card_result res;
+	int64_t start;
+
+	prepare(true, 4096U);
+	zassert_ok(pnp_card_take(K_NO_WAIT));
+	zassert_equal(pnp_card_take(K_NO_WAIT), -EBUSY, "the token was taken twice");
+
+	/* A read waits as its option says: with the default, not at all. */
+	start = k_uptime_get();
+	read_card(&res);
+	if (CONFIG_PNP_CARD_READ_WAIT_MS == 0) {
+		assert_result(&res, PNP_CARD_BUSY, -EBUSY, 0U);
+	} else {
+		zassert_true(k_uptime_delta(&start) >= CONFIG_PNP_CARD_READ_WAIT_MS);
+		assert_result(&res, PNP_CARD_BUSY, -EAGAIN, 0U);
+	}
+
+	/* The busy read neither touched the disk nor gave the token back. */
+	zassert_equal(disk_state.inits, 0U, "the disk was initialised");
+	zassert_equal(pnp_card_take(K_NO_WAIT), -EBUSY, "a busy call gave the token");
+	pnp_card_give();
+	assert_disk_released(0U);
+
+	/* With the token free, the calls go through. */
+	read_card(&res);
+	assert_file_read(&res, 4096U);
+	assert_disk_released(1U);
+}
+
+ZTEST(card, test_read_waits_for_token)
+{
+	struct pnp_card_result res;
+	int64_t start;
+
+	/* Only a read that waits longer than the give comes can see it. */
+	zassume_true(CONFIG_PNP_CARD_READ_WAIT_MS > TOKEN_GIVE_MS);
+
+	prepare(true, 4096U);
+	zassert_ok(pnp_card_take(K_NO_WAIT));
+	zassert_equal(k_work_schedule(&give_work, K_MSEC(TOKEN_GIVE_MS)), 1);
+
+	start = k_uptime_get();
+	read_card(&res);
+
+	zassert_true(k_uptime_delta(&start) >= TOKEN_GIVE_MS);
+	assert_file_read(&res, 4096U);
+	assert_disk_released(1U);
+}
+
+ZTEST(card, test_calls_hold_token_throughout)
+{
+	struct pnp_card_result res;
+
+	prepare(true, 4096U);
+	disk_state.watch_token = true;
+
+	read_card(&res);
+	assert_file_read(&res, 4096U);
+
+	disk_state.watch_token = false;
+
+	/* Every disk call of the read, initialisation to DEINIT, found the token held. */
+	zassert_equal(disk_state.inits, 1U, "initialisations: %u", disk_state.inits);
+	zassert_true(disk_state.reads > 0U, "no read");
+	zassert_equal(disk_state.token_free, 0U, "the token was free at %u disk calls",
+		      disk_state.token_free);
+	assert_disk_released(1U);
+}
+
+/*
+ * The stack that a read uses, in a preemptible thread as the library's callers are. On mps2/an385
+ * with this test's disk in RAM, a read used 368 bytes. On a board the SD stack's frames come on
+ * top, below the disk layer: measure there before sizing a thread that calls the library.
+ */
+ZTEST(card, test_stack_use_is_measured)
+{
+	size_t read_used;
+
+	prepare(true, 4096U);
+
+	read_used = stack_used_by(measure_read);
+	assert_file_read(&measure_res, 4096U);
+
+	TC_PRINT("stack used: read %zu of %zu bytes\n", read_used,
+		 (size_t)measure_thread.stack_info.size);
 }

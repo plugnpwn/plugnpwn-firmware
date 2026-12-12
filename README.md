@@ -62,17 +62,25 @@ that a payload sets, under ranked indications with blink patterns, and it never 
 both colours at once. It has run only in emulation, in QEMU. It builds for the device's
 board but has not run there.
 
+A library under `lib/usb_device/` holds the device's one context of the USB device stack and
+presents a set of functions to the USB host: the keyboard, a drive, or both, with vendor and
+product ids and strings that are set at each presentation. Each presentation starts the
+device stack afresh, and a removal takes the device off the bus. The drive is the mass
+storage class's one logical unit, on a disk that the image names. It has run only in
+emulation, in QEMU on Zephyr's virtual USB controllers. It builds for the device's board, so
+far without the drive, but has not run there.
+
 A library under `lib/usb_early/` connects the device to the USB host before the USB device
 stack is initialised. Until then it completes the host's Set Address itself, and any other
 request stays unanswered until the stack takes the controller over and answers it. It has
 run only in emulation, in QEMU on Zephyr's virtual USB controllers. It builds for the
 device's board but has not run there.
 
-A library under `lib/usb_keyboard/` presents the device to the USB host as a keyboard. Its
-vendor and product ids and its strings are set each time it is presented, and it can be
-removed and presented again with another identity without a restart of the USB device
-stack. It has run only in emulation, in QEMU on Zephyr's virtual USB controllers. It builds
-for the device's board but has not run there.
+A library under `lib/usb_keyboard/` is the keyboard function of `lib/usb_device/`: it
+presents the device to the USB host as a keyboard. Its vendor and product ids and its strings
+are set each time it is presented, and it can be removed and presented again with another
+identity. It has run only in emulation, in QEMU on Zephyr's virtual USB controllers. It
+builds for the device's board but has not run there.
 
 ## Building
 
@@ -130,7 +138,7 @@ pull request.
 | `bringup/` | Bring-up images: small applications for the first power-up of a board |
 | `boards/` | Board definitions |
 | `drivers/`, `dts/bindings/` | Drivers and their devicetree bindings |
-| `lib/` | Libraries: the PnP Script virtual machine, the card read, the status LED, the early connect of the USB device and the USB keyboard |
+| `lib/` | Libraries: the PnP Script virtual machine, the card read, the status LED, the USB device, its keyboard function and the early connect of the USB device |
 | `include/plugnpwn/` | Public headers of the board and the libraries |
 | `tests/` | Test suites, the test vectors and the host test program |
 | `scripts/` | Host tools |

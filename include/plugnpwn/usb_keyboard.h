@@ -7,10 +7,11 @@
  * @file
  * @brief A USB HID boot keyboard whose identity is set at run time.
  *
- * The library defines a device context of the USB device stack on the
- * controller zephyr_udc0, at full speed only, with the device class triple
- * 0/0/0 and one bus-powered configuration of 200 mA without remote wakeup. Its
- * one interface is the image's only enabled zephyr,hid-device node, which the
+ * The keyboard is the keyboard function of the USB device library
+ * (plugnpwn/usb_device.h), whose device context is on the controller
+ * zephyr_udc0, at full speed only, with the device class triple 0/0/0 and one
+ * bus-powered configuration of 200 mA without remote wakeup. The keyboard's
+ * interface is the image's only enabled zephyr,hid-device node, which the
  * image declares: protocol-code "keyboard", in-report-size 8,
  * in-polling-period-us 1000, out-report-size 8, out-polling-period-us 1000,
  * and no label, so that the interface has no string. The report descriptor is
@@ -24,12 +25,15 @@
  * The vendor and product ids and the manufacturer, product and serial number
  * strings are set each time the keyboard is presented to the host. The
  * keyboard can be removed and presented again, with the same identity or
- * another, without a shutdown of the device stack. It sends 8-byte reports,
- * one at a time, and keeps the LED byte that the host sets.
+ * another; each presentation starts the device stack afresh. It sends 8-byte
+ * reports, one at a time, and keeps the LED byte that the host sets.
  *
  * Every function but pnp_usb_keyboard_is_presented(), pnp_usb_keyboard_ready(),
  * pnp_usb_keyboard_suspended() and pnp_usb_keyboard_leds() is called from one
  * thread at a time. Those four may be called from any thread.
+ * pnp_usb_keyboard_init(), pnp_usb_keyboard_present() and
+ * pnp_usb_keyboard_remove() are never called at the same time as
+ * pnp_usb_device_init(), pnp_usb_device_present() or pnp_usb_device_remove().
  *
  * Available with CONFIG_PNP_USB_KEYBOARD.
  */
@@ -83,30 +87,30 @@ struct pnp_usb_keyboard_identity {
 /**
  * @brief Set the keyboard up in the device stack.
  *
- * Adds the language descriptor and the manufacturer, product and serial number
- * strings to the device context, then the configuration and the class triple,
- * registers the HID device with the library's report descriptor and callbacks,
- * and registers its class in the configuration. It does not initialise the
- * device stack: the first pnp_usb_keyboard_present() does.
+ * Sets the device up with pnp_usb_device_init(), unless it was set up before,
+ * registers the HID device with the library's report descriptor and
+ * callbacks, and makes the keyboard available to the device library. It does
+ * not initialise the device stack: each pnp_usb_keyboard_present() does.
  *
  * @retval 0 The keyboard is set up.
  * @retval -ENOTSUP The device stack supports high speed
  *         (CONFIG_USBD_MAX_SPEED_HIGH) and zephyr_udc0 is a high-speed
  *         controller; the keyboard has a full-speed configuration only.
  * @retval -EALREADY The function was called before.
- * @retval -errno The device stack or the HID class refused a step; the keyboard
- *         cannot be presented.
+ * @retval -errno The device library or the HID class refused a step; the
+ *         keyboard cannot be presented.
  */
 int pnp_usb_keyboard_init(void);
 
 /**
  * @brief Present the keyboard to the host with an identity.
  *
- * Sets the ids, then writes each string into the library's buffer, one byte
- * per code unit, a unit outside 0x20 to 0x7E as '?', and resets the semaphore
- * of pnp_usb_keyboard_wait_change(). The first call then initialises the device
- * stack, which stays initialised. Every call then enables the stack, and the
- * device connects to the host.
+ * Resets the semaphore of pnp_usb_keyboard_wait_change(), then presents the
+ * keyboard set with pnp_usb_device_present(): it shuts down the device stack
+ * of the last presentation, initialises the stack afresh with the keyboard,
+ * sets the ids, writes each string into the device library's buffer, one byte
+ * per code unit, a unit outside 0x20 to 0x7E as '?', and enables the stack,
+ * and the device connects to the host.
  *
  * The caller chooses when the first call comes: the device stack must not be
  * initialised before it.
@@ -114,25 +118,31 @@ int pnp_usb_keyboard_init(void);
  * @param id The identity. Its strings are copied.
  *
  * @retval 0 The device is enabled; the identity is presented.
- * @retval -EPERM pnp_usb_keyboard_init() has not completed.
+ * @retval -EPERM pnp_usb_keyboard_init() has not completed, or the caller is an
+ *         interrupt or the system work queue.
  * @retval -EINVAL @p id is NULL, a string is longer than PNP_USB_KEYBOARD_STR_MAX,
  *         or a string has a length but no code units.
- * @retval -EBUSY An identity is presented: pnp_usb_keyboard_remove() comes first.
- * @retval -errno Setting an id, usbd_init() or usbd_enable() failed; nothing is
- *         presented.
+ * @retval -EBUSY A set is presented, the keyboard's or another:
+ *         pnp_usb_keyboard_remove() or pnp_usb_device_remove() comes first.
+ * @retval -errno A step of the device stack failed; nothing is presented.
  */
 int pnp_usb_keyboard_present(const struct pnp_usb_keyboard_identity *id);
 
 /**
  * @brief Take the keyboard off the bus.
  *
- * Disables the device stack, and the device leaves the bus. A report in flight
- * is cancelled; its completion comes from the stack's thread, and
+ * Removes the keyboard set with pnp_usb_device_remove(): it disables the
+ * device stack, and the device leaves the bus. A report in flight is
+ * cancelled; its completion comes from the stack's thread, and
  * pnp_usb_keyboard_wait_sent() takes it. Whatever the result, the identity is
- * no longer presented.
+ * no longer presented. A set that holds the drive as well is not removed here,
+ * but with pnp_usb_device_remove(), after the disk is taken away from the
+ * drive.
  *
  * @retval 0 The device has left the bus.
- * @retval -EALREADY No identity is presented.
+ * @retval -EALREADY No set is presented.
+ * @retval -EBUSY A set with the drive is presented.
+ * @retval -EPERM The caller is an interrupt or the system work queue.
  * @retval -errno usbd_disable() reported an error.
  */
 int pnp_usb_keyboard_remove(void);
@@ -146,7 +156,8 @@ int pnp_usb_keyboard_remove(void);
  *
  * @param id The identity to compare.
  *
- * @retval true The keyboard is presented, with @p id.
+ * @retval true A set with the keyboard is presented, the keyboard alone or
+ *         with the drive, with @p id.
  * @retval false Nothing is presented, another identity is, or @p id is NULL or
  *         not valid for pnp_usb_keyboard_present().
  */
@@ -158,8 +169,10 @@ bool pnp_usb_keyboard_is_presented(const struct pnp_usb_keyboard_identity *id);
  * @param since_ms If not NULL, receives the uptime in milliseconds at which the
  *        interface last joined the active configuration, or 0 if it never did.
  *
- * @retval true The interface is in the active configuration.
- * @retval false The interface is not in the active configuration.
+ * @retval true A host has configured the device (pnp_usb_device_configured())
+ *         and the interface is in the active configuration.
+ * @retval false The device is not configured, or the interface is not in the
+ *         active configuration.
  */
 bool pnp_usb_keyboard_ready(int64_t *since_ms);
 
@@ -180,8 +193,10 @@ int pnp_usb_keyboard_wait_change(k_timeout_t timeout);
 /**
  * @brief Tell whether the host has suspended the bus.
  *
- * @retval true The device stack reports the bus suspended.
- * @retval false The device stack does not report the bus suspended.
+ * @retval true A set with the keyboard is presented, and the device stack
+ *         reports the bus suspended (pnp_usb_device_suspended()).
+ * @retval false No set with the keyboard is presented, or the device stack
+ *         does not report the bus suspended.
  */
 bool pnp_usb_keyboard_suspended(void);
 

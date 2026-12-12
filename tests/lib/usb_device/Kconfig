@@ -1,0 +1,13 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+mainmenu "USB device library test"
+
+config TEST_USB_DEVICE_SECOND_LUN
+	bool "A second logical unit"
+	depends on PNP_USB_DEVICE_DRIVE
+	help
+	  The image defines a logical unit beside the library's. The class
+	  has room for one, so every set with the drive fails to initialise.
+
+source "Kconfig.zephyr"

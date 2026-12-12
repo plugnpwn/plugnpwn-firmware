@@ -61,12 +61,13 @@ in QEMU against a disk in RAM. It builds for the device's board but has not run 
 
 A library under `lib/drive/` registers a disk that stands in front of the card's disk, for a
 logical unit of Zephyr's USB mass-storage class to name, such as the drive function of
-`lib/usb_device/`; no image of this repository puts the front disk under that function yet.
-Lent, the disk passes reads and writes to the card's sectors as they are; withdrawn, it
-reports no medium. While the card is lent, every call of the card library finds it busy.
-The library never mounts the card. Its tests call the disk as the mass-storage class does,
-without the class or a USB host, and have run only in QEMU against a disk in RAM. It builds
-for the device's board but has not run there.
+`lib/usb_device/`; the application does not use the front disk yet. Lent, the disk passes
+reads and writes to the card's sectors as they are; withdrawn, it reports no medium. While
+the card is lent, every call of the card library finds it busy. The library never mounts the
+card. Its tests call the disk as the mass-storage class does, and also run it under the
+drive function with the test as the USB host on Zephyr's virtual USB controllers; they have
+run only in QEMU against a disk in RAM. It builds for the device's board but has not run
+there.
 
 A library under `lib/status_led/` drives the device's two-colour LED. It shows the colour
 that a payload sets, under ranked indications with blink patterns, and it never lights

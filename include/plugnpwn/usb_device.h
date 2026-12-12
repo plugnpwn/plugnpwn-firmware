@@ -181,15 +181,22 @@ int pnp_usb_device_present(uint32_t functions, const struct pnp_usb_identity *id
  *
  * Disables the device stack, which cancels the transfers in flight, and the
  * device leaves the bus. The stack stays initialised until the next
- * pnp_usb_device_present(). Whatever the result, no set is presented any more.
+ * pnp_usb_device_present(). Once the stack is disabled, whatever it reported,
+ * no set is presented any more; a refusal changes nothing.
  *
  * A set with the drive is removed only when the class is not inside a call of
  * the disk, because the class cannot be told to wait for it: the caller first
- * takes the disk away from the drive.
+ * takes the disk away from the drive. With the front disk (CONFIG_PNP_DRIVE),
+ * the removal is refused while the set holds the drive and the front disk is
+ * lent: pnp_drive_withdraw() comes first, and it waits for a call of the card
+ * that the class has in flight. The check is not a lock: a pnp_drive_lend() in
+ * another thread during the removal is the caller's to prevent.
  *
  * @retval 0 The device has left the bus.
  * @retval -EPERM The caller is an interrupt or the system work queue.
  * @retval -EALREADY No set is presented.
+ * @retval -EBUSY The set holds the drive and the front disk is lent
+ *         (CONFIG_PNP_DRIVE); the set stays presented.
  * @retval -errno usbd_disable() reported an error.
  */
 int pnp_usb_device_remove(void);

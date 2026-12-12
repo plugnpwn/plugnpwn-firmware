@@ -1,0 +1,14 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+tests:
+  # The front disk under the drive function, with the test as the USB host on
+  # Zephyr's virtual controller pair.
+  lib.drive.usb:
+    tags:
+      - drive
+      - usb
+    platform_allow:
+      - qemu_cortex_m3
+    integration_platforms:
+      - qemu_cortex_m3

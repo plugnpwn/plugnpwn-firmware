@@ -4,13 +4,13 @@
  */
 
 /*
- * A read takes the card's owner token and the disk, mounts its FAT volume read-only and without
- * formatting, reads the file whole and gives the disk and the token back. The disk layer counts
- * references, and the driver sees a DEINIT only when the last one goes. The read holds the
+ * Every call takes the card's owner token, takes the disk, mounts its FAT volume without
+ * formatting, does its one file operation and gives the disk and the token back. The disk layer
+ * counts references, and the driver sees a DEINIT only when the last one goes. A call holds the
  * reference of its initialisation, that of the mount's power-on, and one more each time FatFs
- * finds the disk not initialised at a later call and powers it on again. The read therefore ends
- * with one forced DEINIT, which drops them all: the driver's DEINIT runs once, and the next read
- * runs the driver's init again. While a read holds the token nobody else holds a reference: an
+ * finds the disk not initialised at a later call and powers it on again. The call therefore ends
+ * with one forced DEINIT, which drops them all: the driver's DEINIT runs once, and the next call
+ * runs the driver's init again. While a call holds the token nobody else holds a reference: an
  * owner outside the library ends its own before it gives the token back.
  */
 
@@ -18,6 +18,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include <sys/types.h>
 
 #include <zephyr/fs/fs.h>
@@ -31,6 +32,10 @@
 #include <plugnpwn/card.h>
 
 LOG_MODULE_REGISTER(pnp_card, CONFIG_PNP_CARD_LOG_LEVEL);
+
+/* The longest body and extension of a short name. */
+#define NAME_BODY_MAX 8U
+#define NAME_EXT_MAX  3U
 
 /*
  * The card's owner token. A semaphore has no owner thread and no priority inheritance, so the
@@ -47,6 +52,70 @@ static struct fs_mount_t card_mnt = {
 	.type = FS_FATFS,
 	.fs_data = &card_fat,
 };
+
+/*
+ * A character of a short name: printable ASCII, but not the space, at which FatFs ends a name,
+ * the slash and the backslash, which separate names, the dot, which is the one separator of
+ * body and extension, and the signs that FatFs rejects. A byte above ASCII would be taken in
+ * the volume's code page, not as the caller meant it.
+ */
+static bool is_name_char(char c)
+{
+	return (c > ' ') && (c < '\x7f') && (strchr("\"*+,./:;<=>?[\\]|", c) == NULL);
+}
+
+/*
+ * Whether the len characters at name form a short name: a body of one to eight characters and,
+ * optionally, a dot and an extension of one to three.
+ */
+static bool is_short_name(const char *name, size_t len)
+{
+	const char *dot = memchr(name, '.', len);
+	size_t body = len;
+	size_t ext = 0U;
+	bool valid;
+
+	if (dot != NULL) {
+		body = (size_t)(dot - name);
+		ext = len - body - 1U;
+	}
+
+	valid = (body > 0U) && (body <= NAME_BODY_MAX) &&
+		((dot == NULL) || ((ext > 0U) && (ext <= NAME_EXT_MAX)));
+
+	for (size_t i = 0U; valid && (i < len); i++) {
+		valid = (&name[i] == dot) || is_name_char(name[i]);
+	}
+
+	return valid;
+}
+
+/*
+ * Whether path is mount_point followed by one or more short names, each after one slash. FatFs
+ * without long names takes no other names, and a path under another mount point is not on the
+ * card.
+ */
+static bool is_short_path(const char *mount_point, const char *path)
+{
+	const size_t mp_len = strlen(mount_point);
+	const char *name;
+	size_t len;
+	bool valid;
+
+	if ((strncmp(path, mount_point, mp_len) != 0) || (path[mp_len] != '/')) {
+		return false;
+	}
+
+	/* name points at the slash before each name, and at the path's end after the last. */
+	name = &path[mp_len];
+	do {
+		len = strcspn(&name[1], "/");
+		valid = is_short_name(&name[1], len);
+		name = &name[1U + len];
+	} while (valid && (*name == '/'));
+
+	return valid;
+}
 
 static void read_file(const char *path, struct pnp_card_result *res)
 {
@@ -102,8 +171,54 @@ static void read_file(const char *path, struct pnp_card_result *res)
 	}
 }
 
+/* Writes the data at the end of the file, which a replace empties as it opens it. */
+static void write_file(const char *path, const void *data, size_t len,
+		       enum pnp_card_write_mode mode, struct pnp_card_result *res)
+{
+	const fs_mode_t flags =
+		FS_O_CREATE | FS_O_WRITE | ((mode == PNP_CARD_APPEND) ? FS_O_APPEND : FS_O_TRUNC);
+	struct fs_file_t file;
+	ssize_t rc;
+	int err;
+
+	fs_file_t_init(&file);
+	err = fs_open(&file, path, flags);
+	if (err != 0) {
+		res->status = PNP_CARD_FAILED;
+		res->err = err;
+		return;
+	}
+
+	rc = fs_write(&file, data, len);
+	if (rc < 0) {
+		res->status = PNP_CARD_FAILED;
+		res->err = (int)rc;
+	} else if ((size_t)rc < len) {
+		/* At a full volume FatFs stops and reports the bytes written, not an error. */
+		res->status = PNP_CARD_FULL;
+		res->err = -ENOSPC;
+		res->len = (size_t)rc;
+	} else {
+		res->status = PNP_CARD_OK;
+		res->err = 0;
+		res->len = len;
+	}
+
+	/*
+	 * The close writes the directory entry and the FAT and syncs the disk: until it succeeds
+	 * the data are not on the card. The file system frees the file even when the close fails,
+	 * so a failed close is not repeated.
+	 */
+	err = fs_close(&file);
+	if ((err != 0) && (res->status != PNP_CARD_FAILED)) {
+		res->status = PNP_CARD_FAILED;
+		res->err = err;
+		res->len = 0U;
+	}
+}
+
 /*
- * Gives back every reference that the read holds, after the unmount of a mount that succeeded.
+ * Gives back every reference that the call holds, after the unmount of a mount that succeeded.
  * An error here is logged and leaves the result as it is.
  */
 static void release_disk(const char *disk, bool mounted)
@@ -113,8 +228,9 @@ static void release_disk(const char *disk, bool mounted)
 
 	if (mounted) {
 		/*
-		 * It fails only if something else dropped the disk's references during the read,
-		 * which the library's contract forbids.
+		 * The call's own reference keeps the disk initialised, so the unmount only drops
+		 * the mount's. It fails only if something else dropped the disk's references during
+		 * the call, which the library's contract forbids.
 		 */
 		err = fs_unmount(&card_mnt);
 		if (err != 0) {
@@ -124,7 +240,7 @@ static void release_disk(const char *disk, bool mounted)
 
 	/*
 	 * A mount that failed keeps the reference of its power-on and cannot be unmounted, and
-	 * FatFs may have taken the disk again during the read. A forced DEINIT sets the count to 0
+	 * FatFs may have taken the disk again during the call. A forced DEINIT sets the count to 0
 	 * and calls the driver's DEINIT once. It returns 0 whatever the driver returns, and fails
 	 * only when the disk layer has no ioctl op of the disk to call.
 	 */
@@ -209,4 +325,29 @@ void pnp_card_read(const char *disk, const char *mount_point, const char *path,
 const uint8_t *pnp_card_data(void)
 {
 	return card_buf;
+}
+
+void pnp_card_write(const char *disk, const char *mount_point, const char *path, const void *data,
+		    size_t len, enum pnp_card_write_mode mode, k_timeout_t timeout,
+		    struct pnp_card_result *res)
+{
+	CHECKIF((disk == NULL) || (mount_point == NULL) || (path == NULL) ||
+		((data == NULL) && (len != 0U)) || (res == NULL)) {
+		return;
+	}
+
+	res->len = 0U;
+
+	/* Checked before the token: a refused call touches nothing. */
+	if (((mode != PNP_CARD_REPLACE) && (mode != PNP_CARD_APPEND)) ||
+	    !is_short_path(mount_point, path)) {
+		res->status = PNP_CARD_FAILED;
+		res->err = -EINVAL;
+		return;
+	}
+
+	if (card_begin(disk, mount_point, FS_MOUNT_FLAG_NO_FORMAT, timeout, res)) {
+		write_file(path, data, len, mode, res);
+		card_end(disk, true);
+	}
 }

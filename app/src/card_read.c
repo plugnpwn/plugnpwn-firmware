@@ -29,7 +29,7 @@
 #define CARD_PATH  CARD_MOUNT "/inject.bin"
 
 /*
- * Measured in emulation, the FAT mount and read of a test disk use 368 bytes.
+ * Measured in emulation, the FAT mount and read of a test disk use 384 bytes.
  * On the board the SD stack's initialisation of the card comes on top. The
  * size is expected to leave room for it, which the first run on the board has
  * to confirm.

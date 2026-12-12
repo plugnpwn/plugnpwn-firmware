@@ -5,12 +5,13 @@
 
 /*
  * The card library against a disk of the test: 1 MiB of RAM registered as "SD". On demand its
- * initialisation finds no card, fails or waits, its reads fail from a chosen sector on, and its
- * status reports it not initialised from a chosen status call on. It counts the initialisations,
- * status calls, reads, writes and DEINITs that reach it, and keeps the highest reference count
- * that its reads saw. While a test watches the card's token, it also counts the initialisations,
- * reads, writes and DEINITs that found the token free. Each test prepares its volume with the
- * file system of the tree before the read under test.
+ * initialisation finds no card, fails or waits, its reads and its writes fail from a chosen
+ * sector on, and its status reports it not initialised from a chosen status call on. It counts
+ * the initialisations, status calls, reads, writes, syncs and DEINITs that reach it, and keeps
+ * the highest reference count that its reads saw. While a test watches the card's token, it also
+ * counts the initialisations, reads, writes and DEINITs that found the token free. Each test
+ * prepares its volume with the file system of the tree before the call under test, and checks
+ * what a write left with a mount of its own.
  */
 
 #include <errno.h>
@@ -24,6 +25,8 @@
 #include <zephyr/fs/fs.h>
 #include <zephyr/kernel.h>
 #include <zephyr/storage/disk_access.h>
+#include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/printk.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
@@ -34,6 +37,11 @@
 #define DISK_NAME    "SD"
 #define MOUNT_POINT  "/SD:"
 #define FILE_PATH    MOUNT_POINT "/FILE.BIN"
+#define FILE_ENTRY   "FILE    BIN"
+#define LOG_PATH     MOUNT_POINT "/LOG.TXT"
+#define NEW_PATH     MOUNT_POINT "/NEW.BIN"
+#define FILL_PATH    MOUNT_POINT "/FILL.BIN"
+#define DIR_PATH     MOUNT_POINT "/DIR"
 #define SECTOR_SIZE  512U
 #define SECTOR_COUNT 2048U
 #define BUFFER_SIZE  ((size_t)CONFIG_PNP_CARD_BUFFER_SIZE)
@@ -44,26 +52,52 @@
 /* A first faulty sector or status call that the disk never reaches. */
 #define NO_FAILURE UINT32_MAX
 
-/* The read's own reference and the mount's: any above them is a power-on by FatFs. */
-#define READ_REFS 2U
+/* The call's own reference and the mount's: any above them is a power-on by FatFs. */
+#define CALL_REFS 2U
 
-/* When the test gives the token back while a read waits for it. */
+/* The data that the writes under test take their bytes from. */
+#define DATA_SIZE 16384U
+
+/* What a full volume leaves free for the write under test: whole clusters. */
+#define FULL_GAP 8192U
+
+/* The token's waits: one that runs out, the give that ends one, and one that never runs out. */
+#define TOKEN_WAIT_MS 100
 #define TOKEN_GIVE_MS 50
+#define TOKEN_LONG_MS 2000
 
 /* The stack of the thread that measures the calls. */
 #define MEASURE_STACK_SIZE 4096
+
+/*
+ * Where the boot sector of FAT12 and FAT16 keeps the layout, and what a directory entry holds:
+ * its name, whose first byte also marks a deleted entry, and its attributes.
+ */
+#define BPB_RSVD_SEC_CNT 14
+#define BPB_NUM_FATS     16
+#define BPB_ROOT_ENT_CNT 17
+#define BPB_FAT_SZ16     22
+#define DIR_ENTRY_SIZE   32U
+#define DIR_NAME_SIZE    11U
+#define DIR_DELETED      0xe5U
+#define DIR_ATTR         11U
+#define ATTR_READ_ONLY   0x01U
+#define ATTR_VOLUME_ID   0x08U
+#define ATTR_ARCHIVE     0x20U
 
 /* How the disk behaves, and what reached it. */
 struct disk_state {
 	int init_err;
 	int32_t init_delay_ms;
 	uint32_t fail_from;
+	uint32_t write_fail_from;
 	uint32_t uninit_from;
 	bool initialised;
 	uint32_t inits;
 	uint32_t status_calls;
 	uint32_t reads;
 	uint32_t writes;
+	uint32_t syncs;
 	uint32_t deinits;
 	uint32_t peak_refs;
 	bool watch_token;
@@ -72,6 +106,7 @@ struct disk_state {
 
 static struct disk_state disk_state;
 static uint8_t disk_image[SECTOR_COUNT * SECTOR_SIZE];
+static uint8_t write_data[DATA_SIZE];
 
 static bool in_disk(uint32_t sector, uint32_t count)
 {
@@ -136,7 +171,7 @@ static int test_disk_write(struct disk_info *disk, const uint8_t *buf, uint32_t 
 
 	check_token();
 	disk_state.writes++;
-	if (!in_disk(sector, count)) {
+	if (!in_disk(sector, count) || ((sector + count) > disk_state.write_fail_from)) {
 		return -EIO;
 	}
 	memcpy(&disk_image[sector * SECTOR_SIZE], buf, count * SECTOR_SIZE);
@@ -158,6 +193,7 @@ static int test_disk_ioctl(struct disk_info *disk, uint8_t cmd, void *buf)
 		disk_state.initialised = false;
 		break;
 	case DISK_IOCTL_CTRL_SYNC:
+		disk_state.syncs++;
 		break;
 	case DISK_IOCTL_GET_SECTOR_COUNT:
 		*(uint32_t *)buf = SECTOR_COUNT;
@@ -189,7 +225,7 @@ static struct disk_info test_disk = {
 	.ops = &test_disk_ops,
 };
 
-/* The test's own mount, with which it prepares each volume. */
+/* The test's own mount, with which it prepares each volume and checks what a call left. */
 static FATFS prep_fat;
 static struct fs_mount_t prep_mnt = {
 	.type = FS_FATFS,
@@ -202,6 +238,24 @@ static bool prep_mounted;
 static uint8_t pattern_byte(size_t i)
 {
 	return (uint8_t)((((uint32_t)i + 1U) * 2654435761U) >> 24);
+}
+
+/* Byte i of the data of a write: another such sequence. */
+static uint8_t data_byte(size_t i)
+{
+	return (uint8_t)((((uint32_t)i + 1U) * 2246822519U) >> 24);
+}
+
+/* Clears what reached the disk, before the call under test. */
+static void reset_counts(void)
+{
+	disk_state.inits = 0U;
+	disk_state.status_calls = 0U;
+	disk_state.reads = 0U;
+	disk_state.writes = 0U;
+	disk_state.syncs = 0U;
+	disk_state.deinits = 0U;
+	disk_state.peak_refs = 0U;
 }
 
 /*
@@ -240,12 +294,136 @@ static void prepare(bool with_file, size_t len)
 	zassert_ok(disk_access_ioctl(DISK_NAME, DISK_IOCTL_CTRL_DEINIT, NULL));
 	zassert_equal(test_disk.refcnt, 0U);
 
-	disk_state.inits = 0U;
-	disk_state.status_calls = 0U;
-	disk_state.reads = 0U;
-	disk_state.writes = 0U;
-	disk_state.deinits = 0U;
-	disk_state.peak_refs = 0U;
+	reset_counts();
+}
+
+/* Mounts the volume with the test's own mount, to prepare it or to check what a call left. */
+static void test_mount(void)
+{
+	zassert_ok(fs_mount(&prep_mnt));
+	prep_mounted = true;
+}
+
+/* The unmount's power-off gives the mount's reference back: no reference stays. */
+static void test_unmount(void)
+{
+	zassert_ok(fs_unmount(&prep_mnt));
+	prep_mounted = false;
+	zassert_equal(test_disk.refcnt, 0U, "references: %u", (unsigned int)test_disk.refcnt);
+}
+
+/*
+ * Fills the volume with a file of the test, so that exactly gap bytes stay free, and clears the
+ * counters.
+ */
+static void fill_volume(size_t gap)
+{
+	static uint8_t chunk[4096];
+	struct fs_statvfs st;
+	struct fs_file_t file;
+	size_t left;
+	size_t n;
+
+	test_mount();
+	zassert_ok(fs_statvfs(MOUNT_POINT, &st));
+	zassert_equal(gap % st.f_frsize, 0U, "clusters of %lu bytes", st.f_frsize);
+	zassert_true((st.f_bfree * st.f_frsize) > gap, "%lu clusters free", st.f_bfree);
+	left = (st.f_bfree * st.f_frsize) - gap;
+
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, FILL_PATH, FS_O_CREATE | FS_O_WRITE));
+	while (left > 0U) {
+		n = MIN(left, sizeof(chunk));
+		zassert_equal(fs_write(&file, chunk, n), (ssize_t)n);
+		left -= n;
+	}
+	zassert_ok(fs_close(&file));
+
+	zassert_ok(fs_statvfs(MOUNT_POINT, &st));
+	zassert_equal(st.f_bfree * st.f_frsize, gap, "%lu clusters free", st.f_bfree);
+	test_unmount();
+
+	reset_counts();
+}
+
+/* The first sector of the root directory of the FAT12 or FAT16 volume that fs_mkfs() made. */
+static uint32_t root_dir_sector(void)
+{
+	const uint16_t fat_size = sys_get_le16(&disk_image[BPB_FAT_SZ16]);
+
+	/* FAT32 keeps its root directory in clusters, and its FAT size elsewhere. */
+	zassert_not_equal(fat_size, 0U, "not a FAT12 or FAT16 volume");
+
+	return sys_get_le16(&disk_image[BPB_RSVD_SEC_CNT]) +
+	       ((uint32_t)disk_image[BPB_NUM_FATS] * fat_size);
+}
+
+/* The offset in the image just past the root directory, whose size FAT12 and FAT16 fix. */
+static size_t root_dir_end(void)
+{
+	return ((size_t)root_dir_sector() * SECTOR_SIZE) +
+	       ((size_t)sys_get_le16(&disk_image[BPB_ROOT_ENT_CNT]) * DIR_ENTRY_SIZE);
+}
+
+/* The first sector of the data area, which follows the root directory. */
+static uint32_t data_first_sector(void)
+{
+	return (uint32_t)DIV_ROUND_UP(root_dir_end(), SECTOR_SIZE);
+}
+
+/* The offset in the image of the root directory's entry whose 11-byte name is name. */
+static size_t root_entry(const char *name)
+{
+	const size_t end = root_dir_end();
+	size_t at = (size_t)root_dir_sector() * SECTOR_SIZE;
+
+	while ((at < end) && (memcmp(&disk_image[at], name, DIR_NAME_SIZE) != 0)) {
+		at += DIR_ENTRY_SIZE;
+	}
+	zassert_true(at < end, "no entry %s in the root directory", name);
+
+	return at;
+}
+
+/* Gives every free entry of the root directory an empty file of its own, so that none is left. */
+static void fill_root_dir(void)
+{
+	const size_t end = root_dir_end();
+	char name[DIR_NAME_SIZE + 1U];
+	unsigned int files = 0U;
+
+	for (size_t at = (size_t)root_dir_sector() * SECTOR_SIZE; at < end; at += DIR_ENTRY_SIZE) {
+		if ((disk_image[at] == 0U) || (disk_image[at] == DIR_DELETED)) {
+			(void)snprintk(name, sizeof(name), "F%07uBIN", files);
+			files++;
+			memset(&disk_image[at], 0, DIR_ENTRY_SIZE);
+			memcpy(&disk_image[at], name, DIR_NAME_SIZE);
+			disk_image[at + DIR_ATTR] = ATTR_ARCHIVE;
+		}
+	}
+	zassert_true(files > 0U, "the root directory was full already");
+}
+
+/*
+ * Puts a volume label into the first free entry of the root directory, where a host that labels
+ * the volume puts it. Returns the entry's offset in the image.
+ */
+static size_t put_label(void)
+{
+	static const char label[DIR_NAME_SIZE + 1U] = "PLUGNPWN   ";
+	const size_t root = (size_t)root_dir_sector() * SECTOR_SIZE;
+	size_t at = root;
+
+	while ((at < (root + SECTOR_SIZE)) && (disk_image[at] != 0U)) {
+		at += DIR_ENTRY_SIZE;
+	}
+	zassert_true(at < (root + SECTOR_SIZE), "no free entry in the root directory");
+
+	memset(&disk_image[at], 0, DIR_ENTRY_SIZE);
+	memcpy(&disk_image[at], label, DIR_NAME_SIZE);
+	disk_image[at + DIR_ATTR] = ATTR_VOLUME_ID;
+
+	return at;
 }
 
 /* The first sector of the test file's data, or SECTOR_COUNT when no sector starts with it. */
@@ -281,19 +459,32 @@ static void read_card(struct pnp_card_result *res)
 	pnp_card_read(DISK_NAME, MOUNT_POINT, FILE_PATH, res);
 }
 
+/* A write of the first len bytes of the data, without a wait for the token. */
+static void write_card(const char *path, size_t len, enum pnp_card_write_mode mode,
+		       struct pnp_card_result *res)
+{
+	pnp_card_write(DISK_NAME, MOUNT_POINT, path, write_data, len, mode, K_NO_WAIT, res);
+}
+
 static void assert_token_free(void)
 {
 	zassert_ok(pnp_card_take(K_NO_WAIT), "the token is held");
 	pnp_card_give();
 }
 
-/* What every read leaves: no reference, no write, this many DEINITs, and the token free. */
-static void assert_disk_released(uint32_t deinits)
+/* What every call leaves: no reference, this many DEINITs at the disk, and the token free. */
+static void assert_released(uint32_t deinits)
 {
 	zassert_equal(disk_state.deinits, deinits, "DEINITs: %u", disk_state.deinits);
 	zassert_equal(test_disk.refcnt, 0U, "references: %u", (unsigned int)test_disk.refcnt);
-	zassert_equal(disk_state.writes, 0U, "writes: %u", disk_state.writes);
 	assert_token_free();
+}
+
+/* What a call that changes nothing leaves: the disk released, and no write. */
+static void assert_disk_released(uint32_t deinits)
+{
+	assert_released(deinits);
+	zassert_equal(disk_state.writes, 0U, "writes: %u", disk_state.writes);
 }
 
 static void assert_result(const struct pnp_card_result *res, enum pnp_card_status status, int err,
@@ -302,6 +493,15 @@ static void assert_result(const struct pnp_card_result *res, enum pnp_card_statu
 	zassert_equal(res->status, status, "status %d, err %d", res->status, res->err);
 	zassert_equal(res->err, err, "err %d", res->err);
 	zassert_equal(res->len, len, "len %zu", res->len);
+}
+
+/* What a write that succeeded leaves: the data written, the disk synced and released. */
+static void assert_written(const struct pnp_card_result *res, size_t len)
+{
+	assert_result(res, PNP_CARD_OK, 0, len);
+	zassert_true(disk_state.writes > 0U, "nothing was written");
+	zassert_true(disk_state.syncs > 0U, "the disk was not synced");
+	assert_released(1U);
 }
 
 static void assert_file_read(const struct pnp_card_result *res, size_t len)
@@ -317,6 +517,53 @@ static void assert_file_read(const struct pnp_card_result *res, size_t len)
 		i++;
 	}
 	zassert_equal(i, len, "byte %zu differs", i);
+}
+
+/*
+ * Checks with the test's own mount that the file at path holds len bytes: the first head bytes
+ * of the test file's sequence, then the data of the writes from their start.
+ */
+static void assert_file_holds(const char *path, size_t head, size_t len)
+{
+	static uint8_t chunk[SECTOR_SIZE];
+	struct fs_dirent entry;
+	struct fs_file_t file;
+	size_t done = 0U;
+	ssize_t rc;
+
+	test_mount();
+	zassert_ok(fs_stat(path, &entry), "no file %s", path);
+	zassert_equal(entry.type, FS_DIR_ENTRY_FILE);
+	zassert_equal(entry.size, len, "size %zu", entry.size);
+
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, path, FS_O_READ));
+	while (done < len) {
+		rc = fs_read(&file, chunk, MIN(sizeof(chunk), len - done));
+		zassert_true(rc > 0, "read: %d", (int)rc);
+		for (size_t i = 0U; i < (size_t)rc; i++) {
+			const size_t at = done + i;
+			const uint8_t byte = (at < head) ? pattern_byte(at) : data_byte(at - head);
+
+			zassert_equal(chunk[i], byte, "byte %zu differs", at);
+		}
+		done += (size_t)rc;
+	}
+	zassert_ok(fs_close(&file));
+	test_unmount();
+}
+
+/* Checks with the test's own mount what fs_stat() gives for path, and the entry's type. */
+static void assert_stat(const char *path, int err, enum fs_dir_entry_type type)
+{
+	struct fs_dirent entry = {0};
+
+	test_mount();
+	zassert_equal(fs_stat(path, &entry), err, "stat of %s", path);
+	if (err == 0) {
+		zassert_equal(entry.type, type, "type %d", entry.type);
+	}
+	test_unmount();
 }
 
 static void check_file_of_length(size_t len)
@@ -342,7 +589,7 @@ static K_WORK_DELAYABLE_DEFINE(give_work, give_token);
 
 static K_THREAD_STACK_DEFINE(measure_stack, MEASURE_STACK_SIZE);
 static struct k_thread measure_thread;
-static struct pnp_card_result measure_res;
+static struct pnp_card_result measure_res[3];
 
 static void measure_read(void *p1, void *p2, void *p3)
 {
@@ -350,7 +597,19 @@ static void measure_read(void *p1, void *p2, void *p3)
 	ARG_UNUSED(p2);
 	ARG_UNUSED(p3);
 
-	read_card(&measure_res);
+	read_card(&measure_res[0]);
+}
+
+/* A new file, an append to it, and a replace that empties it first. */
+static void measure_writes(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	write_card(NEW_PATH, 4096U, PNP_CARD_REPLACE, &measure_res[0]);
+	write_card(NEW_PATH, 1000U, PNP_CARD_APPEND, &measure_res[1]);
+	write_card(NEW_PATH, 2048U, PNP_CARD_REPLACE, &measure_res[2]);
 }
 
 /* Runs entry in a preemptible thread on a fresh stack: the bytes of the stack that it used. */
@@ -369,6 +628,10 @@ static size_t stack_used_by(k_thread_entry_t entry)
 
 static void *card_suite_setup(void)
 {
+	for (size_t i = 0U; i < sizeof(write_data); i++) {
+		write_data[i] = data_byte(i);
+	}
+
 	zassert_ok(disk_access_register(&test_disk));
 
 	return NULL;
@@ -397,6 +660,7 @@ static void card_suite_before(void *fixture)
 	memset(disk_image, 0, sizeof(disk_image));
 	disk_state = (struct disk_state){
 		.fail_from = NO_FAILURE,
+		.write_fail_from = NO_FAILURE,
 		.uninit_from = NO_FAILURE,
 	};
 }
@@ -557,7 +821,7 @@ ZTEST(card, test_uninit_status_during_read_releases_disk)
 	read_card(&res);
 
 	/* Whatever the result: FatFs took the disk again, and every reference was given back. */
-	zassert_true(disk_state.peak_refs > READ_REFS, "references: at most %u",
+	zassert_true(disk_state.peak_refs > CALL_REFS, "references: at most %u",
 		     disk_state.peak_refs);
 	assert_disk_released(1U);
 
@@ -589,11 +853,356 @@ ZTEST(card, test_null_argument_changes_nothing)
 	pnp_card_read(DISK_NAME, MOUNT_POINT, NULL, &res);
 	pnp_card_read(DISK_NAME, MOUNT_POINT, FILE_PATH, NULL);
 
+	pnp_card_write(NULL, MOUNT_POINT, FILE_PATH, write_data, 1U, PNP_CARD_REPLACE, K_NO_WAIT,
+		       &res);
+	pnp_card_write(DISK_NAME, NULL, FILE_PATH, write_data, 1U, PNP_CARD_REPLACE, K_NO_WAIT,
+		       &res);
+	pnp_card_write(DISK_NAME, MOUNT_POINT, NULL, write_data, 1U, PNP_CARD_REPLACE, K_NO_WAIT,
+		       &res);
+	pnp_card_write(DISK_NAME, MOUNT_POINT, FILE_PATH, NULL, 1U, PNP_CARD_REPLACE, K_NO_WAIT,
+		       &res);
+	pnp_card_write(DISK_NAME, MOUNT_POINT, FILE_PATH, write_data, 1U, PNP_CARD_REPLACE,
+		       K_NO_WAIT, NULL);
+
 	zassert_equal(disk_state.inits, 0U, "the disk was initialised");
 	zassert_equal(res.status, PNP_CARD_BAD_FILE);
 	zassert_equal(res.err, 1);
 	zassert_equal(res.len, 1U);
 	assert_token_free();
+}
+
+ZTEST(card, test_replace_creates_file)
+{
+	struct pnp_card_result res;
+
+	prepare(false, 0U);
+	write_card(FILE_PATH, 1001U, PNP_CARD_REPLACE, &res);
+
+	assert_written(&res, 1001U);
+	assert_file_holds(FILE_PATH, 0U, 1001U);
+}
+
+ZTEST(card, test_replace_empties_existing_file)
+{
+	struct pnp_card_result res;
+
+	prepare(true, 4096U);
+	write_card(FILE_PATH, 1001U, PNP_CARD_REPLACE, &res);
+
+	/* Shorter than the file was, and none of its old bytes. */
+	assert_written(&res, 1001U);
+	assert_file_holds(FILE_PATH, 0U, 1001U);
+}
+
+ZTEST(card, test_append_creates_file)
+{
+	struct pnp_card_result res;
+
+	prepare(false, 0U);
+	write_card(LOG_PATH, 100U, PNP_CARD_APPEND, &res);
+
+	assert_written(&res, 100U);
+	assert_file_holds(LOG_PATH, 0U, 100U);
+}
+
+ZTEST(card, test_append_adds_to_existing_file)
+{
+	struct pnp_card_result res;
+
+	prepare(true, 4096U);
+	write_card(FILE_PATH, 1000U, PNP_CARD_APPEND, &res);
+
+	assert_written(&res, 1000U);
+	assert_file_holds(FILE_PATH, 4096U, 5096U);
+}
+
+ZTEST(card, test_empty_write_creates_or_keeps_file)
+{
+	struct pnp_card_result res;
+
+	prepare(true, 4096U);
+	pnp_card_write(DISK_NAME, MOUNT_POINT, NEW_PATH, NULL, 0U, PNP_CARD_REPLACE, K_NO_WAIT,
+		       &res);
+
+	assert_written(&res, 0U);
+	assert_file_holds(NEW_PATH, 0U, 0U);
+
+	/* An empty append leaves the file as it was. */
+	reset_counts();
+	pnp_card_write(DISK_NAME, MOUNT_POINT, FILE_PATH, NULL, 0U, PNP_CARD_APPEND, K_NO_WAIT,
+		       &res);
+
+	assert_result(&res, PNP_CARD_OK, 0, 0U);
+	assert_released(1U);
+	assert_file_holds(FILE_PATH, 4096U, 4096U);
+}
+
+ZTEST(card, test_write_to_directory_is_failed)
+{
+	struct pnp_card_result res;
+
+	prepare(false, 0U);
+	test_mount();
+	zassert_ok(fs_mkdir(DIR_PATH));
+	test_unmount();
+	reset_counts();
+
+	write_card(DIR_PATH, 100U, PNP_CARD_REPLACE, &res);
+	assert_result(&res, PNP_CARD_FAILED, -EACCES, 0U);
+
+	write_card(DIR_PATH, 100U, PNP_CARD_APPEND, &res);
+	assert_result(&res, PNP_CARD_FAILED, -EACCES, 0U);
+
+	assert_disk_released(2U);
+	assert_stat(DIR_PATH, 0, FS_DIR_ENTRY_DIR);
+}
+
+ZTEST(card, test_read_only_file_is_kept)
+{
+	struct pnp_card_result res;
+
+	prepare(true, 4096U);
+	disk_image[root_entry(FILE_ENTRY) + DIR_ATTR] |= ATTR_READ_ONLY;
+
+	write_card(FILE_PATH, 1001U, PNP_CARD_REPLACE, &res);
+	assert_result(&res, PNP_CARD_FAILED, -EACCES, 0U);
+
+	write_card(FILE_PATH, 100U, PNP_CARD_APPEND, &res);
+	assert_result(&res, PNP_CARD_FAILED, -EACCES, 0U);
+
+	assert_disk_released(2U);
+	assert_file_holds(FILE_PATH, 4096U, 4096U);
+}
+
+ZTEST(card, test_full_root_directory_is_failed)
+{
+	struct pnp_card_result res;
+
+	prepare(false, 0U);
+	fill_root_dir();
+
+	/* The root directory of FAT12 cannot grow: a new file finds no entry. */
+	write_card(NEW_PATH, 100U, PNP_CARD_REPLACE, &res);
+
+	assert_result(&res, PNP_CARD_FAILED, -EACCES, 0U);
+	assert_disk_released(1U);
+}
+
+ZTEST(card, test_full_volume_is_full)
+{
+	struct pnp_card_result res;
+
+	prepare(false, 0U);
+	fill_volume(FULL_GAP);
+
+	write_card(FILE_PATH, 2U * FULL_GAP, PNP_CARD_REPLACE, &res);
+
+	/* The bytes that fitted are in the file, closed and synced. */
+	assert_result(&res, PNP_CARD_FULL, -ENOSPC, FULL_GAP);
+	zassert_true(disk_state.syncs > 0U, "the disk was not synced");
+	assert_released(1U);
+	assert_file_holds(FILE_PATH, 0U, FULL_GAP);
+}
+
+ZTEST(card, test_write_on_disk_without_volume_is_no_volume)
+{
+	struct pnp_card_result res;
+
+	/* The disk is all zeros: it holds no FAT volume, and no call may make one. */
+	write_card(FILE_PATH, 1001U, PNP_CARD_REPLACE, &res);
+	assert_result(&res, PNP_CARD_NO_VOLUME, -ENODEV, 0U);
+	assert_disk_released(1U);
+
+	reset_counts();
+	write_card(LOG_PATH, 100U, PNP_CARD_APPEND, &res);
+	assert_result(&res, PNP_CARD_NO_VOLUME, -ENODEV, 0U);
+	assert_disk_released(1U);
+
+	zassert_true(image_is_zero(), "the disk changed");
+}
+
+ZTEST(card, test_write_to_absent_card_is_no_card)
+{
+	struct pnp_card_result res;
+
+	disk_state.init_err = -ENODEV;
+
+	write_card(FILE_PATH, 1001U, PNP_CARD_REPLACE, &res);
+	assert_result(&res, PNP_CARD_NO_CARD, -ENODEV, 0U);
+
+	zassert_equal(disk_state.inits, 1U);
+	assert_disk_released(0U);
+}
+
+ZTEST(card, test_write_error_is_failed)
+{
+	struct pnp_card_result res;
+
+	prepare(true, 4096U);
+	disk_state.write_fail_from = 0U;
+
+	write_card(FILE_PATH, 1001U, PNP_CARD_REPLACE, &res);
+
+	assert_result(&res, PNP_CARD_FAILED, -EIO, 0U);
+	zassert_true(disk_state.writes > 0U, "no write was tried");
+	assert_released(1U);
+
+	/* No write reached the disk: the file is as it was. */
+	disk_state.write_fail_from = NO_FAILURE;
+	assert_file_holds(FILE_PATH, 4096U, 4096U);
+}
+
+ZTEST(card, test_close_error_is_failed)
+{
+	struct pnp_card_result res;
+	uint32_t first;
+
+	prepare(false, 0U);
+	/*
+	 * The new file starts at the first sector of the data area, and every write after that
+	 * sector fails. fs_write() writes the data's first whole sector itself and keeps the rest
+	 * in FatFs's buffer, which only the close writes: the write succeeds, the close fails.
+	 */
+	first = data_first_sector();
+	disk_state.write_fail_from = first + 1U;
+
+	write_card(NEW_PATH, 1001U, PNP_CARD_REPLACE, &res);
+
+	assert_result(&res, PNP_CARD_FAILED, -EIO, 0U);
+	zassert_mem_equal(&disk_image[first * SECTOR_SIZE], write_data, SECTOR_SIZE,
+			  "the write did not reach the disk");
+	assert_released(1U);
+}
+
+ZTEST(card, test_uninit_status_during_write_releases_disk)
+{
+	struct pnp_card_result res;
+
+	prepare(true, 4096U);
+	/* From the first status call on, the disk reports that it is not initialised. */
+	disk_state.uninit_from = 1U;
+
+	write_card(FILE_PATH, 1001U, PNP_CARD_REPLACE, &res);
+
+	/* Whatever the result: FatFs took the disk again, and every reference was given back. */
+	zassert_true(disk_state.peak_refs > CALL_REFS, "references: at most %u",
+		     disk_state.peak_refs);
+	assert_released(1U);
+}
+
+ZTEST(card, test_writes_keep_boot_sector_and_label)
+{
+	static uint8_t boot[SECTOR_SIZE];
+	uint8_t label[DIR_ENTRY_SIZE];
+	struct pnp_card_result res;
+	size_t at;
+
+	prepare(true, 4096U);
+	at = put_label();
+	memcpy(boot, disk_image, sizeof(boot));
+	memcpy(label, &disk_image[at], sizeof(label));
+
+	write_card(FILE_PATH, 1001U, PNP_CARD_REPLACE, &res);
+	assert_result(&res, PNP_CARD_OK, 0, 1001U);
+	write_card(LOG_PATH, 100U, PNP_CARD_APPEND, &res);
+	assert_result(&res, PNP_CARD_OK, 0, 100U);
+	write_card(NEW_PATH, 4096U, PNP_CARD_REPLACE, &res);
+	assert_result(&res, PNP_CARD_OK, 0, 4096U);
+
+	zassert_true(disk_state.writes > 0U, "nothing was written");
+	zassert_mem_equal(disk_image, boot, sizeof(boot), "the boot sector changed");
+	zassert_mem_equal(&disk_image[at], label, sizeof(label), "the label changed");
+}
+
+ZTEST(card, test_name_not_8_3_is_refused)
+{
+	static const char *const paths[] = {
+		/* A body of nine characters. */
+		MOUNT_POINT "/LONGNAME1.BIN",
+		/* An extension of four. */
+		MOUNT_POINT "/FILE.BINS",
+		/* Two dots. */
+		MOUNT_POINT "/FILE.B.N",
+		/* No body. */
+		MOUNT_POINT "/.BIN",
+		/* A dot without an extension. */
+		MOUNT_POINT "/FILE.",
+		/* A space, at which FatFs would end the name. */
+		MOUNT_POINT "/MY FILE.BIN",
+		/* A sign that FatFs rejects. */
+		MOUNT_POINT "/A+B.BIN",
+		/* A backslash, which FatFs reads as a separator. */
+		MOUNT_POINT "/A\\B.BIN",
+		/* A byte above ASCII. */
+		MOUNT_POINT "/CAF\xc3\xa9.BIN",
+		/* A long directory name. */
+		MOUNT_POINT "/LONGDIRNAME/FILE.BIN",
+		/* An empty name between two slashes. */
+		MOUNT_POINT "/DIR//FILE.BIN",
+		/* A slash at the end. */
+		MOUNT_POINT "/FILE.BIN/",
+		/* No name at all. */
+		MOUNT_POINT "/",
+		/* No slash after the mount point. */
+		MOUNT_POINT "FILE.BIN",
+		/* Another mount point. */
+		"/XD:/FILE.BIN",
+	};
+	struct pnp_card_result res;
+
+	prepare(true, 4096U);
+
+	for (size_t i = 0U; i < ARRAY_SIZE(paths); i++) {
+		write_card(paths[i], 16U, PNP_CARD_REPLACE, &res);
+		zassert_equal(res.status, PNP_CARD_FAILED, "write %s: status %d", paths[i],
+			      res.status);
+		assert_result(&res, PNP_CARD_FAILED, -EINVAL, 0U);
+	}
+
+	/* An unknown mode is refused in the same way. */
+	write_card(FILE_PATH, 16U, (enum pnp_card_write_mode)2, &res);
+	assert_result(&res, PNP_CARD_FAILED, -EINVAL, 0U);
+
+	/* Refused before the token and the disk: nothing reached the disk. */
+	zassert_equal(disk_state.inits, 0U, "the disk was initialised");
+	assert_disk_released(0U);
+}
+
+ZTEST(card, test_8_3_names_are_written)
+{
+	static const char *const paths[] = {
+		/* The longest name. */
+		MOUNT_POINT "/ABCDEFGH.BIN",
+		/* A name without an extension. */
+		MOUNT_POINT "/NOEXT",
+		/* Signs that FAT takes in such a name. */
+		MOUNT_POINT "/A_B-1~2.$#!",
+		/* Small letters, which FAT stores as capitals. */
+		MOUNT_POINT "/lower.txt",
+		/* A name in a directory. */
+		DIR_PATH "/IN.DIR",
+	};
+	struct pnp_card_result res;
+
+	prepare(false, 0U);
+	test_mount();
+	zassert_ok(fs_mkdir(DIR_PATH));
+	test_unmount();
+
+	for (size_t i = 0U; i < ARRAY_SIZE(paths); i++) {
+		reset_counts();
+		write_card(paths[i], 100U, PNP_CARD_REPLACE, &res);
+		zassert_equal(res.status, PNP_CARD_OK, "%s: status %d, err %d", paths[i],
+			      res.status, res.err);
+		assert_written(&res, 100U);
+		assert_file_holds(paths[i], 0U, 100U);
+	}
+
+	/* An 8.3 path whose directory does not exist fails at the open. */
+	reset_counts();
+	write_card(MOUNT_POINT "/NODIR/FILE.BIN", 100U, PNP_CARD_REPLACE, &res);
+	assert_result(&res, PNP_CARD_FAILED, -ENOENT, 0U);
+	assert_disk_released(1U);
 }
 
 ZTEST(card, test_token_held_makes_calls_busy)
@@ -605,6 +1214,13 @@ ZTEST(card, test_token_held_makes_calls_busy)
 	zassert_ok(pnp_card_take(K_NO_WAIT));
 	zassert_equal(pnp_card_take(K_NO_WAIT), -EBUSY, "the token was taken twice");
 
+	/* A write waits for the token as long as its timeout says. */
+	start = k_uptime_get();
+	pnp_card_write(DISK_NAME, MOUNT_POINT, FILE_PATH, write_data, 16U, PNP_CARD_REPLACE,
+		       K_MSEC(TOKEN_WAIT_MS), &res);
+	zassert_true(k_uptime_delta(&start) >= TOKEN_WAIT_MS);
+	assert_result(&res, PNP_CARD_BUSY, -EAGAIN, 0U);
+
 	/* A read waits as its option says: with the default, not at all. */
 	start = k_uptime_get();
 	read_card(&res);
@@ -615,7 +1231,7 @@ ZTEST(card, test_token_held_makes_calls_busy)
 		assert_result(&res, PNP_CARD_BUSY, -EAGAIN, 0U);
 	}
 
-	/* The busy read neither touched the disk nor gave the token back. */
+	/* The busy calls neither touched the disk nor gave the token back. */
 	zassert_equal(disk_state.inits, 0U, "the disk was initialised");
 	zassert_equal(pnp_card_take(K_NO_WAIT), -EBUSY, "a busy call gave the token");
 	pnp_card_give();
@@ -625,6 +1241,28 @@ ZTEST(card, test_token_held_makes_calls_busy)
 	read_card(&res);
 	assert_file_read(&res, 4096U);
 	assert_disk_released(1U);
+}
+
+ZTEST(card, test_write_waits_for_token)
+{
+	struct pnp_card_result res;
+	int64_t start;
+	int64_t waited;
+
+	prepare(false, 0U);
+	zassert_ok(pnp_card_take(K_NO_WAIT));
+	zassert_equal(k_work_schedule(&give_work, K_MSEC(TOKEN_GIVE_MS)), 1);
+
+	start = k_uptime_get();
+	pnp_card_write(DISK_NAME, MOUNT_POINT, FILE_PATH, write_data, 1001U, PNP_CARD_REPLACE,
+		       K_MSEC(TOKEN_LONG_MS), &res);
+	waited = k_uptime_delta(&start);
+
+	/* The write went on when the token came back, long before its timeout. */
+	zassert_true((waited >= TOKEN_GIVE_MS) && (waited < TOKEN_LONG_MS), "waited %lld ms",
+		     waited);
+	assert_written(&res, 1001U);
+	assert_file_holds(FILE_PATH, 0U, 1001U);
 }
 
 ZTEST(card, test_read_waits_for_token)
@@ -656,31 +1294,42 @@ ZTEST(card, test_calls_hold_token_throughout)
 
 	read_card(&res);
 	assert_file_read(&res, 4096U);
+	write_card(NEW_PATH, 1001U, PNP_CARD_REPLACE, &res);
+	assert_result(&res, PNP_CARD_OK, 0, 1001U);
+	write_card(NEW_PATH, 100U, PNP_CARD_APPEND, &res);
+	assert_result(&res, PNP_CARD_OK, 0, 100U);
 
 	disk_state.watch_token = false;
 
-	/* Every disk call of the read, initialisation to DEINIT, found the token held. */
-	zassert_equal(disk_state.inits, 1U, "initialisations: %u", disk_state.inits);
-	zassert_true(disk_state.reads > 0U, "no read");
+	/* Every disk call of the three calls, initialisation to DEINIT, found the token held. */
+	zassert_equal(disk_state.inits, 3U, "initialisations: %u", disk_state.inits);
+	zassert_true((disk_state.reads > 0U) && (disk_state.writes > 0U), "no read or no write");
 	zassert_equal(disk_state.token_free, 0U, "the token was free at %u disk calls",
 		      disk_state.token_free);
-	assert_disk_released(1U);
+	assert_released(3U);
 }
 
 /*
- * The stack that a read uses, in a preemptible thread as the library's callers are. On mps2/an385
- * with this test's disk in RAM, a read used 368 bytes. On a board the SD stack's frames come on
- * top, below the disk layer: measure there before sizing a thread that calls the library.
+ * The stack that each kind of call uses, in a preemptible thread as the library's callers are. On
+ * mps2/an385 with this test's disk in RAM, a read used 384 bytes and a write 456.
+ * On a board the SD stack's frames come on top, below the disk layer: measure there before sizing
+ * a thread that calls the library.
  */
 ZTEST(card, test_stack_use_is_measured)
 {
 	size_t read_used;
+	size_t write_used;
 
 	prepare(true, 4096U);
 
 	read_used = stack_used_by(measure_read);
-	assert_file_read(&measure_res, 4096U);
+	assert_file_read(&measure_res[0], 4096U);
 
-	TC_PRINT("stack used: read %zu of %zu bytes\n", read_used,
+	write_used = stack_used_by(measure_writes);
+	assert_result(&measure_res[0], PNP_CARD_OK, 0, 4096U);
+	assert_result(&measure_res[1], PNP_CARD_OK, 0, 1000U);
+	assert_result(&measure_res[2], PNP_CARD_OK, 0, 2048U);
+
+	TC_PRINT("stack used: read %zu, write %zu of %zu bytes\n", read_used, write_used,
 		 (size_t)measure_thread.stack_info.size);
 }

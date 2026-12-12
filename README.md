@@ -64,6 +64,12 @@ that a payload sets, under ranked indications with blink patterns, and it never 
 both colours at once. It has run only in emulation, in QEMU. It builds for the device's
 board but has not run there.
 
+A library under `lib/supervisor/` reads the cause of the latest start from the chip's reset
+records, arms the hardware watchdog and feeds it from a thread of its own, and restarts the
+whole chip once the device's button has been released: a restart with the button held would
+start the USB boot loader. It has run only in emulation, in QEMU. It builds for the device's
+board but has not run there.
+
 A library under `lib/usb_device/` holds the device's one context of the USB device stack and
 presents a set of functions to the USB host: the keyboard, a drive, or both, with vendor and
 product ids and strings that are set at each presentation. Each presentation starts the
@@ -140,7 +146,7 @@ pull request.
 | `bringup/` | Bring-up images: small applications for the first power-up of a board |
 | `boards/` | Board definitions |
 | `drivers/`, `dts/bindings/` | Drivers and their devicetree bindings |
-| `lib/` | Libraries: the PnP Script virtual machine, the card's files, the status LED, the USB device, its keyboard function and the early connect of the USB device |
+| `lib/` | Libraries: the PnP Script virtual machine, the card's files, the status LED, the supervisor (start cause, watchdog and restart), the USB device, its keyboard function and the early connect of the USB device |
 | `include/plugnpwn/` | Public headers of the board and the libraries |
 | `tests/` | Test suites, the test vectors and the host test program |
 | `scripts/` | Host tools |

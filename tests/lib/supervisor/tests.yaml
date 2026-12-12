@@ -1,0 +1,31 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+common:
+  tags:
+    - supervisor
+  platform_allow:
+    - qemu_cortex_m3
+  integration_platforms:
+    - qemu_cortex_m3
+tests:
+  # The table, the watchdog, and the restart with the test's button chosen.
+  lib.supervisor: {}
+  # The start cause from records that the test's capture gives.
+  lib.supervisor.capture:
+    extra_configs:
+      - CONFIG_TEST_SUPERVISOR_CAPTURE=y
+  # The reference that the library holds on the button under run-time power management.
+  lib.supervisor.pm:
+    extra_configs:
+      - CONFIG_PM_DEVICE=y
+      - CONFIG_PM_DEVICE_RUNTIME=y
+  # A restart without a chosen button. The list replaces the board's overlay, so it names it.
+  lib.supervisor.no_button:
+    extra_dtc_overlay_files:
+      - boards/qemu_cortex_m3.overlay
+      - no_button.overlay
+  # A restart with a chosen button that never became ready.
+  lib.supervisor.button_not_ready:
+    extra_configs:
+      - CONFIG_TEST_SUPERVISOR_BUTTON_FAILS=y

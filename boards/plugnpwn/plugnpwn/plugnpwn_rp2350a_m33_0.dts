@@ -24,6 +24,8 @@
 		zephyr,code-partition = &code_partition;
 		zephyr,console = &uart0;
 		zephyr,shell-uart = &uart0;
+		/* Held at a chip reset, it starts the USB boot loader: a restart waits for it. */
+		plugnpwn,button = &bootsel_button;
 	};
 
 	aliases {

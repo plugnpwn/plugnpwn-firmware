@@ -1,0 +1,87 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+config PNP_SUPERVISOR
+	bool "Start cause, watchdog and restart"
+	depends on MULTITHREADING
+	help
+	  Reads the chip's reset records once at start-up, before any driver
+	  starts, and maps them to the cause of the start with one ordered
+	  table. Arms the hardware watchdog of the watchdog0 alias and feeds it
+	  from a thread of its own. Restarts the whole chip once the button
+	  that the devicetree chooses as plugnpwn,button has stayed released
+	  for CONFIG_PNP_SUPERVISOR_SETTLE_MS.
+
+	  The records and the restart exist on the RP2350 only. There the
+	  library refuses CONFIG_RESET_ON_FATAL_ERROR, whose reboot resets the
+	  core alone. A chosen button needs CONFIG_INPUT,
+	  CONFIG_INPUT_MODE_SYNCHRONOUS and CONFIG_TIMEOUT_64BIT, and a tick
+	  rate that is a multiple of 1000 per second.
+
+if PNP_SUPERVISOR
+
+config PNP_SUPERVISOR_WATCHDOG
+	bool "Hardware watchdog fed by the supervisor"
+	default y
+	depends on WATCHDOG
+	help
+	  Arms the watchdog of the watchdog0 alias once every device has
+	  started: one timeout that resets the chip, paused while a debugger
+	  halts the core. A cooperative thread feeds it every quarter of the
+	  timeout, so the watchdog resets the chip when a fault halts it, or
+	  when a cooperative thread or an interrupt holds the processor for
+	  three quarters of the timeout. A preemptible thread that never blocks
+	  does not delay the feeds.
+
+config PNP_SUPERVISOR_TIMEOUT_MS
+	int "Watchdog timeout [ms]"
+	default 8000
+	range 4 16000
+	depends on PNP_SUPERVISOR_WATCHDOG
+	help
+	  The time without a feed after which the watchdog resets the chip.
+	  With the SD stack the build refuses a timeout whose three quarters
+	  are shorter than twice CONFIG_SD_DATA_TIMEOUT: a card call may spin
+	  for the SD host's own wait plus the stack's data timeout, and it
+	  blocks the feeder meanwhile. The check counts the host's wait as one
+	  more data timeout, which holds while CONFIG_SD_DATA_TIMEOUT is at
+	  least the host's wait, one second on the board's SD host.
+
+config PNP_SUPERVISOR_PRIORITY
+	int "Priority of the watchdog's feeder thread"
+	default -1
+	range -128 -1
+	depends on PNP_SUPERVISOR_WATCHDOG
+	help
+	  A cooperative priority, which no preemptible thread delays. The
+	  default is the lowest one.
+
+config PNP_SUPERVISOR_STACK_SIZE
+	int "Stack size of the watchdog's feeder thread [bytes]"
+	default 512
+	range 256 4096
+	depends on PNP_SUPERVISOR_WATCHDOG
+	help
+	  The thread waits on a timer and feeds the watchdog.
+
+config PNP_SUPERVISOR_SETTLE_MS
+	int "Time the button stays released before a restart [ms]"
+	default 50
+	range 1 1000
+	help
+	  A restart waits until the chosen button has been released for this
+	  long, counted from the call at the earliest and only while the wait
+	  wakes on time: it sleeps in steps of at most 5 ms, and a step that
+	  ends more than 5 ms late starts the time again, since whatever held
+	  the processor may also have kept the button's driver from polling.
+	  The time must exceed the driver's debounce time plus its poll period
+	  plus those 10 ms, the longest hold that the wait does not notice, so
+	  that a press in progress has been reported. The build checks this
+	  for a button whose binding gives them as debounce-down-ms and
+	  poll-period-ms.
+
+module = PNP_SUPERVISOR
+module-str = supervisor
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # PNP_SUPERVISOR

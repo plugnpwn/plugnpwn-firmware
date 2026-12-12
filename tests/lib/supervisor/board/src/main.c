@@ -4,8 +4,8 @@
  */
 
 /*
- * Prints the cause of the start and the reset records, then restarts the chip, unless this start
- * was itself such a restart.
+ * Prints the cause of the start and the reset records, then restarts the chip once the board's
+ * button has been released, unless this start was itself such a restart.
  */
 
 #include <zephyr/kernel.h>

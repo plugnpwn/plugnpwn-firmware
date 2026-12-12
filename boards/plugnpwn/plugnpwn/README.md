@@ -18,7 +18,9 @@ device controller, the watchdog, the random number generator and timer 0.
 The microSD socket is an SD host on PIO 0 (alias `sdhc0`, disk `SD`).
 The button is an input device (node `bootsel_button`) that reports
 `INPUT_KEY_0`; its driver is tested in emulation and builds for the board, but
-has not run on it.
+has not run on it. The devicetree chooses it as `plugnpwn,button`: a chip
+reset while the button is held starts the USB boot loader, so the supervisor
+library waits for its release before it restarts the chip.
 
 ## Building
 

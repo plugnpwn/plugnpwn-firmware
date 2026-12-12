@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 add_subdirectory_ifdef(CONFIG_PNP_CARD card)
+add_subdirectory_ifdef(CONFIG_PNP_DRIVE drive)
 add_subdirectory_ifdef(CONFIG_PNP_STATUS_LED status_led)
 add_subdirectory_ifdef(CONFIG_PNP_SUPERVISOR supervisor)
 add_subdirectory_ifdef(CONFIG_PNP_USB_DEVICE usb_device)

@@ -59,6 +59,15 @@ the card or sets its label. The card has one owner at a time: each call holds it
 duration, and an owner outside the library can hold it too. It has run only in emulation,
 in QEMU against a disk in RAM. It builds for the device's board but has not run there.
 
+A library under `lib/drive/` registers a disk that stands in front of the card's disk, for a
+logical unit of Zephyr's USB mass-storage class to name, such as the drive function of
+`lib/usb_device/`; no image of this repository puts the front disk under that function yet.
+Lent, the disk passes reads and writes to the card's sectors as they are; withdrawn, it
+reports no medium. While the card is lent, every call of the card library finds it busy.
+The library never mounts the card. Its tests call the disk as the mass-storage class does,
+without the class or a USB host, and have run only in QEMU against a disk in RAM. It builds
+for the device's board but has not run there.
+
 A library under `lib/status_led/` drives the device's two-colour LED. It shows the colour
 that a payload sets, under ranked indications with blink patterns, and it never lights
 both colours at once. It has run only in emulation, in QEMU. It builds for the device's
@@ -146,7 +155,7 @@ pull request.
 | `bringup/` | Bring-up images: small applications for the first power-up of a board |
 | `boards/` | Board definitions |
 | `drivers/`, `dts/bindings/` | Drivers and their devicetree bindings |
-| `lib/` | Libraries: the PnP Script virtual machine, the card's files, the status LED, the supervisor (start cause, watchdog and restart), the USB device, its keyboard function and the early connect of the USB device |
+| `lib/` | Libraries: the PnP Script virtual machine, the card's files, the card's front disk, the status LED, the supervisor (start cause, watchdog and restart), the USB device, its keyboard function and the early connect of the USB device |
 | `include/plugnpwn/` | Public headers of the board and the libraries |
 | `tests/` | Test suites, the test vectors and the host test program |
 | `scripts/` | Host tools |

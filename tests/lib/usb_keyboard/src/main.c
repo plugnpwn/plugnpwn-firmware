@@ -847,7 +847,7 @@ ZTEST(usb_keyboard, test_07_second_identity)
 	keyboard_up(&identity_a);
 	keyboard_down();
 
-	/* Another identity, on the stack that stays initialised. */
+	/* Another identity, on a stack that the presentation initialises afresh. */
 	k_sem_reset(&host_connected);
 	zassert_ok(pnp_usb_keyboard_present(&identity_b));
 	host_attach(&desc);

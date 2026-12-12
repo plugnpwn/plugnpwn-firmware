@@ -1,0 +1,23 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+# The test is the host, through the host controller interface, on Zephyr's
+# virtual controller pair.
+common:
+  tags:
+    - usb
+  platform_allow:
+    - qemu_cortex_m3
+  integration_platforms:
+    - qemu_cortex_m3
+tests:
+  # The keyboard and the drive.
+  lib.usb_device: {}
+  # The keyboard alone: the library refuses a set with the drive.
+  lib.usb_device.no_drive:
+    extra_configs:
+      - CONFIG_PNP_USB_DEVICE_DRIVE=n
+  # Two logical units: no set with the drive initialises.
+  lib.usb_device.second_lun:
+    extra_configs:
+      - CONFIG_TEST_USB_DEVICE_SECOND_LUN=y

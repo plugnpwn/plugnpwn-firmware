@@ -1,0 +1,282 @@
+/*
+ * Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * @file
+ * @brief The USB device and the set of functions that it presents.
+ *
+ * The library defines the image's one device context of the USB device stack,
+ * on the controller zephyr_udc0, at full speed only, with the device class
+ * triple 0/0/0 and one bus-powered configuration of 200 mA without remote
+ * wakeup and without a string. It presents a set of functions to the host:
+ * the keyboard, the drive, or both. When no set is presented, the device is
+ * off the bus.
+ *
+ * Every set is presented with an identity: the vendor and product ids and the
+ * manufacturer, product and serial number strings. The device release number
+ * is the device stack's, the same in every set. The keyboard is interface 0
+ * in every set that holds it, and the drive comes after it.
+ *
+ * Each presentation starts the device stack afresh, because the stack fixes
+ * its classes while it is initialised: it shuts down the stack of the last
+ * presentation, registers the classes of the new set and initialises the
+ * stack again, which also clears the protocol state that the host left. A
+ * removal only disables the stack, and the device leaves the bus. The next
+ * presentation first sleeps for a millisecond, so that the stack's thread and
+ * the class threads take every transfer that the removal cancelled, and only
+ * then shuts the stack down.
+ *
+ * The keyboard function is the HID interface of the keyboard library
+ * (CONFIG_PNP_USB_KEYBOARD): a set with the keyboard can be presented once
+ * pnp_usb_keyboard_init() has completed. The drive function
+ * (CONFIG_PNP_USB_DEVICE_DRIVE) is the mass storage class's only logical unit,
+ * on the disk that CONFIG_PNP_USB_DEVICE_DISK names, with INQUIRY texts that
+ * each presentation sets.
+ *
+ * pnp_usb_device_init(), pnp_usb_device_present() and pnp_usb_device_remove()
+ * are called from one thread at a time, and never at the same time as
+ * pnp_usb_keyboard_init(), pnp_usb_keyboard_present() or
+ * pnp_usb_keyboard_remove(), which call them. The other functions may be
+ * called from any thread.
+ *
+ * Available with CONFIG_PNP_USB_DEVICE.
+ */
+
+#ifndef PLUGNPWN_USB_DEVICE_H_
+#define PLUGNPWN_USB_DEVICE_H_
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include <zephyr/kernel.h>
+#include <zephyr/sys/util_macro.h>
+#include <zephyr/usb/usbd_msg.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * @defgroup pnp_usb_device USB device with a set of functions
+ * @{
+ */
+
+/** The keyboard function. */
+#define PNP_USB_FN_KEYBOARD BIT(0)
+
+/** The drive function. */
+#define PNP_USB_FN_DRIVE BIT(1)
+
+/** Largest number of code units in a string of the identity. */
+#define PNP_USB_STR_MAX 32U
+
+/** Length of the drive's vendor identification in INQUIRY data. */
+#define PNP_USB_DRIVE_VENDOR_LEN 8U
+
+/** Length of the drive's product identification in INQUIRY data. */
+#define PNP_USB_DRIVE_PRODUCT_LEN 16U
+
+/** Length of the drive's product revision level in INQUIRY data. */
+#define PNP_USB_DRIVE_REVISION_LEN 4U
+
+/** A string of the identity. */
+struct pnp_usb_str {
+	/** UTF-16 code units; may be NULL when @p len is 0. */
+	const uint16_t *chars;
+	/** Number of code units, at most PNP_USB_STR_MAX. */
+	size_t len;
+};
+
+/** What the host sees of the device in every set: its ids and its three strings. */
+struct pnp_usb_identity {
+	/** Vendor id. */
+	uint16_t vid;
+	/** Product id. */
+	uint16_t pid;
+	/** Manufacturer string. */
+	struct pnp_usb_str manufacturer;
+	/** Product string. */
+	struct pnp_usb_str product;
+	/** Serial number string. */
+	struct pnp_usb_str serial;
+};
+
+/**
+ * @brief What the drive answers to INQUIRY.
+ *
+ * Each text is a C string. It is stored truncated, or padded with spaces, to
+ * exactly its length, and a character outside 0x20 to 0x7E becomes '?'.
+ */
+struct pnp_usb_drive_texts {
+	/** Vendor identification, PNP_USB_DRIVE_VENDOR_LEN characters. */
+	const char *vendor;
+	/** Product identification, PNP_USB_DRIVE_PRODUCT_LEN characters. */
+	const char *product;
+	/** Product revision level, PNP_USB_DRIVE_REVISION_LEN characters. */
+	const char *revision;
+};
+
+/**
+ * @brief Set the device up in the device stack.
+ *
+ * Adds the configuration, sets the device class triple to 0/0/0, because no
+ * function has an interface association, and registers the library's message
+ * callback. It does not initialise the device stack: each
+ * pnp_usb_device_present() does.
+ *
+ * @retval 0 The device is set up.
+ * @retval -ENOTSUP The device stack supports high speed
+ *         (CONFIG_USBD_MAX_SPEED_HIGH) and zephyr_udc0 is a high-speed
+ *         controller; the device has a full-speed configuration only. The
+ *         call may be repeated, with the same result.
+ * @retval -EALREADY The function was called before.
+ * @retval -errno The device stack refused a step; no set can be presented.
+ */
+int pnp_usb_device_init(void);
+
+/**
+ * @brief Present a set of functions to the host with an identity.
+ *
+ * If the device stack was initialised by an earlier presentation, sleeps for a
+ * millisecond and shuts the stack down. Then adds the language descriptor and
+ * the manufacturer, product and serial number strings, registers the
+ * keyboard's class if @p functions holds it, then the drive's, and initialises
+ * the stack.
+ * Then sets the ids, writes each string, one byte per code unit and a unit
+ * outside 0x20 to 0x7E as '?', writes the drive's texts if @p functions holds
+ * the drive, and enables the stack: the device connects to the host.
+ *
+ * When a step fails, the stack is shut down again before the call returns, so
+ * that nothing is presented and the next call starts clean. With the early
+ * connect (CONFIG_PNP_USB_EARLY), a first presentation that fails leaves the
+ * early connect holding the bus; pnp_usb_early_disconnect() ends it.
+ *
+ * @param functions The set: PNP_USB_FN_KEYBOARD, PNP_USB_FN_DRIVE, or both.
+ * @param id The identity. Its strings are copied.
+ * @param texts The drive's texts, copied; needed only for a set with the
+ *        drive, and may be NULL otherwise.
+ *
+ * @retval 0 The device is enabled; the set is presented with @p id.
+ * @retval -EPERM pnp_usb_device_init() has not completed, the caller is an
+ *         interrupt or the system work queue, or @p functions holds the
+ *         keyboard and pnp_usb_keyboard_init() has not completed.
+ * @retval -EINVAL @p functions is 0 or holds an unknown function; @p id is
+ *         NULL, a string of it is longer than PNP_USB_STR_MAX, or a string has
+ *         a length but no code units; or @p functions holds the drive and
+ *         @p texts or one of its texts is NULL, or the serial number string is
+ *         empty.
+ * @retval -ENOTSUP @p functions holds the drive, and the image has no drive
+ *         function (CONFIG_PNP_USB_DEVICE_DRIVE).
+ * @retval -EBUSY A set is presented: pnp_usb_device_remove() comes first.
+ * @retval -errno The device stack refused a step; nothing is presented.
+ */
+int pnp_usb_device_present(uint32_t functions, const struct pnp_usb_identity *id,
+			   const struct pnp_usb_drive_texts *texts);
+
+/**
+ * @brief Take the device off the bus.
+ *
+ * Disables the device stack, which cancels the transfers in flight, and the
+ * device leaves the bus. The stack stays initialised until the next
+ * pnp_usb_device_present(). Whatever the result, no set is presented any more.
+ *
+ * A set with the drive is removed only when the class is not inside a call of
+ * the disk, because the class cannot be told to wait for it: the caller first
+ * takes the disk away from the drive.
+ *
+ * @retval 0 The device has left the bus.
+ * @retval -EPERM The caller is an interrupt or the system work queue.
+ * @retval -EALREADY No set is presented.
+ * @retval -errno usbd_disable() reported an error.
+ */
+int pnp_usb_device_remove(void);
+
+/**
+ * @brief Tell which set is presented.
+ *
+ * @return PNP_USB_FN_KEYBOARD, PNP_USB_FN_DRIVE or both, or 0 when no set is
+ *         presented.
+ */
+uint32_t pnp_usb_device_functions(void);
+
+/**
+ * @brief Tell whether a set is presented with an identity.
+ *
+ * Compares the set, the ids, and the strings as they were presented: after the
+ * reduction of pnp_usb_device_present(), so that two code units that both
+ * become '?' compare equal.
+ *
+ * @param functions The set to compare.
+ * @param id The identity to compare.
+ *
+ * @retval true Exactly the set @p functions is presented, with @p id.
+ * @retval false Another set or no set is presented, another identity is, or
+ *         @p functions is 0, or @p id is NULL or not valid for
+ *         pnp_usb_device_present().
+ */
+bool pnp_usb_device_is_presented(uint32_t functions, const struct pnp_usb_identity *id);
+
+/**
+ * @brief Tell whether a host has configured the device.
+ *
+ * The one test of a configured device: a set is presented and the device
+ * stack's protocol state is Configured. At SET_CONFIGURATION the stack enables
+ * the classes first and changes the state after, in its own thread, which is
+ * cooperative.
+ *
+ * @retval true A set is presented and the host has configured it.
+ * @retval false No set is presented, or the host has not configured it.
+ */
+bool pnp_usb_device_configured(void);
+
+/**
+ * @brief Tell whether the host has suspended the bus.
+ *
+ * The device stack changes its suspend state only at a bus reset, a suspend
+ * and a resume. After a presentation, this may therefore report the
+ * suspension of the last presentation until the host first resets the bus.
+ *
+ * @retval true A set is presented, and the device stack reports the bus
+ *         suspended.
+ * @retval false No set is presented, or the device stack does not report the
+ *         bus suspended.
+ */
+bool pnp_usb_device_suspended(void);
+
+/**
+ * @brief Wait for the next message of the device stack, presentation or removal.
+ *
+ * Each of them gives a semaphore with a limit of one, which this function
+ * takes. A message may come from an earlier presentation, and the stack drops
+ * messages when its pool is full: read the predicates, such as
+ * pnp_usb_device_configured(), again after each return.
+ *
+ * @param timeout How long to wait.
+ *
+ * @retval 0 A message, a presentation or a removal came.
+ * @retval -EAGAIN Nothing came within @p timeout.
+ */
+int pnp_usb_device_wait_event(k_timeout_t timeout);
+
+/**
+ * @brief Set the function that receives each message of the device stack.
+ *
+ * There is one listener; a second call replaces it, and NULL removes it. It is
+ * called on the system work queue with each message. It may receive messages
+ * of an earlier presentation and may miss messages. It must not block, and
+ * must not call pnp_usb_device_present() or pnp_usb_device_remove().
+ *
+ * @param cb The listener, or NULL.
+ */
+void pnp_usb_device_set_listener(void (*cb)(const struct usbd_msg *msg));
+
+/** @} */
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* PLUGNPWN_USB_DEVICE_H_ */

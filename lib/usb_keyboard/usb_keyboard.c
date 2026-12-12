@@ -4,11 +4,11 @@
  */
 
 /*
- * A USB HID boot keyboard on the device stack. The device context, its
- * strings, its configuration and the HID interface are static. Presenting an
- * identity writes the ids and the strings into them while the stack is
- * disabled, then enables the stack; removing disables it again. The callbacks
- * of the HID class run on the stack's thread, except iface_ready(false) in a
+ * The keyboard function of the USB device: a USB HID boot keyboard. The device
+ * library owns the device context, its strings and its configuration, and
+ * presents and removes the sets; this library registers the HID interface once
+ * and presents the keyboard set through the device library. The callbacks of
+ * the HID class run on the stack's thread, except iface_ready(false) in a
  * removal, which usbd_disable() calls on the caller's thread. They only store,
  * copy and give semaphores.
  */
@@ -29,10 +29,15 @@
 #include <zephyr/sys/zassert.h>
 #include <zephyr/usb/class/hid.h>
 #include <zephyr/usb/class/usbd_hid.h>
-#include <zephyr/usb/usb_ch9.h>
-#include <zephyr/usb/usbd.h>
 
+#include <plugnpwn/usb_device.h>
 #include <plugnpwn/usb_keyboard.h>
+
+#include "usb_device_internal.h"
+
+/* The identity is handed to the device library unchanged. */
+BUILD_ASSERT(PNP_USB_KEYBOARD_STR_MAX == PNP_USB_STR_MAX,
+	     "the keyboard's strings and the device's have the same longest length");
 
 /* The HID class numbers its instances; the only one is instance 0. */
 BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(zephyr_hid_device) == 1,
@@ -49,65 +54,11 @@ BUILD_ASSERT(DT_PROP(KEYBOARD_HID_NODE, in_report_size) == PNP_USB_KEYBOARD_REPO
 BUILD_ASSERT(DT_PROP_OR(KEYBOARD_HID_NODE, out_report_size, 0) == PNP_USB_KEYBOARD_REPORT_SIZE,
 	     "the keyboard's HID node needs out-report-size 8");
 
-#define KEYBOARD_CLASS_NAME "hid_0"
-
-/* The configuration's bMaxPower, in units of 2 mA: 200 mA. */
-#define KEYBOARD_MAX_POWER 100U
-
-/* The stack sends string bytes as UTF-16 units and asserts that each is printable ASCII. */
-#define STR_PRINTABLE_FIRST 0x20U
-#define STR_PRINTABLE_LAST  0x7EU
-#define STR_REPLACEMENT     ((uint8_t)'?')
-
-/* The bLength of a string descriptor of @p n code units: its header, then 2 bytes per unit. */
-#define STR_DESC_LENGTH(n) ((uint8_t)(sizeof(struct usb_desc_header) + (2U * (n))))
-
 /* Bits of keyboard_state. */
 #define STATE_INIT      0
 #define STATE_IN_FLIGHT 1
 /* Set as the last step of a successful pnp_usb_keyboard_init(). */
 #define STATE_INIT_DONE 2
-
-USBD_DEVICE_DEFINE(keyboard_usbd, DEVICE_DT_GET(DT_NODELABEL(zephyr_udc0)), 0x0000, 0x0000);
-
-USBD_DESC_LANG_DEFINE(keyboard_lang);
-
-/* The strings, one printable byte per code unit, and a terminating NUL. */
-static uint8_t manufacturer_str[PNP_USB_KEYBOARD_STR_MAX + 1U];
-static uint8_t product_str[PNP_USB_KEYBOARD_STR_MAX + 1U];
-static uint8_t serial_str[PNP_USB_KEYBOARD_STR_MAX + 1U];
-
-/*
- * Built by hand, because their contents change at run time. utype takes a
- * value of enum usbd_str_desc_utype, which usbd.h keeps internal: check it on
- * every new Zephyr base. Each string starts empty.
- */
-static struct usbd_desc_node manufacturer_desc = {
-	.str.utype = USBD_DUT_STRING_MANUFACTURER,
-	.str.ascii7 = true,
-	.ptr = manufacturer_str,
-	.bLength = STR_DESC_LENGTH(0U),
-	.bDescriptorType = USB_DESC_STRING,
-};
-
-static struct usbd_desc_node product_desc = {
-	.str.utype = USBD_DUT_STRING_PRODUCT,
-	.str.ascii7 = true,
-	.ptr = product_str,
-	.bLength = STR_DESC_LENGTH(0U),
-	.bDescriptorType = USB_DESC_STRING,
-};
-
-static struct usbd_desc_node serial_desc = {
-	.str.utype = USBD_DUT_STRING_SERIAL_NUMBER,
-	.str.ascii7 = true,
-	.ptr = serial_str,
-	.bLength = STR_DESC_LENGTH(0U),
-	.bDescriptorType = USB_DESC_STRING,
-};
-
-/* Bus-powered, without remote wakeup, without a string. */
-USBD_CONFIGURATION_DEFINE(keyboard_fs_config, 0U, KEYBOARD_MAX_POWER, NULL);
 
 /*
  * The boot keyboard's report descriptor, HID_KEYBOARD_REPORT_DESC(), with the
@@ -163,10 +114,6 @@ static struct k_spinlock keyboard_lock;
 static uint8_t last_report[PNP_USB_KEYBOARD_REPORT_SIZE];
 static bool iface_active;
 static int64_t iface_active_ms;
-/* The strings and the ids are written only while nothing is presented. */
-static bool presented;
-static uint16_t presented_vid;
-static uint16_t presented_pid;
 
 static atomic_t keyboard_state;
 static atomic_t leds_byte;
@@ -334,93 +281,48 @@ static bool identity_is_valid(const struct pnp_usb_keyboard_identity *const id)
 	       str_is_valid(&id->serial);
 }
 
-static uint8_t str_reduce(const uint16_t unit)
+static struct pnp_usb_str str_convert(const struct pnp_usb_keyboard_str *const str)
 {
-	if ((unit < STR_PRINTABLE_FIRST) || (unit > STR_PRINTABLE_LAST)) {
-		return STR_REPLACEMENT;
-	}
-
-	return (uint8_t)unit;
+	return (struct pnp_usb_str){.chars = str->chars, .len = str->len};
 }
 
-static void str_write(struct usbd_desc_node *const node, uint8_t *const buf,
-		      const struct pnp_usb_keyboard_str *const str)
+static void identity_convert(struct pnp_usb_identity *const out,
+			     const struct pnp_usb_keyboard_identity *const id)
 {
-	for (size_t i = 0; i < str->len; i++) {
-		buf[i] = str_reduce(str->chars[i]);
-	}
-
-	buf[str->len] = '\0';
-	node->bLength = STR_DESC_LENGTH(str->len);
-}
-
-static bool str_equal(const struct usbd_desc_node *const node, const uint8_t *const buf,
-		      const struct pnp_usb_keyboard_str *const str)
-{
-	if (node->bLength != STR_DESC_LENGTH(str->len)) {
-		return false;
-	}
-
-	for (size_t i = 0; i < str->len; i++) {
-		if (buf[i] != str_reduce(str->chars[i])) {
-			return false;
-		}
-	}
-
-	return true;
+	*out = (struct pnp_usb_identity){
+		.vid = id->vid,
+		.pid = id->pid,
+		.manufacturer = str_convert(&id->manufacturer),
+		.product = str_convert(&id->product),
+		.serial = str_convert(&id->serial),
+	};
 }
 
 int pnp_usb_keyboard_init(void)
 {
-	struct usbd_desc_node *const strings[] = {
-		&keyboard_lang,
-		&manufacturer_desc,
-		&product_desc,
-		&serial_desc,
-	};
 	int err;
 
-	/*
-	 * The keyboard has a full-speed configuration only. The stack offers
-	 * high-speed descriptors under the same condition, so this is when a
-	 * high-speed link would need a configuration that the keyboard lacks.
-	 * The controller's driver sets its capabilities at boot, before
-	 * usbd_init().
-	 */
-	if (USBD_SUPPORTS_HIGH_SPEED && (usbd_caps_speed(&keyboard_usbd) == USBD_SPEED_HS)) {
-		return -ENOTSUP;
+	/* It refuses a high-speed controller at every call, and sets the device up once. */
+	err = pnp_usb_device_init();
+	if ((err != 0) && (err != -EALREADY)) {
+		return err;
 	}
 
 	if (atomic_test_and_set_bit(&keyboard_state, STATE_INIT)) {
 		return -EALREADY;
 	}
 
-	/* The language descriptor comes first. */
-	ARRAY_FOR_EACH(strings, i) {
-		err = usbd_add_descriptor(&keyboard_usbd, strings[i]);
-		if (err != 0) {
-			return err;
-		}
-	}
-
-	err = usbd_add_configuration(&keyboard_usbd, USBD_SPEED_FS, &keyboard_fs_config);
-	if (err != 0) {
-		return err;
-	}
-
-	/* The only interface tells the class: the device needs no association. */
-	err = usbd_device_set_code_triple(&keyboard_usbd, USBD_SPEED_FS, 0U, 0U, 0U);
-	if (err != 0) {
-		return err;
-	}
-
-	/* The class refuses to initialise a HID device that was not registered. */
+	/*
+	 * The class refuses to initialise a HID device that was not registered.
+	 * The registration survives every shutdown of the stack.
+	 */
 	err = hid_device_register(hid_dev, keyboard_rdesc, sizeof(keyboard_rdesc), &keyboard_ops);
 	if (err != 0) {
 		return err;
 	}
 
-	err = usbd_register_class(&keyboard_usbd, KEYBOARD_CLASS_NAME, USBD_SPEED_FS, 1U);
+	/* -EPERM when the device was never set up: an earlier init of it failed. */
+	err = pnp_usb_device_keyboard_available();
 	if (err != 0) {
 		return err;
 	}
@@ -432,13 +334,11 @@ int pnp_usb_keyboard_init(void)
 
 int pnp_usb_keyboard_present(const struct pnp_usb_keyboard_identity *id)
 {
-	/* The stack is initialised once and never shut down. */
-	static bool stack_initialized;
-	k_spinlock_key_t key;
-	bool busy;
-	int err;
+	struct pnp_usb_identity identity;
 
-	if (!atomic_test_bit(&keyboard_state, STATE_INIT_DONE)) {
+	/* Every refusal comes before the reset below, which would drop a change not taken yet. */
+	if (!pnp_usb_device_caller_is_allowed() ||
+	    !atomic_test_bit(&keyboard_state, STATE_INIT_DONE)) {
 		return -EPERM;
 	}
 
@@ -446,111 +346,77 @@ int pnp_usb_keyboard_present(const struct pnp_usb_keyboard_identity *id)
 		return -EINVAL;
 	}
 
-	key = k_spin_lock(&keyboard_lock);
-	busy = presented;
-	k_spin_unlock(&keyboard_lock, key);
-	if (busy) {
+	if (pnp_usb_device_functions() != 0U) {
 		return -EBUSY;
 	}
 
-	err = usbd_device_set_vid(&keyboard_usbd, id->vid);
-	if (err != 0) {
-		return err;
-	}
-
-	err = usbd_device_set_pid(&keyboard_usbd, id->pid);
-	if (err != 0) {
-		return err;
-	}
-
-	/* The device is off the bus, so the stack reads none of these now. */
-	str_write(&manufacturer_desc, manufacturer_str, &id->manufacturer);
-	str_write(&product_desc, product_str, &id->product);
-	str_write(&serial_desc, serial_str, &id->serial);
+	identity_convert(&identity, id);
 
 	/* What the stack reported before this identity is of no interest to its caller. */
 	k_sem_reset(&ready_sem);
 
-	if (!stack_initialized) {
-		err = usbd_init(&keyboard_usbd);
-		if (err != 0) {
-			return err;
-		}
-
-		stack_initialized = true;
-	}
-
-	err = usbd_enable(&keyboard_usbd);
-	if (err != 0) {
-		return err;
-	}
-
-	key = k_spin_lock(&keyboard_lock);
-	presented = true;
-	presented_vid = id->vid;
-	presented_pid = id->pid;
-	k_spin_unlock(&keyboard_lock, key);
-
-	return 0;
+	return pnp_usb_device_present(PNP_USB_FN_KEYBOARD, &identity, NULL);
 }
 
 int pnp_usb_keyboard_remove(void)
 {
-	k_spinlock_key_t key;
-	bool was_presented;
-	int err;
+	uint32_t functions;
 
-	key = k_spin_lock(&keyboard_lock);
-	was_presented = presented;
-	k_spin_unlock(&keyboard_lock, key);
-	if (!was_presented) {
+	/* Refused first, as the device library does, so that -EALREADY keeps its one meaning. */
+	if (!pnp_usb_device_caller_is_allowed()) {
+		return -EPERM;
+	}
+
+	functions = pnp_usb_device_functions();
+	if (functions == 0U) {
 		return -EALREADY;
 	}
 
+	/*
+	 * A set with the drive is removed with pnp_usb_device_remove(), after the
+	 * disk is taken away from the drive, never through the keyboard.
+	 */
+	if ((functions & PNP_USB_FN_DRIVE) != 0U) {
+		return -EBUSY;
+	}
+
 	/* Configuration 0 cancels a report in flight; the stack's thread completes it. */
-	err = usbd_disable(&keyboard_usbd);
-
-	key = k_spin_lock(&keyboard_lock);
-	presented = false;
-	k_spin_unlock(&keyboard_lock, key);
-
-	return err;
+	return pnp_usb_device_remove();
 }
 
 bool pnp_usb_keyboard_is_presented(const struct pnp_usb_keyboard_identity *id)
 {
-	k_spinlock_key_t key;
-	bool same;
+	struct pnp_usb_identity identity;
 
 	if (!identity_is_valid(id)) {
 		return false;
 	}
 
-	/* Held over the comparison: remove() waits for it before a new identity is written. */
-	key = k_spin_lock(&keyboard_lock);
-	same = presented && (id->vid == presented_vid) && (id->pid == presented_pid) &&
-	       str_equal(&manufacturer_desc, manufacturer_str, &id->manufacturer) &&
-	       str_equal(&product_desc, product_str, &id->product) &&
-	       str_equal(&serial_desc, serial_str, &id->serial);
-	k_spin_unlock(&keyboard_lock, key);
+	identity_convert(&identity, id);
 
-	return same;
+	return pnp_usb_device_is_presented(PNP_USB_FN_KEYBOARD, &identity) ||
+	       pnp_usb_device_is_presented(PNP_USB_FN_KEYBOARD | PNP_USB_FN_DRIVE, &identity);
 }
 
 bool pnp_usb_keyboard_ready(int64_t *since_ms)
 {
 	k_spinlock_key_t key;
-	bool ready;
+	bool active;
 
 	key = k_spin_lock(&keyboard_lock);
-	ready = iface_active;
+	active = iface_active;
 	if (since_ms != NULL) {
 		*since_ms = iface_active_ms;
 	}
 
 	k_spin_unlock(&keyboard_lock, key);
 
-	return ready;
+	/*
+	 * At SET_CONFIGURATION the stack's thread, which is cooperative, enables
+	 * the interface first and marks the device configured after, so a caller
+	 * sees both change together.
+	 */
+	return active && pnp_usb_device_configured();
 }
 
 int pnp_usb_keyboard_wait_change(k_timeout_t timeout)
@@ -561,7 +427,8 @@ int pnp_usb_keyboard_wait_change(k_timeout_t timeout)
 
 bool pnp_usb_keyboard_suspended(void)
 {
-	return usbd_is_suspended(&keyboard_usbd);
+	return ((pnp_usb_device_functions() & PNP_USB_FN_KEYBOARD) != 0U) &&
+	       pnp_usb_device_suspended();
 }
 
 int pnp_usb_keyboard_send(const uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE])

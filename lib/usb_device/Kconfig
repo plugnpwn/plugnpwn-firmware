@@ -1,0 +1,44 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+config PNP_USB_DEVICE
+	bool "USB device that presents a set of functions"
+	depends on USB_DEVICE_STACK_NEXT
+	depends on !CDC_ACM_SERIAL_INITIALIZE_AT_BOOT
+	help
+	  The device context of the USB device stack on the controller
+	  zephyr_udc0, at full speed, which presents to the host a set of
+	  functions: the keyboard, the drive, or both, with vendor and product
+	  ids and strings that are set at each presentation. Each presentation
+	  starts the stack afresh; a removal takes the device off the bus.
+
+	  The library defines the image's device context on zephyr_udc0, so the
+	  ready-made CDC ACM device, which starts a context of its own there at
+	  boot, cannot be enabled with it. The stack must deliver its messages
+	  on the system work queue (USBD_MSG_DEFERRED_MODE).
+
+if PNP_USB_DEVICE
+
+config PNP_USB_DEVICE_DRIVE
+	bool "Drive function"
+	depends on USBD_MSC_CLASS
+	help
+	  The drive function: the mass storage class's logical unit on the disk
+	  that PNP_USB_DEVICE_DISK names, with INQUIRY texts that are set at
+	  each presentation. The image defines no other logical unit: with the
+	  class's default of one unit per instance, a second one makes every
+	  set with the drive fail to initialise.
+
+config PNP_USB_DEVICE_DISK
+	string "Disk of the drive function"
+	default "DRIVE"
+	depends on PNP_USB_DEVICE_DRIVE
+	help
+	  The name of the disk, as the disk access subsystem knows it, that the
+	  drive function presents to the host.
+
+module = PNP_USB_DEVICE
+module-str = usb_device
+source "subsys/logging/Kconfig.template.log_config"
+
+endif # PNP_USB_DEVICE

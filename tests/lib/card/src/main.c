@@ -466,6 +466,11 @@ static void write_card(const char *path, size_t len, enum pnp_card_write_mode mo
 	pnp_card_write(DISK_NAME, MOUNT_POINT, path, write_data, len, mode, K_NO_WAIT, res);
 }
 
+static void remove_card(const char *path, struct pnp_card_result *res)
+{
+	pnp_card_remove(DISK_NAME, MOUNT_POINT, path, K_NO_WAIT, res);
+}
+
 static void assert_token_free(void)
 {
 	zassert_ok(pnp_card_take(K_NO_WAIT), "the token is held");
@@ -610,6 +615,15 @@ static void measure_writes(void *p1, void *p2, void *p3)
 	write_card(NEW_PATH, 4096U, PNP_CARD_REPLACE, &measure_res[0]);
 	write_card(NEW_PATH, 1000U, PNP_CARD_APPEND, &measure_res[1]);
 	write_card(NEW_PATH, 2048U, PNP_CARD_REPLACE, &measure_res[2]);
+}
+
+static void measure_remove(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	remove_card(NEW_PATH, &measure_res[0]);
 }
 
 /* Runs entry in a preemptible thread on a fresh stack: the bytes of the stack that it used. */
@@ -864,6 +878,11 @@ ZTEST(card, test_null_argument_changes_nothing)
 	pnp_card_write(DISK_NAME, MOUNT_POINT, FILE_PATH, write_data, 1U, PNP_CARD_REPLACE,
 		       K_NO_WAIT, NULL);
 
+	pnp_card_remove(NULL, MOUNT_POINT, FILE_PATH, K_NO_WAIT, &res);
+	pnp_card_remove(DISK_NAME, NULL, FILE_PATH, K_NO_WAIT, &res);
+	pnp_card_remove(DISK_NAME, MOUNT_POINT, NULL, K_NO_WAIT, &res);
+	pnp_card_remove(DISK_NAME, MOUNT_POINT, FILE_PATH, K_NO_WAIT, NULL);
+
 	zassert_equal(disk_state.inits, 0U, "the disk was initialised");
 	zassert_equal(res.status, PNP_CARD_BAD_FILE);
 	zassert_equal(res.err, 1);
@@ -937,6 +956,56 @@ ZTEST(card, test_empty_write_creates_or_keeps_file)
 	assert_file_holds(FILE_PATH, 4096U, 4096U);
 }
 
+ZTEST(card, test_remove_deletes_file)
+{
+	struct pnp_card_result res;
+
+	prepare(true, 4096U);
+	remove_card(FILE_PATH, &res);
+
+	assert_result(&res, PNP_CARD_OK, 0, 0U);
+	zassert_true(disk_state.writes > 0U, "nothing was written");
+	zassert_true(disk_state.syncs > 0U, "the disk was not synced");
+	assert_released(1U);
+	assert_stat(FILE_PATH, -ENOENT, FS_DIR_ENTRY_FILE);
+}
+
+ZTEST(card, test_remove_missing_file_is_no_file)
+{
+	struct pnp_card_result res;
+
+	prepare(false, 0U);
+	remove_card(FILE_PATH, &res);
+
+	assert_result(&res, PNP_CARD_NO_FILE, -ENOENT, 0U);
+	assert_disk_released(1U);
+
+	/* A directory of the path that does not exist gives the same. */
+	reset_counts();
+	remove_card(MOUNT_POINT "/NODIR/FILE.BIN", &res);
+
+	assert_result(&res, PNP_CARD_NO_FILE, -ENOENT, 0U);
+	assert_disk_released(1U);
+}
+
+ZTEST(card, test_remove_directory_is_refused)
+{
+	struct pnp_card_result res;
+
+	prepare(false, 0U);
+	test_mount();
+	zassert_ok(fs_mkdir(DIR_PATH));
+	test_unmount();
+	reset_counts();
+
+	/* The directory is empty, which fs_unlink() alone would remove. */
+	remove_card(DIR_PATH, &res);
+
+	assert_result(&res, PNP_CARD_FAILED, -EISDIR, 0U);
+	assert_disk_released(1U);
+	assert_stat(DIR_PATH, 0, FS_DIR_ENTRY_DIR);
+}
+
 ZTEST(card, test_write_to_directory_is_failed)
 {
 	struct pnp_card_result res;
@@ -970,7 +1039,10 @@ ZTEST(card, test_read_only_file_is_kept)
 	write_card(FILE_PATH, 100U, PNP_CARD_APPEND, &res);
 	assert_result(&res, PNP_CARD_FAILED, -EACCES, 0U);
 
-	assert_disk_released(2U);
+	remove_card(FILE_PATH, &res);
+	assert_result(&res, PNP_CARD_FAILED, -EACCES, 0U);
+
+	assert_disk_released(3U);
 	assert_file_holds(FILE_PATH, 4096U, 4096U);
 }
 
@@ -1004,7 +1076,7 @@ ZTEST(card, test_full_volume_is_full)
 	assert_file_holds(FILE_PATH, 0U, FULL_GAP);
 }
 
-ZTEST(card, test_write_on_disk_without_volume_is_no_volume)
+ZTEST(card, test_calls_on_disk_without_volume_are_no_volume)
 {
 	struct pnp_card_result res;
 
@@ -1018,10 +1090,15 @@ ZTEST(card, test_write_on_disk_without_volume_is_no_volume)
 	assert_result(&res, PNP_CARD_NO_VOLUME, -ENODEV, 0U);
 	assert_disk_released(1U);
 
+	reset_counts();
+	remove_card(FILE_PATH, &res);
+	assert_result(&res, PNP_CARD_NO_VOLUME, -ENODEV, 0U);
+	assert_disk_released(1U);
+
 	zassert_true(image_is_zero(), "the disk changed");
 }
 
-ZTEST(card, test_write_to_absent_card_is_no_card)
+ZTEST(card, test_calls_to_absent_card_are_no_card)
 {
 	struct pnp_card_result res;
 
@@ -1030,7 +1107,10 @@ ZTEST(card, test_write_to_absent_card_is_no_card)
 	write_card(FILE_PATH, 1001U, PNP_CARD_REPLACE, &res);
 	assert_result(&res, PNP_CARD_NO_CARD, -ENODEV, 0U);
 
-	zassert_equal(disk_state.inits, 1U);
+	remove_card(FILE_PATH, &res);
+	assert_result(&res, PNP_CARD_NO_CARD, -ENODEV, 0U);
+
+	zassert_equal(disk_state.inits, 2U);
 	assert_disk_released(0U);
 }
 
@@ -1090,7 +1170,7 @@ ZTEST(card, test_uninit_status_during_write_releases_disk)
 	assert_released(1U);
 }
 
-ZTEST(card, test_writes_keep_boot_sector_and_label)
+ZTEST(card, test_calls_keep_boot_sector_and_label)
 {
 	static uint8_t boot[SECTOR_SIZE];
 	uint8_t label[DIR_ENTRY_SIZE];
@@ -1108,6 +1188,8 @@ ZTEST(card, test_writes_keep_boot_sector_and_label)
 	assert_result(&res, PNP_CARD_OK, 0, 100U);
 	write_card(NEW_PATH, 4096U, PNP_CARD_REPLACE, &res);
 	assert_result(&res, PNP_CARD_OK, 0, 4096U);
+	remove_card(FILE_PATH, &res);
+	assert_result(&res, PNP_CARD_OK, 0, 0U);
 
 	zassert_true(disk_state.writes > 0U, "nothing was written");
 	zassert_mem_equal(disk_image, boot, sizeof(boot), "the boot sector changed");
@@ -1155,6 +1237,11 @@ ZTEST(card, test_name_not_8_3_is_refused)
 	for (size_t i = 0U; i < ARRAY_SIZE(paths); i++) {
 		write_card(paths[i], 16U, PNP_CARD_REPLACE, &res);
 		zassert_equal(res.status, PNP_CARD_FAILED, "write %s: status %d", paths[i],
+			      res.status);
+		assert_result(&res, PNP_CARD_FAILED, -EINVAL, 0U);
+
+		remove_card(paths[i], &res);
+		zassert_equal(res.status, PNP_CARD_FAILED, "remove %s: status %d", paths[i],
 			      res.status);
 		assert_result(&res, PNP_CARD_FAILED, -EINVAL, 0U);
 	}
@@ -1220,6 +1307,9 @@ ZTEST(card, test_token_held_makes_calls_busy)
 		       K_MSEC(TOKEN_WAIT_MS), &res);
 	zassert_true(k_uptime_delta(&start) >= TOKEN_WAIT_MS);
 	assert_result(&res, PNP_CARD_BUSY, -EAGAIN, 0U);
+
+	remove_card(FILE_PATH, &res);
+	assert_result(&res, PNP_CARD_BUSY, -EBUSY, 0U);
 
 	/* A read waits as its option says: with the default, not at all. */
 	start = k_uptime_get();
@@ -1298,20 +1388,22 @@ ZTEST(card, test_calls_hold_token_throughout)
 	assert_result(&res, PNP_CARD_OK, 0, 1001U);
 	write_card(NEW_PATH, 100U, PNP_CARD_APPEND, &res);
 	assert_result(&res, PNP_CARD_OK, 0, 100U);
+	remove_card(FILE_PATH, &res);
+	assert_result(&res, PNP_CARD_OK, 0, 0U);
 
 	disk_state.watch_token = false;
 
-	/* Every disk call of the three calls, initialisation to DEINIT, found the token held. */
-	zassert_equal(disk_state.inits, 3U, "initialisations: %u", disk_state.inits);
+	/* Every disk call of the four calls, initialisation to DEINIT, found the token held. */
+	zassert_equal(disk_state.inits, 4U, "initialisations: %u", disk_state.inits);
 	zassert_true((disk_state.reads > 0U) && (disk_state.writes > 0U), "no read or no write");
 	zassert_equal(disk_state.token_free, 0U, "the token was free at %u disk calls",
 		      disk_state.token_free);
-	assert_released(3U);
+	assert_released(4U);
 }
 
 /*
  * The stack that each kind of call uses, in a preemptible thread as the library's callers are. On
- * mps2/an385 with this test's disk in RAM, a read used 384 bytes and a write 456.
+ * mps2/an385 with this test's disk in RAM, a read used 384 bytes, a write 440 and a removal 424.
  * On a board the SD stack's frames come on top, below the disk layer: measure there before sizing
  * a thread that calls the library.
  */
@@ -1319,6 +1411,7 @@ ZTEST(card, test_stack_use_is_measured)
 {
 	size_t read_used;
 	size_t write_used;
+	size_t remove_used;
 
 	prepare(true, 4096U);
 
@@ -1330,6 +1423,9 @@ ZTEST(card, test_stack_use_is_measured)
 	assert_result(&measure_res[1], PNP_CARD_OK, 0, 1000U);
 	assert_result(&measure_res[2], PNP_CARD_OK, 0, 2048U);
 
-	TC_PRINT("stack used: read %zu, write %zu of %zu bytes\n", read_used, write_used,
-		 (size_t)measure_thread.stack_info.size);
+	remove_used = stack_used_by(measure_remove);
+	assert_result(&measure_res[0], PNP_CARD_OK, 0, 0U);
+
+	TC_PRINT("stack used: read %zu, write %zu, remove %zu of %zu bytes\n", read_used,
+		 write_used, remove_used, (size_t)measure_thread.stack_info.size);
 }

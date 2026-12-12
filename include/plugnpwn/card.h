@@ -5,14 +5,14 @@
 
 /**
  * @file
- * @brief Files on the FAT volume of a disk: read whole and written.
+ * @brief Files on the FAT volume of a disk: read whole, written, removed.
  *
  * The library reads one file of a disk, such as the SD card, whole into a
- * buffer of its own, and writes a file whole or adds to its end. It writes
- * files only: it never formats the disk and never sets the volume's label.
- * Names are 8.3: without long file names, FAT keeps a name of at most eight
- * characters, a dot and three more. Every call ends by giving the disk back,
- * so that the disk's driver can put the card to rest.
+ * buffer of its own, writes a file whole or adds to its end, and removes a
+ * file. It writes files only: it never formats the disk and never sets the
+ * volume's label. Names are 8.3: without long file names, FAT keeps a name of
+ * at most eight characters, a dot and three more. Every call ends by giving
+ * the disk back, so that the disk's driver can put the card to rest.
  *
  * The card has one owner at a time, and a token stands for it. Every call of
  * the library takes the token for its whole duration. pnp_card_take() and
@@ -46,7 +46,7 @@ extern "C" {
 
 /** What a call of the library found. */
 enum pnp_card_status {
-	/** The call did what it was asked: the file was read or written. */
+	/** The call did what it was asked: the file was read, written or removed. */
 	PNP_CARD_OK = 0,
 	/**
 	 * No card, a card that does not initialise, a volume that cannot be mounted, or a file
@@ -245,6 +245,44 @@ const uint8_t *pnp_card_data(void);
 void pnp_card_write(const char *disk, const char *mount_point, const char *path, const void *data,
 		    size_t len, enum pnp_card_write_mode mode, k_timeout_t timeout,
 		    struct pnp_card_result *res);
+
+/**
+ * @brief Remove a file from the FAT volume of a disk.
+ *
+ * Checks @p path as pnp_card_write() does, takes the card's token, waiting for
+ * it at most @p timeout, initialises @p disk and mounts its FAT volume for
+ * writing, without formatting. Then looks the path up and removes the file. A
+ * directory is never removed, not even an empty one. The removal is on the
+ * card when the call returns. The call releases the disk as pnp_card_read()
+ * does and gives the token back.
+ *
+ * The result in @p res, whose @c len is 0:
+ * - @ref PNP_CARD_OK, @c err 0: the file was removed.
+ * - @ref PNP_CARD_NO_FILE, @c err -ENOENT: the volume holds nothing at
+ *   @p path, or a directory of the path does not exist.
+ * - @ref PNP_CARD_BUSY, @ref PNP_CARD_NO_CARD, @ref PNP_CARD_NO_VOLUME: as for
+ *   pnp_card_write(). Nothing was removed.
+ * - @ref PNP_CARD_FAILED: @c err -EINVAL for a path of another form than
+ *   pnp_card_write() takes, and the disk was not touched; -EISDIR for a
+ *   directory at @p path; otherwise the error of the look-up or the removal,
+ *   such as -EACCES for a read-only file.
+ *
+ * With CONFIG_FS_FATFS_READ_ONLY the file system cannot write: the removal of
+ * a file then fails with @ref PNP_CARD_FAILED, @c err -ENOTSUP.
+ *
+ * A NULL argument breaks the contract. With the default run-time checks
+ * (CONFIG_RUNTIME_ERROR_CHECKS) the call then returns at once and changes
+ * nothing.
+ *
+ * @param disk Name of the disk in the disk access layer, such as "SD".
+ * @param mount_point Mount point of the FAT volume of @p disk, such as "/SD:".
+ * @param path Absolute path of the file, such as "/SD:/RUN.TXT".
+ * @param timeout How long to wait for the card's token. It does not bound the
+ *        work on the card that follows.
+ * @param[out] res The result of the removal.
+ */
+void pnp_card_remove(const char *disk, const char *mount_point, const char *path,
+		     k_timeout_t timeout, struct pnp_card_result *res);
 
 /** @} */
 

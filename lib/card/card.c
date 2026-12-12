@@ -217,6 +217,27 @@ static void write_file(const char *path, const void *data, size_t len,
 	}
 }
 
+static void remove_file(const char *path, struct pnp_card_result *res)
+{
+	struct fs_dirent entry;
+	int err;
+
+	/* fs_stat() reports a missing entry without the error log of fs_unlink(). */
+	err = fs_stat(path, &entry);
+	if (err != 0) {
+		res->status = (err == -ENOENT) ? PNP_CARD_NO_FILE : PNP_CARD_FAILED;
+		res->err = err;
+	} else if (entry.type == FS_DIR_ENTRY_DIR) {
+		/* fs_unlink() would remove an empty directory: the library removes files only. */
+		res->status = PNP_CARD_FAILED;
+		res->err = -EISDIR;
+	} else {
+		err = fs_unlink(path);
+		res->status = (err == 0) ? PNP_CARD_OK : PNP_CARD_FAILED;
+		res->err = err;
+	}
+}
+
 /*
  * Gives back every reference that the call holds, after the unmount of a mount that succeeded.
  * An error here is logged and leaves the result as it is.
@@ -348,6 +369,28 @@ void pnp_card_write(const char *disk, const char *mount_point, const char *path,
 
 	if (card_begin(disk, mount_point, FS_MOUNT_FLAG_NO_FORMAT, timeout, res)) {
 		write_file(path, data, len, mode, res);
+		card_end(disk, true);
+	}
+}
+
+void pnp_card_remove(const char *disk, const char *mount_point, const char *path,
+		     k_timeout_t timeout, struct pnp_card_result *res)
+{
+	CHECKIF((disk == NULL) || (mount_point == NULL) || (path == NULL) || (res == NULL)) {
+		return;
+	}
+
+	res->len = 0U;
+
+	/* Checked before the token: a refused call touches nothing. */
+	if (!is_short_path(mount_point, path)) {
+		res->status = PNP_CARD_FAILED;
+		res->err = -EINVAL;
+		return;
+	}
+
+	if (card_begin(disk, mount_point, FS_MOUNT_FLAG_NO_FORMAT, timeout, res)) {
+		remove_file(path, res);
 		card_end(disk, true);
 	}
 }

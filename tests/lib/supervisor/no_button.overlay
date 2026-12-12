@@ -1,0 +1,11 @@
+/*
+ * Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* The button stays, but the library is given none. */
+/ {
+	chosen {
+		/delete-property/ plugnpwn,button;
+	};
+};

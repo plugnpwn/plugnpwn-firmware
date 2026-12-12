@@ -7,7 +7,9 @@
  * The SoC's port reads the reset records once, before any driver starts, and one ordered table
  * maps them to the cause of the start. Once every device has started, the watchdog is armed; a
  * cooperative thread feeds it from a periodic timer, so no preemptible thread can delay a feed,
- * however long it runs.
+ * however long it runs. The button chosen as plugnpwn,button is tracked from its key events,
+ * which its driver delivers synchronously, and a restart waits until it has been released for
+ * the settle time, counted only while the wait wakes on time.
  */
 
 #include <errno.h>
@@ -19,8 +21,11 @@
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/watchdog.h>
 #include <zephyr/init.h>
+#include <zephyr/input/input.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/pm/device_runtime.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/check.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/toolchain.h>
@@ -131,6 +136,12 @@ __weak int pnp_supervisor_arch_capture(struct pnp_start_records *records)
 	return -ENOTSUP;
 }
 
+/* A SoC without a port has no restart. */
+__weak int pnp_supervisor_arch_reboot(void)
+{
+	return -ENOTSUP;
+}
+
 static int supervisor_capture(void)
 {
 	if (pnp_supervisor_arch_capture(&start_records) == 0) {
@@ -237,6 +248,197 @@ K_THREAD_DEFINE(pnp_supervisor, CONFIG_PNP_SUPERVISOR_STACK_SIZE, supervisor_fee
 
 #endif /* CONFIG_PNP_SUPERVISOR_WATCHDOG */
 
+#if DT_HAS_CHOSEN(plugnpwn_button)
+
+/*
+ * In synchronous mode each event reaches the callback from the reporting driver itself: no
+ * queue can drop one, and no input thread can be starved.
+ */
+BUILD_ASSERT(IS_ENABLED(CONFIG_INPUT) && IS_ENABLED(CONFIG_INPUT_MODE_SYNCHRONOUS),
+	     "The button chosen as plugnpwn,button needs CONFIG_INPUT and "
+	     "CONFIG_INPUT_MODE_SYNCHRONOUS");
+
+/* The restart's wait sleeps until absolute times of the uptime. */
+BUILD_ASSERT(IS_ENABLED(CONFIG_TIMEOUT_64BIT),
+	     "The button chosen as plugnpwn,button needs CONFIG_TIMEOUT_64BIT");
+
+/*
+ * With a tick rate that is a multiple of 1000 per second, the wait's times in milliseconds are
+ * whole ticks: its step, its lateness and the check of the settle time below are exact, and a
+ * limit at least a millisecond shorter than the settle time always ends in -EAGAIN.
+ */
+BUILD_ASSERT((CONFIG_SYS_CLOCK_TICKS_PER_SEC % 1000) == 0,
+	     "The button chosen as plugnpwn,button needs CONFIG_SYS_CLOCK_TICKS_PER_SEC to be a "
+	     "multiple of 1000");
+
+#define BUTTON_NODE DT_CHOSEN(plugnpwn_button)
+
+/*
+ * The restart's wait sleeps in steps of at most this time, so that it notices when it was kept
+ * from running: what holds the processor may also keep the button's driver from polling.
+ */
+#define WAIT_STEP_MS 5
+
+/*
+ * A step that ends more than this after its planned end was held up, and the settle time starts
+ * again from that wake. A wake normally comes within a tick of its time; the rest leaves room for
+ * the short handlers of other threads.
+ */
+#define WAIT_LATE_MS 5
+
+/*
+ * A press in the driver's debounce must be reported before the settle time ends, also after a
+ * hold that the wait does not notice: one of up to a step plus the lateness. Checked for a button
+ * whose binding names its debounce and poll period as the board's BOOTSEL button does.
+ */
+BUILD_ASSERT((DT_PROP_OR(BUTTON_NODE, debounce_down_ms, 0) +
+	      DT_PROP_OR(BUTTON_NODE, poll_period_ms, 0) + WAIT_STEP_MS + WAIT_LATE_MS) <
+		     CONFIG_PNP_SUPERVISOR_SETTLE_MS,
+	     "CONFIG_PNP_SUPERVISOR_SETTLE_MS must exceed the chosen button's debounce-down-ms "
+	     "plus its poll-period-ms plus the wait's step and lateness");
+
+static const struct device *const button_dev = DEVICE_DT_GET(BUTTON_NODE);
+
+/* The level from the button's events since start-up; its driver starts released. */
+static atomic_t button_pressed;
+static K_SEM_DEFINE(button_changed, 0, 1);
+static bool button_ready;
+
+/* One restart waits at a time: an event wakes one waiter. */
+static K_MUTEX_DEFINE(restart_lock);
+
+static void supervisor_button_event(struct input_event *evt, void *user_data)
+{
+	ARG_UNUSED(user_data);
+
+	if (evt->type != INPUT_EV_KEY) {
+		return;
+	}
+
+	(void)atomic_set(&button_pressed, (evt->value != 0) ? 1 : 0);
+	k_sem_give(&button_changed);
+}
+
+INPUT_CALLBACK_DEFINE(DEVICE_DT_GET(BUTTON_NODE), supervisor_button_event, NULL);
+
+static void button_hold(void)
+{
+	int ret;
+
+	if (!device_is_ready(button_dev)) {
+		LOG_ERR("Button %s not ready", button_dev->name);
+		return;
+	}
+
+	/* Under run-time power management the button reports only while it is resumed. */
+	ret = pm_device_runtime_get(button_dev);
+	if (ret < 0) {
+		LOG_ERR("Button %s not resumed: %d", button_dev->name, ret);
+		return;
+	}
+
+	button_ready = true;
+}
+
+/*
+ * Waits until the button has stayed released for the settle time, counted only while every step
+ * of the wait wakes on time, and returns 0 when that time ended no later than the limit. Times
+ * are counted in ticks of the uptime, so that a step's lateness is exact at any tick rate.
+ */
+static int wait_released(k_timepoint_t end)
+{
+	const int64_t settle_ticks = (int64_t)k_ms_to_ticks_ceil64(CONFIG_PNP_SUPERVISOR_SETTLE_MS);
+	const int64_t step_ticks = (int64_t)k_ms_to_ticks_ceil64(WAIT_STEP_MS);
+	const int64_t late_ticks = (int64_t)k_ms_to_ticks_ceil64(WAIT_LATE_MS);
+	int64_t settled;
+	int64_t now;
+
+	/* An event before the call is in the level already. */
+	k_sem_reset(&button_changed);
+
+	/* From the call at the earliest: a press in its debounce has not been reported yet. */
+	now = k_uptime_ticks();
+	settled = now + settle_ticks;
+
+	while (!sys_timepoint_expired(end)) {
+		bool released = (atomic_get(&button_pressed) == 0);
+		/* While released, the step that reaches the settle time ends there. */
+		bool settles = released && (settled <= (now + step_ticks));
+		int64_t planned = settles ? settled : (now + step_ticks);
+		k_timeout_t wake = K_TIMEOUT_ABS_TICKS(planned);
+		int ret;
+
+		if (sys_timepoint_cmp(end, sys_timepoint_calc(wake)) < 0) {
+			/* The limit comes first, so the settle time cannot end within it. */
+			wake = sys_timepoint_timeout(end);
+			settles = false;
+		}
+
+		ret = k_sem_take(&button_changed, wake);
+		/* The level before the time: a hold between the two reads counts as late. */
+		released = (atomic_get(&button_pressed) == 0);
+		now = k_uptime_ticks();
+
+		if ((ret == 0) || (now > (planned + late_ticks))) {
+			/*
+			 * Any event of the button starts the settle time again, and so does a late
+			 * wake: what held the processor may have kept the button's driver from
+			 * polling.
+			 */
+			settled = now + settle_ticks;
+			continue;
+		}
+
+		if (settles && released) {
+			return 0;
+		}
+	}
+
+	return -EAGAIN;
+}
+
+static int restart_released(k_timeout_t release)
+{
+	k_timepoint_t end = sys_timepoint_calc(release);
+	int ret;
+
+	if (!button_ready) {
+		return -ENODEV;
+	}
+
+	if (k_mutex_lock(&restart_lock, sys_timepoint_timeout(end)) != 0) {
+		return -EAGAIN;
+	}
+
+	ret = wait_released(end);
+	if (ret == 0) {
+		ret = pnp_supervisor_arch_reboot();
+	}
+
+	(void)k_mutex_unlock(&restart_lock);
+
+	return ret;
+}
+
+#endif /* DT_HAS_CHOSEN(plugnpwn_button) */
+
+int pnp_supervisor_restart(k_timeout_t release)
+{
+	/* The system work queue delivers the button's events: a wait there never sees one. */
+	if (k_is_in_isr() || (k_current_get() == k_work_queue_thread_get(&k_sys_work_q))) {
+		return -EPERM;
+	}
+
+	/* restart_released() exists only with a chosen button. */
+#if DT_HAS_CHOSEN(plugnpwn_button)
+	return restart_released(release);
+#else
+	ARG_UNUSED(release);
+
+	return pnp_supervisor_arch_reboot();
+#endif
+}
+
 static int supervisor_start(void)
 {
 	LOG_INF("Start cause: %s", cause_names[start_cause]);
@@ -246,6 +448,11 @@ static int supervisor_start(void)
 			start_records.boot_type, start_records.scratch0, start_records.scratch1);
 	}
 
+	/* button_hold() exists only with a chosen button. */
+#if DT_HAS_CHOSEN(plugnpwn_button)
+	button_hold();
+#endif
+
 	/* watchdog_arm() exists only with CONFIG_PNP_SUPERVISOR_WATCHDOG. */
 #if defined(CONFIG_PNP_SUPERVISOR_WATCHDOG)
 	watchdog_arm();
@@ -254,5 +461,5 @@ static int supervisor_start(void)
 	return 0;
 }
 
-/* After every device, and before the static threads start. */
+/* After every device, the button's driver included, and before the static threads start. */
 SYS_INIT(supervisor_start, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);

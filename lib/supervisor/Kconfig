@@ -2,16 +2,21 @@
 # SPDX-License-Identifier: Apache-2.0
 
 config PNP_SUPERVISOR
-	bool "Start cause and watchdog"
+	bool "Start cause, watchdog and restart"
 	depends on MULTITHREADING
 	help
 	  Reads the chip's reset records once at start-up, before any driver
 	  starts, and maps them to the cause of the start with one ordered
 	  table. Arms the hardware watchdog of the watchdog0 alias and feeds it
-	  from a thread of its own.
+	  from a thread of its own. Restarts the whole chip once the button
+	  that the devicetree chooses as plugnpwn,button has stayed released
+	  for CONFIG_PNP_SUPERVISOR_SETTLE_MS.
 
-	  The records exist on the RP2350 only. There the library refuses
-	  CONFIG_RESET_ON_FATAL_ERROR, whose reboot resets the core alone.
+	  The records and the restart exist on the RP2350 only. There the
+	  library refuses CONFIG_RESET_ON_FATAL_ERROR, whose reboot resets the
+	  core alone. A chosen button needs CONFIG_INPUT,
+	  CONFIG_INPUT_MODE_SYNCHRONOUS and CONFIG_TIMEOUT_64BIT, and a tick
+	  rate that is a multiple of 1000 per second.
 
 if PNP_SUPERVISOR
 
@@ -58,6 +63,22 @@ config PNP_SUPERVISOR_STACK_SIZE
 	depends on PNP_SUPERVISOR_WATCHDOG
 	help
 	  The thread waits on a timer and feeds the watchdog.
+
+config PNP_SUPERVISOR_SETTLE_MS
+	int "Time the button stays released before a restart [ms]"
+	default 50
+	range 1 1000
+	help
+	  A restart waits until the chosen button has been released for this
+	  long, counted from the call at the earliest and only while the wait
+	  wakes on time: it sleeps in steps of at most 5 ms, and a step that
+	  ends more than 5 ms late starts the time again, since whatever held
+	  the processor may also have kept the button's driver from polling.
+	  The time must exceed the driver's debounce time plus its poll period
+	  plus those 10 ms, the longest hold that the wait does not notice, so
+	  that a press in progress has been reported. The build checks this
+	  for a button whose binding gives them as debounce-down-ms and
+	  poll-period-ms.
 
 module = PNP_SUPERVISOR
 module-str = supervisor

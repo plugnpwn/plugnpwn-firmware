@@ -4,8 +4,8 @@
  */
 
 /*
- * The test's stand-ins: a watchdog of its own, and the library's SoC step, the capture of the
- * reset records. Each records what reached it.
+ * The test's stand-ins: a watchdog and a button of its own, and the library's two SoC steps, the
+ * capture of the reset records and the restart. Each records what reached it.
  */
 
 #include <errno.h>
@@ -15,7 +15,9 @@
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/watchdog.h>
+#include <zephyr/input/input.h>
 #include <zephyr/kernel.h>
+#include <zephyr/pm/device.h>
 #include <zephyr/sys/util.h>
 
 #include <plugnpwn/supervisor.h>
@@ -24,7 +26,9 @@
 #include "supervisor_arch.h"
 
 struct fake_wdt fake_wdt;
+struct fake_reboot fake_reboot;
 struct fake_capture fake_capture;
+struct fake_button_pm fake_button_pm;
 
 #define DT_DRV_COMPAT vnd_test_watchdog
 
@@ -97,6 +101,58 @@ static DEVICE_API(wdt, fake_wdt_api) = {
 
 /* The first level and priority of the devices; its ordinal puts it before a system init there. */
 DEVICE_DT_INST_DEFINE(0, fake_wdt_init, NULL, NULL, NULL, PRE_KERNEL_1, 0, &fake_wdt_api);
+
+#undef DT_DRV_COMPAT
+#define DT_DRV_COMPAT vnd_test_button
+
+static int fake_button_init(const struct device *dev)
+{
+	ARG_UNUSED(dev);
+
+	return IS_ENABLED(CONFIG_TEST_SUPERVISOR_BUTTON_FAILS) ? -EIO : 0;
+}
+
+#if defined(CONFIG_PM_DEVICE)
+static int fake_button_pm_action(const struct device *dev, enum pm_device_action action)
+{
+	ARG_UNUSED(dev);
+
+	switch (action) {
+	case PM_DEVICE_ACTION_SUSPEND:
+		fake_button_pm.suspends++;
+		return 0;
+	case PM_DEVICE_ACTION_RESUME:
+		fake_button_pm.resumes++;
+		return 0;
+	default:
+		return -ENOTSUP;
+	}
+}
+#endif
+
+PM_DEVICE_DT_INST_DEFINE(0, fake_button_pm_action);
+
+DEVICE_DT_INST_DEFINE(0, fake_button_init, PM_DEVICE_DT_INST_GET(0), NULL, NULL, POST_KERNEL,
+		      CONFIG_INPUT_INIT_PRIORITY, NULL);
+
+const struct device *fake_button(void)
+{
+	return DEVICE_DT_INST_GET(0);
+}
+
+void fake_button_report(bool pressed)
+{
+	(void)input_report_key(DEVICE_DT_INST_GET(0), INPUT_KEY_0, pressed ? 1 : 0, true,
+			       K_FOREVER);
+}
+
+int pnp_supervisor_arch_reboot(void)
+{
+	fake_reboot.calls++;
+	fake_reboot.at_ms = k_uptime_get();
+
+	return FAKE_REBOOT_RESULT;
+}
 
 #if defined(CONFIG_TEST_SUPERVISOR_CAPTURE)
 /* A watchdog timeout after the firmware ran: a power-on bit beside REASON does not count. */

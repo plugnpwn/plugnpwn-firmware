@@ -5,16 +5,20 @@
 
 /**
  * @file
- * @brief The cause of the latest start and a hardware watchdog.
+ * @brief The cause of the latest start, a hardware watchdog and a restart.
  *
  * The library reads the chip's reset records once at start-up, before any
  * driver can touch them, and maps them to the cause of the start with one
  * ordered table. It arms the hardware watchdog of the @c watchdog0 alias and
  * feeds it from a cooperative thread of its own, so the watchdog does not
- * depend on the progress of the application's work.
+ * depend on the progress of the application's work. Its restart resets the
+ * whole chip once the button that the devicetree chooses as
+ * @c plugnpwn,button has stayed released for a settle time: a reset with that
+ * button down would start the USB boot loader. A reset by the watchdog itself
+ * cannot wait for the button.
  *
- * The records exist on the RP2350 only. On another SoC they are unavailable
- * and the cause is @ref PNP_START_CAUSE_OTHER.
+ * The records exist on the RP2350 only. On another SoC they are unavailable,
+ * the cause is @ref PNP_START_CAUSE_OTHER and the restart is not supported.
  */
 
 #ifndef PLUGNPWN_SUPERVISOR_H_
@@ -22,6 +26,7 @@
 
 #include <stdint.h>
 
+#include <zephyr/kernel.h>
 #include <zephyr/sys/util_macro.h>
 
 #ifdef __cplusplus
@@ -29,7 +34,7 @@ extern "C" {
 #endif
 
 /**
- * @defgroup pnp_supervisor Start cause and watchdog
+ * @defgroup pnp_supervisor Start cause, watchdog and restart
  * @{
  */
 
@@ -66,7 +71,7 @@ enum pnp_start_cause {
 	PNP_START_CAUSE_OTHER = 0,
 	/** The first boot after a firmware update. */
 	PNP_START_CAUSE_UPDATE,
-	/** A restart that the firmware asked for. */
+	/** A restart that the firmware asked for with pnp_supervisor_restart(). */
 	PNP_START_CAUSE_RESTART,
 	/** A reset by a debugger. */
 	PNP_START_CAUSE_DEBUG,
@@ -136,6 +141,46 @@ enum pnp_start_cause pnp_supervisor_start_cause(void);
  *         when the SoC has none.
  */
 const struct pnp_start_records *pnp_supervisor_start_records(void);
+
+/**
+ * @brief Restart the chip once the button is released.
+ *
+ * With a button chosen as @c plugnpwn,button, the call waits until the
+ * button is released and has stayed released for
+ * CONFIG_PNP_SUPERVISOR_SETTLE_MS, counted from the call at the earliest, so
+ * that a press still in its debounce has been reported. Any event of the
+ * button starts that time again. The time also counts only while the call
+ * wakes on time: it waits in steps of at most 5 ms, and a step that ends
+ * more than 5 ms late means that a thread or an interrupt held the
+ * processor, so the button's driver may not have polled; the time then
+ * starts again from that wake. The call restarts the chip only when the
+ * button is released and the time ended on time and no later than
+ * @p release. Without a chosen button it does not wait.
+ * The call then marks the restart, so that the next start reads as
+ * @ref PNP_START_CAUSE_RESTART, and resets the whole chip.
+ *
+ * One call waits at a time; a second one waits for the first, within its own
+ * @p release.
+ *
+ * @param release How long the button may take, from the call. With a chosen
+ *        button, a time at least a millisecond shorter than
+ *        CONFIG_PNP_SUPERVISOR_SETTLE_MS always ends in -EAGAIN, which
+ *        K_NO_WAIT gives at once; K_FOREVER waits until the button has
+ *        settled, however long that takes.
+ *
+ * @retval -EPERM Called from an interrupt, or from the system work queue,
+ *         which delivers the button's events.
+ * @retval -ENODEV The chosen button is not ready, or it could not be resumed
+ *         at start-up.
+ * @retval -EAGAIN The button was not seen released and settled within
+ *         @p release; a time in which the processor was held does not
+ *         count.
+ * @retval -ENOTSUP The SoC has no restart.
+ * @retval -EIO The boot ROM did not reset the chip.
+ *
+ * The call does not return when the restart succeeds.
+ */
+int pnp_supervisor_restart(k_timeout_t release);
 
 /** @} */
 

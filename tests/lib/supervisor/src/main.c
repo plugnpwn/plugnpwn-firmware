@@ -5,25 +5,36 @@
 
 /*
  * The supervisor library against the test's stand-ins: the start cause's table row by row and in
- * every order of precedence, and the watchdog that the library arms and feeds. The scenarios
- * choose the capture.
+ * every order of precedence, the watchdog that the library arms and feeds, and the restart's wait
+ * for the button, also while a thread holds the processor. Scripted key events come from the
+ * system work queue, as a button's driver sends them. The scenarios choose the capture, the
+ * button, its readiness and its power management.
  */
 
+#include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 
+#include <zephyr/devicetree.h>
 #include <zephyr/drivers/watchdog.h>
 #include <zephyr/kernel.h>
 /* The analyzer's header needs the kernel's first. */
 #include <zephyr/debug/thread_analyzer.h>
+#include <zephyr/pm/device.h>
+#include <zephyr/pm/device_runtime.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
 #include <plugnpwn/supervisor.h>
 
 #include "fakes.h"
+
+#define SETTLE_MS CONFIG_PNP_SUPERVISOR_SETTLE_MS
+
+/* The latest that a wake-up may come after its time in the emulator. */
+#define LATE_MS 20
 
 /*
  * Every bit of the reset record that no row reads: the watchdog's resets, a power-down of the
@@ -264,3 +275,473 @@ ZTEST(supervisor_watchdog, test_feeder_stack)
 ZTEST_SUITE(supervisor_watchdog, NULL, NULL, NULL, NULL, NULL);
 
 #endif /* CONFIG_PNP_SUPERVISOR_WATCHDOG */
+
+static K_SEM_DEFINE(refused, 0, 1);
+static int refused_ret;
+
+static void restart_from_work(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	refused_ret = pnp_supervisor_restart(K_MSEC(100));
+	k_sem_give(&refused);
+}
+
+static void restart_from_isr(struct k_timer *timer)
+{
+	ARG_UNUSED(timer);
+
+	refused_ret = pnp_supervisor_restart(K_NO_WAIT);
+	k_sem_give(&refused);
+}
+
+static K_WORK_DEFINE(restart_work, restart_from_work);
+static K_TIMER_DEFINE(restart_timer, restart_from_isr, NULL);
+
+static void reset_reboot(void *fixture)
+{
+	ARG_UNUSED(fixture);
+
+	fake_reboot.calls = 0U;
+	fake_reboot.at_ms = 0;
+	refused_ret = 0;
+}
+
+ZTEST(supervisor_refusals, test_system_work_queue)
+{
+	refused_ret = 0;
+	zassert_true(k_work_submit(&restart_work) >= 0);
+	zassert_ok(k_sem_take(&refused, K_SECONDS(1)));
+
+	zassert_equal(refused_ret, -EPERM);
+	zassert_equal(fake_reboot.calls, 0U);
+}
+
+ZTEST(supervisor_refusals, test_interrupt)
+{
+	refused_ret = 0;
+	k_timer_start(&restart_timer, K_MSEC(1), K_NO_WAIT);
+	zassert_ok(k_sem_take(&refused, K_SECONDS(1)));
+
+	zassert_equal(refused_ret, -EPERM);
+	zassert_equal(fake_reboot.calls, 0U);
+}
+
+ZTEST_SUITE(supervisor_refusals, NULL, NULL, reset_reboot, NULL, NULL);
+
+#if DT_HAS_CHOSEN(plugnpwn_button) && !defined(CONFIG_TEST_SUPERVISOR_BUTTON_FAILS)
+
+/* One scripted key event: the time from the previous one, and the level. */
+struct step {
+	int32_t after_ms;
+	bool pressed;
+};
+
+static struct {
+	struct k_work_delayable work;
+	const struct step *steps;
+	size_t count;
+	size_t next;
+	int64_t last_ms;
+} script;
+
+static void script_step(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	fake_button_report(script.steps[script.next].pressed);
+	script.last_ms = k_uptime_get();
+
+	script.next++;
+	if (script.next < script.count) {
+		(void)k_work_schedule(&script.work, K_MSEC(script.steps[script.next].after_ms));
+	}
+}
+
+static void script_run(const struct step *steps, size_t count)
+{
+	script.steps = steps;
+	script.count = count;
+	script.next = 0U;
+	script.last_ms = 0;
+	(void)k_work_schedule(&script.work, K_MSEC(steps[0].after_ms));
+}
+
+static void *restart_setup(void)
+{
+	k_work_init_delayable(&script.work, script_step);
+
+	return NULL;
+}
+
+static void restart_before(void *fixture)
+{
+	fake_button_report(false);
+	reset_reboot(fixture);
+}
+
+static void restart_after(void *fixture)
+{
+	struct k_work_sync sync;
+
+	ARG_UNUSED(fixture);
+
+	(void)k_work_cancel_delayable_sync(&script.work, &sync);
+	fake_button_report(false);
+}
+
+/* The restart reached the test's step, the settle time after the last event and no later. */
+static void assert_restart_after(int ret, int64_t event_ms)
+{
+	zassert_equal(ret, FAKE_REBOOT_RESULT, "restart returned %d", ret);
+	zassert_equal(fake_reboot.calls, 1U);
+	zassert_true(fake_reboot.at_ms >= (event_ms + SETTLE_MS),
+		     "restart %lld ms after the last event", fake_reboot.at_ms - event_ms);
+	zassert_true(fake_reboot.at_ms <= (event_ms + SETTLE_MS + LATE_MS),
+		     "restart %lld ms after the last event", fake_reboot.at_ms - event_ms);
+}
+
+ZTEST(supervisor_restart, test_waits_while_pressed)
+{
+	static const struct step steps[] = {{200, false}};
+	int64_t start;
+	int ret;
+
+	fake_button_report(true);
+	start = k_uptime_get();
+	script_run(steps, ARRAY_SIZE(steps));
+
+	ret = pnp_supervisor_restart(K_SECONDS(2));
+
+	zassert_true(script.last_ms >= (start + 200));
+	assert_restart_after(ret, script.last_ms);
+}
+
+ZTEST(supervisor_restart, test_bounce_restarts_settle)
+{
+	static const struct step steps[] = {
+		{100, false},
+		{SETTLE_MS / 2, true},
+		{SETTLE_MS / 2, false},
+	};
+	int ret;
+
+	fake_button_report(true);
+	script_run(steps, ARRAY_SIZE(steps));
+
+	ret = pnp_supervisor_restart(K_SECONDS(2));
+
+	zassert_equal(script.next, ARRAY_SIZE(steps));
+	assert_restart_after(ret, script.last_ms);
+}
+
+ZTEST(supervisor_restart, test_settle_from_call)
+{
+	int64_t start;
+	int ret;
+
+	/* Released long before the call: the settle time still counts from the call. */
+	k_msleep(2 * SETTLE_MS);
+	start = k_uptime_get();
+
+	ret = pnp_supervisor_restart(K_SECONDS(1));
+
+	assert_restart_after(ret, start);
+}
+
+ZTEST(supervisor_restart, test_press_reported_in_settle)
+{
+	/* A press that its driver reports only after the call, inside the settle time. */
+	static const struct step steps[] = {
+		{SETTLE_MS / 2, true},
+		{300, false},
+	};
+	int ret;
+
+	script_run(steps, ARRAY_SIZE(steps));
+
+	ret = pnp_supervisor_restart(K_SECONDS(2));
+
+	zassert_equal(script.next, ARRAY_SIZE(steps));
+	assert_restart_after(ret, script.last_ms);
+}
+
+ZTEST(supervisor_restart, test_limit_while_pressed)
+{
+	int64_t start;
+	int64_t took;
+	int ret;
+
+	fake_button_report(true);
+	start = k_uptime_get();
+
+	ret = pnp_supervisor_restart(K_MSEC(300));
+	took = k_uptime_get() - start;
+
+	zassert_equal(ret, -EAGAIN);
+	zassert_equal(fake_reboot.calls, 0U);
+	zassert_true((took >= 300) && (took <= (300 + LATE_MS)), "took %lld ms", took);
+}
+
+ZTEST(supervisor_restart, test_limit_in_settle)
+{
+	/* Released in time, but not settled within the limit. */
+	static const struct step steps[] = {{250, false}};
+	int ret;
+
+	fake_button_report(true);
+	script_run(steps, ARRAY_SIZE(steps));
+
+	ret = pnp_supervisor_restart(K_MSEC(250 + (SETTLE_MS / 2)));
+
+	zassert_equal(ret, -EAGAIN);
+	zassert_equal(fake_reboot.calls, 0U);
+}
+
+ZTEST(supervisor_restart, test_limit_shorter_than_settle)
+{
+	int ret;
+
+	ret = pnp_supervisor_restart(K_MSEC(SETTLE_MS / 2));
+
+	zassert_equal(ret, -EAGAIN);
+	zassert_equal(fake_reboot.calls, 0U);
+}
+
+ZTEST(supervisor_restart, test_no_wait)
+{
+	int64_t start = k_uptime_get();
+	int ret;
+
+	/* Released, but given no time to settle: refused at once. */
+	ret = pnp_supervisor_restart(K_NO_WAIT);
+
+	zassert_equal(ret, -EAGAIN);
+	zassert_equal(fake_reboot.calls, 0U);
+	zassert_true((k_uptime_get() - start) <= 1);
+}
+
+static K_THREAD_STACK_DEFINE(second_stack, 1024);
+static struct k_thread second_thread;
+static int second_ret;
+
+static void second_restart(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	second_ret = pnp_supervisor_restart(K_MSEC(100));
+}
+
+ZTEST(supervisor_restart, test_one_waiter)
+{
+	/* Released at half the settle time, well within the second call's limit. */
+	static const struct step steps[] = {{SETTLE_MS / 2, false}};
+	int ret;
+
+	fake_button_report(true);
+	script_run(steps, ARRAY_SIZE(steps));
+
+	/*
+	 * The second call starts once the first one waits. Only the lock keeps it from a restart:
+	 * it gets the lock at the first call's restart, too late to settle within its own 100 ms.
+	 */
+	second_ret = 0;
+	(void)k_thread_create(&second_thread, second_stack, K_THREAD_STACK_SIZEOF(second_stack),
+			      second_restart, NULL, NULL, NULL, CONFIG_ZTEST_THREAD_PRIORITY, 0,
+			      K_NO_WAIT);
+
+	ret = pnp_supervisor_restart(K_SECONDS(2));
+
+	zassert_ok(k_thread_join(&second_thread, K_SECONDS(1)));
+	zassert_equal(second_ret, -EAGAIN);
+	assert_restart_after(ret, script.last_ms);
+}
+
+/*
+ * The times from the call between which a cooperative thread holds the processor: across the
+ * settle time and past a limit of twice the settle time.
+ */
+#define HOLD_FROM_MS  (SETTLE_MS / 2)
+#define HOLD_UNTIL_MS ((2 * SETTLE_MS) + (SETTLE_MS / 2))
+
+/* The time that a button's driver takes to report a press, as the board's button debounces it. */
+#define DEBOUNCE_MS 20
+
+static K_THREAD_STACK_DEFINE(hold_stack, 512);
+static struct k_thread hold_thread;
+
+/* How long the hold lasts, the key events that follow it, and when it ended. */
+static struct {
+	int32_t length_ms;
+	const struct step *then;
+	size_t count;
+	int64_t end_ms;
+} hold;
+
+static void hold_processor(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	/* Neither the test's thread nor the system work queue runs meanwhile. */
+	k_busy_wait(hold.length_ms * USEC_PER_MSEC);
+	hold.end_ms = k_uptime_get();
+
+	/* A button pressed during the hold: its driver polls again only now. */
+	if (hold.then != NULL) {
+		script_run(hold.then, hold.count);
+	}
+}
+
+/*
+ * A thread above the test's priority holds the processor from @p from_ms to @p until_ms after
+ * now, then key events follow as @p then gives them.
+ */
+static void hold_start(int32_t from_ms, int32_t until_ms, const struct step *then, size_t count)
+{
+	hold.length_ms = until_ms - from_ms;
+	hold.then = then;
+	hold.count = count;
+	hold.end_ms = 0;
+
+	(void)k_thread_create(&hold_thread, hold_stack, K_THREAD_STACK_SIZEOF(hold_stack),
+			      hold_processor, NULL, NULL, NULL, CONFIG_ZTEST_THREAD_PRIORITY - 1, 0,
+			      K_MSEC(from_ms));
+}
+
+ZTEST(supervisor_restart, test_hold_past_limit)
+{
+	int ret;
+
+	/* Released before the call; the hold covers the end of the settle time and the limit. */
+	hold_start(HOLD_FROM_MS, HOLD_UNTIL_MS, NULL, 0U);
+
+	ret = pnp_supervisor_restart(K_MSEC(2 * SETTLE_MS));
+
+	zassert_ok(k_thread_join(&hold_thread, K_SECONDS(1)));
+	zassert_equal(ret, -EAGAIN, "restart returned %d", ret);
+	zassert_equal(fake_reboot.calls, 0U);
+}
+
+ZTEST(supervisor_restart, test_hold_restarts_settle)
+{
+	int ret;
+
+	/* The same hold under a long limit: the settle time counts again from its end. */
+	hold_start(HOLD_FROM_MS, HOLD_UNTIL_MS, NULL, 0U);
+
+	ret = pnp_supervisor_restart(K_SECONDS(1));
+
+	zassert_ok(k_thread_join(&hold_thread, K_SECONDS(1)));
+	assert_restart_after(ret, hold.end_ms);
+}
+
+ZTEST(supervisor_restart, test_press_during_hold)
+{
+	/* Pressed during the hold, reported once its driver has polled and debounced after it. */
+	static const struct step steps[] = {
+		{DEBOUNCE_MS, true},
+		{100, false},
+	};
+	int ret;
+
+	hold_start(HOLD_FROM_MS, HOLD_UNTIL_MS, steps, ARRAY_SIZE(steps));
+
+	ret = pnp_supervisor_restart(K_SECONDS(2));
+
+	zassert_ok(k_thread_join(&hold_thread, K_SECONDS(1)));
+	zassert_equal(script.next, ARRAY_SIZE(steps), "%zu events before the restart", script.next);
+	assert_restart_after(ret, script.last_ms);
+}
+
+ZTEST(supervisor_restart, test_press_after_short_hold)
+{
+	/* Pressed during a hold that ends inside the settle time, reported only after it. */
+	static const struct step steps[] = {
+		{DEBOUNCE_MS, true},
+		{100, false},
+	};
+	int ret;
+
+	/* One sleep to the end of the settle time would not notice this hold. */
+	hold_start(SETTLE_MS / 5, (4 * SETTLE_MS) / 5, steps, ARRAY_SIZE(steps));
+
+	ret = pnp_supervisor_restart(K_SECONDS(2));
+
+	zassert_ok(k_thread_join(&hold_thread, K_SECONDS(1)));
+	zassert_equal(script.next, ARRAY_SIZE(steps), "%zu events before the restart", script.next);
+	assert_restart_after(ret, script.last_ms);
+}
+
+ZTEST(supervisor_restart, test_limit_shorter_than_settle_held)
+{
+	int ret;
+
+	/* A limit shorter than the settle time, and a hold from inside it past both. */
+	hold_start(SETTLE_MS / 5, HOLD_UNTIL_MS, NULL, 0U);
+
+	ret = pnp_supervisor_restart(K_MSEC(SETTLE_MS / 2));
+
+	zassert_ok(k_thread_join(&hold_thread, K_SECONDS(1)));
+	zassert_equal(ret, -EAGAIN, "restart returned %d", ret);
+	zassert_equal(fake_reboot.calls, 0U);
+}
+
+#if defined(CONFIG_PM_DEVICE_RUNTIME)
+ZTEST(supervisor_restart, test_button_held_resumed)
+{
+	enum pm_device_state state;
+
+	/* Suspended once its run-time power management started, resumed by the library for good. */
+	zassert_true(pm_device_runtime_is_enabled(fake_button()));
+	zassert_equal(pm_device_runtime_usage(fake_button()), 1);
+	zassert_ok(pm_device_state_get(fake_button(), &state));
+	zassert_equal(state, PM_DEVICE_STATE_ACTIVE);
+	zassert_equal(fake_button_pm.suspends, 1U);
+	zassert_equal(fake_button_pm.resumes, 1U);
+}
+#endif
+
+ZTEST_SUITE(supervisor_restart, NULL, restart_setup, restart_before, restart_after, NULL);
+
+#endif /* DT_HAS_CHOSEN(plugnpwn_button) && !CONFIG_TEST_SUPERVISOR_BUTTON_FAILS */
+
+#if defined(CONFIG_TEST_SUPERVISOR_BUTTON_FAILS)
+ZTEST(supervisor_not_ready, test_refused)
+{
+	int64_t start = k_uptime_get();
+	int ret;
+
+	ret = pnp_supervisor_restart(K_SECONDS(1));
+
+	zassert_equal(ret, -ENODEV);
+	zassert_equal(fake_reboot.calls, 0U);
+	zassert_true((k_uptime_get() - start) <= 1);
+}
+
+ZTEST_SUITE(supervisor_not_ready, NULL, NULL, reset_reboot, NULL, NULL);
+#endif
+
+#if !DT_HAS_CHOSEN(plugnpwn_button)
+ZTEST(supervisor_no_button, test_no_wait)
+{
+	int64_t start;
+	int ret;
+
+	/* The button is down, but the library was given none. */
+	fake_button_report(true);
+	start = k_uptime_get();
+
+	ret = pnp_supervisor_restart(K_SECONDS(1));
+
+	zassert_equal(ret, FAKE_REBOOT_RESULT);
+	zassert_equal(fake_reboot.calls, 1U);
+	zassert_true((fake_reboot.at_ms - start) <= 1);
+	fake_button_report(false);
+}
+
+ZTEST_SUITE(supervisor_no_button, NULL, NULL, reset_reboot, NULL, NULL);
+#endif

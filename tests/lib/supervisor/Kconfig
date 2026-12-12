@@ -9,4 +9,10 @@ config TEST_SUPERVISOR_CAPTURE
 	  The test replaces the SoC's capture of the reset records with one
 	  that gives records of its own.
 
+config TEST_SUPERVISOR_BUTTON_FAILS
+	bool "Button that fails to initialise"
+	help
+	  The test's button returns an error from its initialisation, so it is
+	  never ready.
+
 source "Kconfig.zephyr"

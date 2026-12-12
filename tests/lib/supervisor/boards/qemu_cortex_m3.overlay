@@ -3,13 +3,22 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-/* Test set-up, not a product: the test's watchdog, which the library uses. */
+/* Test set-up, not a product: the test's watchdog and button, which the library uses. */
 / {
 	aliases {
 		watchdog0 = &test_watchdog;
 	};
 
+	chosen {
+		plugnpwn,button = &test_button;
+	};
+
 	test_watchdog: test-watchdog {
 		compatible = "vnd,test-watchdog";
+	};
+
+	test_button: test-button {
+		compatible = "vnd,test-button";
+		zephyr,pm-device-runtime-auto;
 	};
 };

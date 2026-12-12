@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 tests:
-  # The RP2350's capture of the reset records, linked for the board.
+  # The RP2350's capture of the reset records and its restart, linked for the board.
   lib.supervisor.board:
     build_only: true
     tags:

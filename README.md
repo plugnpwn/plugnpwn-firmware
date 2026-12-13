@@ -37,7 +37,7 @@ not run on the device.
 It also has bring-up images, small applications for the first power-up of the board, under
 `bringup/` (see [their page](bringup/README.md)). They build; none has run on the device.
 
-The virtual machine that will run payloads is a library under `lib/vm/`.
+The virtual machine that runs payloads is a library under `lib/vm/`.
 [Its page](lib/vm/README.md) says what it executes so far and how it is tested. It has not
 run on the device.
 

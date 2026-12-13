@@ -129,6 +129,9 @@ config TEST_START_INJECTING_LEDS_OFF
 config TEST_START_LED_OFF_END
 	bool "LED_OFF, then the end"
 
+config TEST_START_RESTART_ONLY
+	bool "A payload that only restarts"
+
 endchoice
 
 rsource "../../../app/Kconfig.start"

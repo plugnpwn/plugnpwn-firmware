@@ -24,6 +24,7 @@
 #include <stdint.h>
 
 #include <zephyr/kernel.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/usb/class/hid.h>
@@ -425,6 +426,11 @@ static const uint8_t image_system_off[] = {
 static const uint8_t image_injecting_off[] = {
 	0xe8, 0x01, 0x88, 0x42, 0x67, 0x42, 0x00, 0x00,
 	0x04, 0x00, 0x00, 0xff, 0x00, 0xf5, 0x05, 0x00,
+};
+
+/* RESTART_PAYLOAD, as vector v1/device-storage-payload writes it. */
+static const uint8_t image_restart[] = {
+	0xea, 0xf1,
 };
 /* clang-format on */
 
@@ -1901,6 +1907,75 @@ ZTEST(start, test_led_off_end)
 	check_typed(reports_a, ARRAY_SIZE(reports_a));
 	check_end(PNP_STATUS_LED_OFF, 0U, 0U);
 	check_led_steady(PNP_STATUS_LED_OFF, since + HOLD_OFF_MS + LATE_MS, k_uptime_get());
+}
+
+/* A thread below the flow's: it runs only while the flow sleeps or waits. */
+#define LOW_STACK_SIZE 512
+#define LOW_PRIO       K_PRIO_PREEMPT(CONFIG_MAIN_THREAD_PRIORITY + 1)
+
+/* How long the test lets a payload that only restarts run on. */
+#define RESTART_RUN_MS 1000
+
+static K_THREAD_STACK_DEFINE(low_stack, LOW_STACK_SIZE);
+static struct k_thread low_thread;
+static atomic_t low_runs;
+
+static void low_entry(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	for (;;) {
+		(void)atomic_inc(&low_runs);
+		k_sleep(K_TICKS(1));
+	}
+}
+
+/*
+ * A payload that only restarts: none of its steps waits. The flow still
+ * pauses between bursts of steps, so that a thread below it runs, and the
+ * payload stops at the suspend limit like any other.
+ */
+ZTEST(start, test_restart_only)
+{
+	atomic_val_t runs;
+	int64_t suspended;
+	int64_t since;
+	int64_t stop;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_RESTART_ONLY);
+
+	disk_prepare_volume(true, image_restart, sizeof(image_restart));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	zassert_true(pnp_usb_keyboard_ready(&since), "the keyboard is not configured");
+
+	/* The payload runs from the end of the hold-off on: the thread starts after that. */
+	k_sleep(K_TIMEOUT_ABS_MS(since + HOLD_OFF_MS + LATE_MS));
+	(void)k_thread_create(&low_thread, low_stack, K_THREAD_STACK_SIZEOF(low_stack), low_entry,
+			      NULL, NULL, NULL, LOW_PRIO, 0, K_NO_WAIT);
+	(void)k_thread_name_set(&low_thread, "low");
+	k_msleep(RESTART_RUN_MS);
+	runs = atomic_get(&low_runs);
+	stack_print(&low_thread, NULL);
+	k_thread_abort(&low_thread);
+
+	TC_PRINT("the thread below the flow ran %ld times in %d ms\n", (long)runs, RESTART_RUN_MS);
+	zassert_true(flow_running(), "the flow ended");
+
+	/* Nothing in the payload ends it: the suspend limit does. */
+	suspended = k_uptime_get();
+	host_suspend();
+	k_sleep(K_TIMEOUT_ABS_MS(suspended + SUSPEND_LONG_MS));
+	stop = check_stop_at_limit(suspended);
+	host_resume();
+	check_suspended_end(stop);
+
+	/* Checked last: a flow that never pauses has then ended as well. */
+	zassert_true(runs > 0, "no thread below the flow ran in %d ms", RESTART_RUN_MS);
 }
 
 static void *start_setup(void)

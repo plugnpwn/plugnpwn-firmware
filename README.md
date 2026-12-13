@@ -61,12 +61,13 @@ in QEMU against a disk in RAM. It builds for the device's board but has not run 
 
 A library under `lib/drive/` registers a disk that stands in front of the card's disk, for a
 logical unit of Zephyr's USB mass-storage class to name, such as the drive function of
-`lib/usb_device/`; no image of this repository puts the front disk under that function yet.
-Lent, the disk passes reads and writes to the card's sectors as they are; withdrawn, it
-reports no medium. While the card is lent, every call of the card library finds it busy.
-The library never mounts the card. Its tests call the disk as the mass-storage class does,
-without the class or a USB host, and have run only in QEMU against a disk in RAM. It builds
-for the device's board but has not run there.
+`lib/usb_device/`; the application does not use the front disk yet. Lent, the disk passes
+reads and writes to the card's sectors as they are; withdrawn, it reports no medium. While
+the card is lent, every call of the card library finds it busy. The library never mounts the
+card. Its tests call the disk as the mass-storage class does, and also run it under the
+drive function with the test as the USB host on Zephyr's virtual USB controllers; they have
+run only in QEMU against a disk in RAM. It builds for the device's board, under the drive
+function as well, but has not run there.
 
 A library under `lib/status_led/` drives the device's two-colour LED. It shows the colour
 that a payload sets, under ranked indications with blink patterns, and it never lights
@@ -84,8 +85,8 @@ presents a set of functions to the USB host: the keyboard, a drive, or both, wit
 product ids and strings that are set at each presentation. Each presentation starts the
 device stack afresh, and a removal takes the device off the bus. The drive is the mass
 storage class's one logical unit, on a disk that the image names. It has run only in
-emulation, in QEMU on Zephyr's virtual USB controllers. It builds for the device's board, so
-far without the drive, but has not run there.
+emulation, in QEMU on Zephyr's virtual USB controllers. It builds for the device's board,
+with the drive as well, but has not run there.
 
 A library under `lib/usb_early/` connects the device to the USB host before the USB device
 stack is initialised. Until then it completes the host's Set Address itself, and any other

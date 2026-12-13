@@ -134,10 +134,10 @@ int pnp_usb_keyboard_present(const struct pnp_usb_keyboard_identity *id);
  * Removes the keyboard set with pnp_usb_device_remove(): it disables the
  * device stack, and the device leaves the bus. A report in flight is
  * cancelled; its completion comes from the stack's thread, and
- * pnp_usb_keyboard_wait_sent() takes it. Whatever the result, the identity is
- * no longer presented. A set that holds the drive as well is not removed here,
- * but with pnp_usb_device_remove(), after the disk is taken away from the
- * drive.
+ * pnp_usb_keyboard_wait_sent() takes it. Once the stack is disabled, whatever
+ * it reported, the identity is no longer presented; a refusal changes nothing.
+ * A set that holds the drive as well is not removed here, but with
+ * pnp_usb_device_remove(), after the disk is taken away from the drive.
  *
  * @retval 0 The device has left the bus.
  * @retval -EALREADY No set is presented.

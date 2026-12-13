@@ -11,3 +11,16 @@ tests:
       - plugnpwn/rp2350a/m33_0
     integration_platforms:
       - plugnpwn/rp2350a/m33_0
+  # The same, and the front disk under the device library's drive function,
+  # with the mass storage options of an image with the drive.
+  lib.drive.board.usb:
+    build_only: true
+    tags:
+      - drive
+      - usb
+    platform_allow:
+      - plugnpwn/rp2350a/m33_0
+    integration_platforms:
+      - plugnpwn/rp2350a/m33_0
+    extra_conf_files:
+      - usb.conf

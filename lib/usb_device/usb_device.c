@@ -9,9 +9,10 @@
  * A presentation shuts down the stack of the last one, adds the strings,
  * registers the classes of the set and initialises the stack, then writes the
  * identity and the drive's texts and enables the stack; a removal only
- * disables it. Only the thread that presents and removes writes the set, the
- * identity and the texts, and the stack reads them only while it is enabled.
- * The predicates read the set and the identity under a lock.
+ * disables it, and refuses while the front disk under the drive is lent. Only
+ * the thread that presents and removes writes the set, the identity and the
+ * texts, and the stack reads them only while it is enabled. The predicates
+ * read the set and the identity under a lock.
  */
 
 #include <errno.h>
@@ -31,6 +32,7 @@
 #include <zephyr/usb/usbd.h>
 #include <zephyr/usb/usbd_msg.h>
 
+#include <plugnpwn/drive.h>
 #include <plugnpwn/usb_device.h>
 
 #include "usb_device_internal.h"
@@ -434,14 +436,25 @@ int pnp_usb_device_present(uint32_t functions, const struct pnp_usb_identity *id
 int pnp_usb_device_remove(void)
 {
 	k_spinlock_key_t key;
+	uint32_t functions;
 	int err;
 
 	if (!pnp_usb_device_caller_is_allowed()) {
 		return -EPERM;
 	}
 
-	if (pnp_usb_device_functions() == 0U) {
+	functions = pnp_usb_device_functions();
+	if (functions == 0U) {
 		return -EALREADY;
+	}
+
+	/*
+	 * While the front disk is lent, the class's thread may be inside a call of
+	 * the card, and the stack cannot wait for it to leave.
+	 */
+	if (IS_ENABLED(CONFIG_PNP_DRIVE) && ((functions & PNP_USB_FN_DRIVE) != 0U) &&
+	    pnp_drive_is_lent()) {
+		return -EBUSY;
 	}
 
 	/* Configuration 0 disables the classes and cancels their transfers. */

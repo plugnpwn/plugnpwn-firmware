@@ -34,7 +34,7 @@
 
 LOG_MODULE_REGISTER(app, CONFIG_APP_LOG_LEVEL);
 
-/* So many RUNNING steps in a row, then one tick for the preemptible threads. */
+/* So many RUNNING or RESTART steps in a row, then one tick for the preemptible threads. */
 #define RUNNING_BURST 1000U
 
 static struct pnp_vm vm;
@@ -158,6 +158,12 @@ static enum pnp_start_end run(void)
 		status = pnp_vm_step(&vm, k_uptime_get());
 		switch (status) {
 		case PNP_VM_RUNNING:
+		case PNP_VM_RESTART:
+			if ((status == PNP_VM_RESTART) && !pnp_vm_mode_first(&vm)) {
+				/* A no-op while the default keyboard is presented. */
+				present_default();
+			}
+
 			burst++;
 			if (burst >= RUNNING_BURST) {
 				burst = 0U;
@@ -168,13 +174,6 @@ static enum pnp_start_end run(void)
 		case PNP_VM_WAITING:
 			burst = 0U;
 			(void)k_sleep(K_TIMEOUT_ABS_MS(pnp_vm_deadline(&vm)));
-			break;
-		case PNP_VM_RESTART:
-			if (!pnp_vm_mode_first(&vm)) {
-				/* A no-op while the default keyboard is presented. */
-				present_default();
-			}
-
 			break;
 		case PNP_VM_DONE:
 			/* A stop that came during the last step comes first. */

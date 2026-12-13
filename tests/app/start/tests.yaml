@@ -132,3 +132,6 @@ tests:
   app.start.led_off_end:
     extra_configs:
       - CONFIG_TEST_START_LED_OFF_END=y
+  app.start.restart_only:
+    extra_configs:
+      - CONFIG_TEST_START_RESTART_ONLY=y

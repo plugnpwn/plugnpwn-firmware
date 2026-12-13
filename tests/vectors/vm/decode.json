@@ -31,6 +31,23 @@
    }
   },
   {
+   "name": "image/shifted-units",
+   "what": "An image of even length in which a raw operand of one byte shifts the units that follow is read as it stands: key down takes the next two bytes as its key unit, the unit that then means nothing is passed over, and the key stays held at the end.",
+   "ruling": "R11",
+   "image": "0402 0aea 040b ea04 0502",
+   "expect": {
+    "end": "done none",
+    "time": 15,
+    "strokes": ["0204", "0205"],
+    "reports": [
+     "0 0200000000000000", "0 0200040000000000", "5 0200000000000000", "5 0000000000000000",
+     "10 0000040000000000", "10 0200040000000000", "10 0200040500000000",
+     "15 0200040000000000", "15 0000040000000000"
+    ],
+    "boundaries": [0, 1, 3, 4, 5]
+   }
+  },
+  {
    "name": "pool/only",
    "what": "An image that is only a pool ends at once and keeps its registers.",
    "image": "e8e8 0100 0200 e8e8",

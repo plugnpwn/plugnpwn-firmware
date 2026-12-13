@@ -43,14 +43,20 @@ extern "C" {
 #define PNP_VM_CALL_DEPTH 64
 #endif
 
-/** Time between the press and the release of a keystroke, in milliseconds. */
+/**
+ * Time between the press and the release of a keystroke, in milliseconds. It
+ * counts from the time given to the step that presses: see pnp_vm_step().
+ */
 #ifdef CONFIG_PNP_VM_KEY_DOWN_MS
 #define PNP_VM_KEY_DOWN_MS CONFIG_PNP_VM_KEY_DOWN_MS
 #else
 #define PNP_VM_KEY_DOWN_MS 5
 #endif
 
-/** Time between a release and the next press, in milliseconds. */
+/**
+ * Time between a release and the next press, in milliseconds. It counts from
+ * the time given to the step that lets go: see pnp_vm_step().
+ */
 #ifdef CONFIG_PNP_VM_KEY_GAP_MS
 #define PNP_VM_KEY_GAP_MS CONFIG_PNP_VM_KEY_GAP_MS
 #else
@@ -80,14 +86,14 @@ extern "C" {
 /** The device shows its own states on the LED. */
 #define PNP_VM_ID_SYSTEM_LEDS_ENABLED 0x4286U
 /**
- * While this variable is not 0, the gap before every key press is to grow by
- * a random number of milliseconds from 0 to the value of
- * #PNP_VM_ID_JITTER_MAX, both included. The machine keeps the value and does
- * not vary the gap yet.
+ * While this variable is not 0, the gap before every key press is to be a
+ * random time of at most the value of #PNP_VM_ID_JITTER_MAX, in
+ * milliseconds, in place of the fixed gap. The machine keeps the value and
+ * does not vary the gap yet.
  */
 #define PNP_VM_ID_JITTER_ENABLED      0x42A2U
 /**
- * The most that the gap before a key press is to grow by while
+ * The most that the gap before a key press is to last while
  * #PNP_VM_ID_JITTER_ENABLED is not 0, in milliseconds. The machine keeps the
  * value and does not vary the gap yet.
  */
@@ -101,8 +107,9 @@ enum pnp_vm_status {
 	/** Call pnp_vm_step() again at the time pnp_vm_deadline() gives. */
 	PNP_VM_WAITING,
 	/**
-	 * The payload restarted itself. Do what a start of the payload needs,
-	 * then call pnp_vm_step() again.
+	 * The payload restarted itself. Do what a start of the payload needs:
+	 * when pnp_vm_mode_first() returns false, present the keyboard again,
+	 * as before the first step. Then call pnp_vm_step() again.
 	 */
 	PNP_VM_RESTART,
 	/** The payload has ended. Further steps do nothing. */
@@ -235,7 +242,9 @@ struct pnp_vm_port {
 	 *
 	 * Returns once the host has taken the report, or cannot take it. The
 	 * machine does not send a report again when the host could not take
-	 * it. Two reports in a row can be equal.
+	 * it. Two reports in a row can be equal. A wait that the same step
+	 * starts counts from the time given to pnp_vm_step(), not from the
+	 * return of this call.
 	 */
 	void (*report)(void *ctx, const uint8_t report[PNP_VM_REPORT_SIZE]);
 	/** @brief Set the status LED. */
@@ -256,7 +265,9 @@ struct pnp_vm_port {
 	 * @retval true @p value holds the variable's value.
 	 * @retval false The machine uses the value it keeps. It keeps none for
 	 *               a random value, 0x42A8 and 0x42F3 to 0x42FF: there the
-	 *               payload ends with #PNP_VM_FAULT_UNSUPPORTED.
+	 *               payload ends with #PNP_VM_FAULT_UNSUPPORTED. The seed,
+	 *               0x42F2, is a kept value like any other: without a value
+	 *               from the caller it reads 0 and does not end the payload.
 	 */
 	bool (*reserved_get)(void *ctx, uint16_t id, uint16_t *value);
 	/**
@@ -369,8 +380,11 @@ int pnp_vm_init(struct pnp_vm *vm, const struct pnp_vm_port *port, void *ctx, ui
  *
  * @param vm The machine.
  * @param now_ms The present time in milliseconds, from any origin, never
- *               earlier than in the step before. A wait that would end
- *               after INT64_MAX ends there.
+ *               earlier than in the step before. A wait that the step
+ *               starts (a delay, the key-down time or the gap before the
+ *               next press) counts from this time, also when a report call
+ *               of the port took time. A wait that would end after
+ *               INT64_MAX ends there.
  *
  * @return What the caller does next.
  */

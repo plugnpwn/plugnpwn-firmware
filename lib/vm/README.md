@@ -31,12 +31,13 @@ An instruction that the machine does not execute ends the payload with the fault
 Not built yet: the execution of the button handler, the draw of random values, and the
 instructions that need the device: the waits, the commands for the lock-key state, hiding
 and restoring the payload, saving and restoring the attack mode. Jitter is not built
-either: while `$_JITTER_ENABLED` is not 0, the gap before every key press is to grow by a
-random number of milliseconds from 0 to `$_JITTER_MAX`, both included. The machine keeps
+either: while `$_JITTER_ENABLED` is not 0, the gap before every key press is to be a random
+time of at most `$_JITTER_MAX` milliseconds, in place of the fixed gap. The machine keeps
 the two variables and does not vary the gap yet.
 
-The machine has run on a host and in QEMU, against the test vectors below. It has not run
-on the device, and the application under `app/` does not use it yet.
+The machine has run on a host and in QEMU, against the test vectors below. The application
+under `app/` runs payloads with it: that has run only in emulation, in QEMU on Zephyr's
+virtual USB controllers against a disk in RAM. Nothing has run on the device.
 
 ## Using it
 
@@ -65,6 +66,11 @@ void run(uint8_t *image, size_t size)
 		if (status == PNP_VM_WAITING) {
 			wait_until(pnp_vm_deadline(&vm));
 		}
+
+		if (status == PNP_VM_RESTART && !pnp_vm_mode_first(&vm)) {
+			/* The payload is a keyboard again, as before its first step. */
+			present_keyboard();
+		}
 	}
 }
 ```
@@ -73,7 +79,9 @@ void run(uint8_t *image, size_t size)
 the way it presents the keyboard to the host. One step executes one instruction, or one
 half of a keystroke, and returns what the caller does next. A step before a deadline
 changes nothing, so the caller may step early when it has something else to do between two
-steps. A step after a deadline counts from its own time: the machine does not catch up.
+steps. A step after a deadline counts from its own time: the machine does not catch up. A
+wait counts from the time given to the step that starts it, also when a function of the
+port took time in that step.
 
 `port` is a `struct pnp_vm_port`: the functions that send a keyboard report, set the LED,
 take an exfiltrated value, carry out an attack mode statement, supply or learn the value of
@@ -105,7 +113,10 @@ little-endian number.
   of the down and up instructions, its first byte the usage and its second byte the
   modifiers (a down or up instruction takes one of the two, or both); the two words of the
   extended delay (`E8 E9`), the high one first, which counts 65,535 ms; jump and call
-  targets, block ids and the operator of an assignment.
+  targets, block ids and the operator of an assignment. The reference documents none of the
+  down and up instructions: that the two which take both, `0D EA` and `0E EA`, move the key
+  and the modifiers together is an assumption. The form of the extended delay is read from
+  the source of the reference compiler, and no observed image carries it.
 - Jump and call targets are words that count units from the start of the image. Register
   indices and block ids are big-endian.
 - A value is a 16-bit number without a sign, from 0 to 65,535: arithmetic wraps around,
@@ -127,7 +138,7 @@ that is missing here belongs to a part of the machine that is not built yet.
 | R1 | How long the modifier flag (`E6 E9`) lasts | Until an instruction that presses or releases a key, the keyboard reset or a restart. A delay, a computation, a branch or a command between the flag and the unit `00 nn` leaves it set | A source may put a wait between the two, and the compiler keeps their order |
 | R2 | `00 00` while the flag is set | A wait of zero; the flag stays set | The modifiers of such a unit are `01` to `0F` |
 | R3 | A raw key unit with usage 0 (`E9 E8 00 mm`) | A keystroke of the modifiers alone | It is what the unit says |
-| R4 | Short waits | No delay has a minimum | The image decides: the reference documents a minimum of 20 ms as a rule of the source, and nothing says that a device lengthens a shorter wait |
+| R4 | Short waits | No delay has a minimum | The image decides: the reference documents a minimum of 20 ms and does not say what applies it; its compiler accepts 16 ms, and nothing shows that a device lengthens a shorter wait |
 | R5 | What an operand slot may hold | One rule for every slot of every instruction: a register, a constant or a reserved variable | A slot has one shape |
 | R6 | Jump and call targets, and the close that ends a call | A target may be anywhere. A call takes the unit before its target as its block id, or 0 for a call to unit 0: a close with that id ends the call while it is the innermost one, and any other close is passed over | Nothing in the machine assumes an order. In a compiled image a function's body comes right after the open of its block, whose last unit is the block id |
 | R7 | The depth of calls | 64 frames (`CONFIG_PNP_VM_CALL_DEPTH`). A call beyond ends the payload and lets every key and modifier go | A program whose calls are dropped must not go on typing |
@@ -135,24 +146,24 @@ that is missing here belongs to a part of the machine that is not built yet.
 | R9 | A shift by 16 or more | 0 | Values are 16 bits wide |
 | R10 | An assignment that names what is not there | A slot outside the pool reads 0 and a write to it is dropped; an operator unit that is no operator copies the left value | Existing images carry such assignments |
 | R11 | A unit that is no instruction, and a pool bracket among the instructions | Passed over, one unit; there is no second pool | A unit that means nothing must not stop a payload |
-| R12 | An image that breaks off | An instruction whose operands run past the end, a pool without its close, a false block or a handler definition without its close, and a jump or call beyond the image end the payload. A return without a call is passed over | The format's own way out is the end |
-| R13 | An image of odd length | Refused. Units are read from the first byte and never re-aligned | No decoder can find a lost byte |
+| R12 | An image that breaks off | An instruction whose operands run past the end, a pool without its close, a false block or a handler definition without its close, and a jump or call beyond the image end the payload. A call whose target is beyond the image ends the payload as a bad target whatever the depth of calls: R7 does not apply to it. A return without a call is passed over | The format's own way out is the end |
+| R13 | An image of odd length | Refused. Units are read from the first byte and never re-aligned | No decoder can find a lost byte. The reference compiler writes a raw operand of two hex digits as one byte: one such operand makes the length odd, and the image is refused; two make it even, and the machine reads the image as it stands |
 | R14 | The largest image | 65,535 units. From 26,434 registers on, a pool has registers that no slot can name: their index reads as a constant or a reserved variable | A target is one word, and the unit count itself means the end; a slot is read by its shape |
 | R15 | An image of no bytes | Refused | It holds no payload |
-| R16 | What a restart keeps | Registers, reserved variables and held keys stay, and so does a gap that has not passed; control starts over at the first instruction, with the call stack and the modifier flag cleared. The pool is not looked for again | The image's own code sets its variables again |
+| R16 | What a restart keeps | Registers, reserved variables and held keys stay, and so does a gap that has not passed; control starts over at the first instruction, with the call stack and the modifier flag cleared. The pool is not looked for again. The mode is the caller's: a payload without a leading attack mode statement is a keyboard again after a restart, and the caller presents the keyboard as before the first step (R21) | The image's own code sets its variables again |
 | R17 | Keys held when the payload ends | They stay held. Two ends let every key and modifier go instead, with an empty report: a call beyond the last frame (R7) and an instruction that the machine does not execute | The payload asked for them; where the machine stops a payload that could have gone on, no key may stay down |
 | R19 | Writes to reserved ids | A write to a constant, to a read-only variable or to an id that names nothing is dropped; an id that names nothing reads 0 | Such an id cannot hold a value |
-| R21 | A payload whose first instruction is not an attack mode statement | It runs as a keyboard from its start: `pnp_vm_mode_first()` tells the caller, which presents the keyboard before the first step. A later statement changes the mode | The reference implementation of the language starts as a keyboard when the first command is not an attack mode statement; a comment leaves nothing in an image |
+| R21 | A payload whose first instruction is not an attack mode statement | It runs as a keyboard from its start: `pnp_vm_mode_first()` tells the caller, which presents the keyboard before the first step. A later statement changes the mode | The reference documents that a payload starts as a keyboard when its first command is not an attack mode statement; a comment leaves nothing in an image |
 | R22 | A keystroke unit with a modifier byte of `E8` or above | There is none: such a unit is an instruction word | The classification of a unit comes first |
 | R23 | Where the map of the random keys is | The last 36 entries of the pool. The word `EE EE` before them is a cross-check and may be missing. Not built yet: until then the caller supplies the key | An existing image has that word elsewhere in its pool |
 | R24 | A keystroke while six keys are held | Its modifiers are sent, its key is not. When they are not held yet, its press still sends two reports (R31), and the two are the same | A report holds six keys; a seventh held key is dropped in the same way |
 | R25 | How a false block and a handler's body find their close | By walking forward one instruction at a time | The two bytes of a close may also stand in an operand |
-| R26 | The gap before a key goes down | Every instruction that lets keys go starts a gap of `CONFIG_PNP_VM_KEY_GAP_MS`, also when it lets nothing go: the release of a keystroke, a release, an up instruction and the keyboard reset. The gap starts with the last report of the step. An instruction that presses (a keystroke, a hold, a down instruction) waits for the end of the gap before it does anything else, also when what it presses is down already, and reads its operand after the gap. One whose operands run past the end of the image does not wait: the payload ends at once (R12) | A host sees each released key up for at least the gap |
+| R26 | The gap before a key goes down | Every instruction that lets keys go starts a gap of `CONFIG_PNP_VM_KEY_GAP_MS`, also when it lets nothing go: the release of a keystroke, a release, an up instruction and the keyboard reset. The gap counts from the time given to the step that lets go, also when a report of that step took time. An instruction that presses (a keystroke, a hold, a down instruction) waits for the end of the gap before it does anything else, also when what it presses is down already, and reads its operand after the gap. One whose operands run past the end of the image does not wait: the payload ends at once (R12) | Where the caller's report function takes no time, a host sees each released key up for at least the gap |
 | R27 | Keystrokes that wait behind others | There is no queue: a report is sent when its instruction runs, so the keyboard reset has nothing to flush | The machine does not run ahead of the keyboard |
-| R28 | A random value that nobody supplies | The instruction is not executed; the payload ends as unsupported, and every key and modifier is let go | A draw that reads 0 would type the wrong key or wait the wrong time, and nothing would show it. The application of the product supplies every draw; the rule covers a caller that does not |
+| R28 | A random value that nobody supplies | The instruction is not executed; the payload ends as unsupported, and every key and modifier is let go | A draw that reads 0 would type the wrong key or wait the wrong time, and nothing would show it. The application of the product is to supply every draw; the rule covers a caller that does not |
 | R29 | An attack mode statement that no compiler writes | A unit that is no part of it is passed over; a second id or string of one kind replaces the first; a string is cut at 32 characters: the characters beyond the cut are not read, so a random value among them does not end the payload, and the string still ends at its closing word | The statement must still frame |
 | R30 | A payload that never ends | The machine has no step limit; the caller stops it | A loop is a payload like any other |
-| R31 | The order of the keys and the modifiers | A report holds the held keys in the order in which they went down, without an empty place between two of them, then the key of the keystroke in progress. An instruction that presses a key together with modifiers that are not held yet sends two reports: the modifiers, then the key as well. The release of such a keystroke sends two: without the key, then without the modifiers that its press added, while those that were held before stay down. A release or an up instruction that names a key and modifiers sends two in the same way: without the key, then without the modifiers. A keystroke whose modifiers are all held already, or that has none, and a keystroke of modifiers alone send one report each way. Both reports of a pair come from one step | A host gives the order of the keys no meaning; with a fixed one a report can be compared as a whole. The reference implementation sends an uppercase letter as four reports: the shift, the shift with the letter, the shift, and an empty one |
+| R31 | The order of the keys and the modifiers | A report holds the held keys in the order in which they went down, without an empty place between two of them, then the key of the keystroke in progress. An instruction that presses a key together with modifiers that are not held yet sends two reports: the modifiers, then the key as well. The release of such a keystroke sends two: without the key, then without the modifiers that its press added, while those that were held before stay down. A release or an up instruction that names a key and modifiers sends two in the same way: without the key, then without the modifiers. A keystroke whose modifiers are all held already, or that has none, and a keystroke of modifiers alone send one report each way. Both reports of a pair come from one step | A host gives the order of the keys no meaning; with a fixed one a report can be compared as a whole. The reference documents an uppercase letter as four steps: the shift, the letter, the letter's release and the shift's release |
 
 ## Testing
 
@@ -175,7 +186,8 @@ west twister -T tests/lib/vm --integration
 
 The first builds the machine with the C compiler of the host, without Zephyr, and runs
 every case with the address and undefined-behaviour sanitisers. It stops a run that has not
-ended after 300 seconds, or after the seconds that `--timeout` gives. The second builds the
+ended after 300 seconds, or after the seconds that `--timeout` gives. The host program also
+steps the largest image, for which the QEMU machine has no room (R14). The second builds the
 same cases into a ztest suite and runs it in QEMU. It builds the suite twice more, once with
 another call depth and other key times and once with the most call frames that the option
 allows: there only the checks of the interface run, since a vector may depend on the

@@ -93,6 +93,21 @@
    }
   },
   {
+   "name": "keyboard/modifiers-alone-after-uppercase-letter",
+   "what": "A keystroke of modifiers alone, after a keystroke that added modifiers, sends only its own modifiers.",
+   "ruling": "R31",
+   "image": "0b02 e6e9 0001",
+   "expect": {
+    "end": "done none",
+    "time": 15,
+    "strokes": ["020b", "0100"],
+    "reports": [
+     "0 0200000000000000", "0 02000b0000000000", "5 0200000000000000", "5 0000000000000000",
+     "10 0100000000000000", "15 0000000000000000"
+    ]
+   }
+  },
+  {
    "name": "keyboard/highest-key-unit",
    "what": "Both bytes of a keystroke unit may go up to E7.",
    "image": "e7e7",
@@ -418,7 +433,7 @@
   },
   {
    "name": "delay/extended",
-   "what": "The extended delay is two words, the high one first; the high word counts 65,535 ms.",
+   "what": "The extended delay is two words, the high one first; the high word counts 65,535 ms. The form is read from the source of the reference compiler, and no observed image carries it.",
    "image": "e8e9 0100 0200",
    "expect": {
     "end": "done none",

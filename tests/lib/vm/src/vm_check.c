@@ -919,6 +919,12 @@ static bool vm_check_mode_first(char message[VM_CHECK_MESSAGE_SIZE])
 		/* A pool without its close, and a pool with nothing after it. */
 		{{0xE8, 0xE8, 0x00, 0x00}, 4U, true, false},
 		{{0xE8, 0xE8, 0x00, 0x00, 0xE8, 0xE8}, 6U, true, false},
+		/*
+		 * The last one again, as an image that fills the array, as it must:
+		 * a read past the image is then a read past the array, which the
+		 * address sanitiser of the host run stops.
+		 */
+		{{0xE8, 0xE8, 0x00, 0x00, 0x00, 0x00, 0xE8, 0xE8}, 8U, true, false},
 	};
 	struct pnp_vm *vm = &vm_check_machine;
 	uint8_t image[sizeof(firsts[0].image)];
@@ -1117,9 +1123,42 @@ static bool vm_check_gap_ends(char message[VM_CHECK_MESSAGE_SIZE], struct pnp_vm
 }
 
 /*
+ * Whether the gap that an image starts at an ordinary time lasts for the gap
+ * time, which need not be the key-down time. All of the given steps run at
+ * one time, and the image lets a key go in the last of them. The next step,
+ * at the same time, presses a key: it must wait for the gap and send nothing.
+ */
+static bool vm_check_gap_lasts(char message[VM_CHECK_MESSAGE_SIZE], struct pnp_vm *vm,
+			       uint8_t *image, size_t size, int steps, const char *text)
+{
+	const int64_t now = 1000;
+	struct vm_check_counter counter = {0};
+	uint32_t sent;
+
+	if (!vm_check_expect(message,
+			     pnp_vm_init(vm, &vm_check_counting_port, &counter, image, size) == 0,
+			     "pnp_vm_init() refuses a good image")) {
+		return false;
+	}
+
+	for (int step = 0; step < steps; step++) {
+		(void)pnp_vm_step(vm, now);
+	}
+
+	sent = counter.reports;
+
+	return vm_check_expect(message,
+			       pnp_vm_step(vm, now) == PNP_VM_WAITING &&
+				       pnp_vm_deadline(vm) == now + PNP_VM_KEY_GAP_MS &&
+				       counter.reports == sent,
+			       text);
+}
+
+/*
  * At the last time that can be told a wait ends there, and the payload goes
  * on. A gap that would end after the last time ends at it, whatever lets the
- * key go before it.
+ * key go before it. At an ordinary time the gap after a release and after the
+ * reset lasts for the gap time, as the gap after a keystroke does.
  */
 static bool vm_check_clock(char message[VM_CHECK_MESSAGE_SIZE])
 {
@@ -1163,7 +1202,11 @@ static bool vm_check_clock(char message[VM_CHECK_MESSAGE_SIZE])
 	       vm_check_gap_ends(message, vm, hold, sizeof(hold), last - 1, 2,
 				 "the gap after a release does not end at the last time") &&
 	       vm_check_gap_ends(message, vm, reset, sizeof(reset), last - 1, 1,
-				 "the gap after the reset does not end at the last time");
+				 "the gap after the reset does not end at the last time") &&
+	       vm_check_gap_lasts(message, vm, hold, sizeof(hold), 2,
+				  "the gap after a release does not last for the gap time") &&
+	       vm_check_gap_lasts(message, vm, reset, sizeof(reset), 1,
+				  "the gap after the reset does not last for the gap time");
 }
 
 /*

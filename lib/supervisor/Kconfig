@@ -8,9 +8,9 @@ config PNP_SUPERVISOR
 	  Reads the chip's reset records once at start-up, before any driver
 	  starts, and maps them to the cause of the start with one ordered
 	  table. Arms the hardware watchdog of the watchdog0 alias and feeds it
-	  from a thread of its own. Restarts the whole chip once the button
-	  that the devicetree chooses as plugnpwn,button has stayed released
-	  for CONFIG_PNP_SUPERVISOR_SETTLE_MS.
+	  from a thread of its own. Restarts the system through the boot ROM
+	  once the button that the devicetree chooses as plugnpwn,button has
+	  stayed released for CONFIG_PNP_SUPERVISOR_SETTLE_MS.
 
 	  The records and the restart exist on the RP2350 only. There the
 	  library refuses CONFIG_RESET_ON_FATAL_ERROR, whose reboot resets the

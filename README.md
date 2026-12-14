@@ -112,11 +112,11 @@ builds for the device's board but has not run there.
 This is a [west][west] manifest repository: west creates a workspace around it and
 downloads Zephyr and the modules that [the manifest](west.yml) names. Zephyr comes from
 [plugnpwn/zephyr][plugnpwn-zephyr], PlugnPwn's fork of Zephyr. Its branch `plugnpwn-v4.5`
-starts from Zephyr's release branch `v4.5-branch` and will also carry the changes to Zephyr
+starts from Zephyr's release branch `v4.5-branch` and also carries the changes to Zephyr
 that the firmware needs before a Zephyr release has them: fixes taken unchanged from
-Zephyr's `main` branch, and changes written for the firmware while the Zephyr project
-reviews them. The manifest pins one of its commits. The modules come from the Zephyr
-project's repositories, at the revisions that the pinned Zephyr names.
+Zephyr's `main` branch, and changes written for the firmware and proposed to the Zephyr
+project. The manifest pins one of its commits. The modules come from the Zephyr project's
+repositories, at the revisions that the pinned Zephyr names.
 
 First install the host tools that the [Zephyr getting started guide][getting-started]
 lists for your system. The commands below are for a shell on Linux or macOS. They create

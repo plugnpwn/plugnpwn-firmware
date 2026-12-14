@@ -590,6 +590,30 @@ static void release_read(struct k_work *work)
 
 static K_WORK_DELAYABLE_DEFINE(release_work, release_read);
 
+/*
+ * A caller of the lend and the withdraw in a preemptible thread, as the drive requires: it lends,
+ * then withdraws once the host's read waits in the card, which the system work queue lets go later.
+ */
+static void lend_withdraw_entry(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	helper_err = pnp_drive_lend(K_NO_WAIT);
+	if (helper_err != 0) {
+		return;
+	}
+
+	if (k_sem_take(&read_held, K_MSEC(HOLD_LIMIT_MS)) != 0) {
+		helper_err = -ETIMEDOUT;
+		return;
+	}
+
+	(void)k_work_schedule(&release_work, K_MSEC(HOLD_MS));
+	helper_err = pnp_drive_withdraw();
+}
+
 /* What the host found while the lend waited for the token. */
 static bool lent_at_give;
 static int status_at_give;
@@ -949,6 +973,49 @@ ZTEST(drive, test_withdraw_waits_for_held_read)
 
 	/* The host's next read is refused. */
 	zassert_equal(disk_access_read(DRIVE_NAME, host_buf, 0U, 1U), -ENODEV);
+}
+
+ZTEST(drive, test_withdraw_in_preemptible_thread_waits_for_cooperative_read)
+{
+	static uint8_t next_buf[SECTOR_SIZE];
+	int first;
+	int next;
+
+	/*
+	 * The product's relation: the class's thread, cooperative as the test thread, calls the
+	 * disk, and a preemptible thread lends and withdraws.
+	 */
+	zassert_true(k_thread_priority_get(k_current_get()) < 0, "the test thread is preemptible");
+	disk_state.hold_read = true;
+	helper_start(0U, lend_withdraw_entry);
+	zassert_true(WAIT_FOR(pnp_drive_is_lent(), LONG_MS * USEC_PER_MSEC, k_msleep(1)),
+		     "the drive was not lent");
+	reset_counts();
+
+	/*
+	 * The read waits in the card while the withdraw begins, and the withdraw waits for it.
+	 * The next call follows without a yield, as the class's sync follows its last write: the
+	 * withdraw took the drive as the read let it go, so the call finds it withdrawn.
+	 */
+	first = disk_access_read(DRIVE_NAME, host_buf, HELD_SECTOR, 1U);
+	next = disk_access_read(DRIVE_NAME, next_buf, 0U, 1U);
+
+	helper_join(0U);
+	zassert_ok(helper_err, "lend or withdraw: %d", helper_err);
+	zassert_ok(first, "read: %d", first);
+	zassert_mem_equal(host_buf, &disk_image[HELD_SECTOR * SECTOR_SIZE], SECTOR_SIZE);
+	zassert_equal(next, -ENODEV, "the next call: %d", next);
+
+	/* While the read was in the card, the drive was lent and the card not synced. */
+	zassert_true(lent_at_release, "withdrawn during the host's read");
+	zassert_equal(syncs_at_release, 0U, "synced during the host's read");
+
+	/* The card saw the read, then the withdraw's sync and release. */
+	zassert_equal(disk_state.log_len, 3U, "%zu operations", disk_state.log_len);
+	zassert_equal(disk_state.log[0], OP_READ);
+	zassert_equal(disk_state.log[1], OP_SYNC);
+	zassert_equal(disk_state.log[2], OP_DEINIT);
+	assert_card_free();
 }
 
 ZTEST(drive, test_failed_sync_or_release_still_withdraws)

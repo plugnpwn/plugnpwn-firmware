@@ -1616,8 +1616,12 @@ def traces(output: str) -> list[list[str]]:
 
 
 def what_a_trace_says(lines: list[str]) -> dict[str, Any]:
-    """The lines of one run, in the members of a vector; "instructions" is the I lines."""
-    events: dict[str, list[list[str]]] = {kind: [] for kind in "BIDSRLXAWGVE"}
+    """The lines of one run, in the members of a vector.
+
+    "instructions" is the I lines, and "delivered" the T lines: the time and the name of each
+    event that the run delivered, and whether it ended a wait.
+    """
+    events: dict[str, list[list[str]]] = {kind: [] for kind in "BIDSRLXAWPTGVE"}
     for line in lines[1:-1]:
         kind, _, rest = line.partition(" ")
         events[kind].append(rest.split())
@@ -1635,6 +1639,10 @@ def what_a_trace_says(lines: list[str]) -> dict[str, Any]:
         "exfil": tuple(int(value, 16) for (value,) in events["X"]),
         "attackmodes": tuple(" ".join(words) for words in events["A"]),
         "writes": tuple((int(key, 16), int(value, 16)) for key, value in events["W"]),
+        "waits": tuple((int(time), tuple(names.split("+"))) for time, names in events["P"]),
+        "delivered": tuple(
+            (int(time), name, {"0": False, "1": True}[ended]) for time, name, ended in events["T"]
+        ),
         "boundaries": None,
         "registers": None,
         "reserved": {},
@@ -1763,11 +1771,29 @@ class TraceTest(unittest.TestCase):
             ("steps 4294967296", "x: bad steps", done),
             ("restarts x", "x: bad restarts", done),
             ("restarts 1.5", "x: bad restarts", done),
+            # An event that cannot be read gives the port no wait member.
+            ("event", "x: bad event", done),
+            ("event 5", "x: bad event", done),
+            ("event button", "x: bad event", done),
+            ("event 5 bogus", "x: bad event", done),
+            ("event 5 Button", "x: bad event", done),
+            ("event 5 caps-on", "x: bad event", done),
+            ("event 5 button now", "x: bad event", done),
+            ("event 5  button", "x: bad event", done),
+            ("event 5 ", "x: bad event", done),
+            ("event -5 button", "x: bad event", done),
+            ("event +5 button", "x: bad event", done),
+            ("event 0x5 button", "x: bad event", done),
+            ("event 1.5 button", "x: bad event", done),
+            (f"event {2**63} button", "x: bad event", done),
+            # Ten times a number that fits, which wraps around to 4 in 64 bits.
+            ("event 18446744073709551620 button", "x: bad event", done),
             ("stop", "unknown command: stop", done),
-            # The message gives the line whole; run takes no argument, and a line
-            # of a space is not empty.
+            # The message gives the line whole; run and events take no argument,
+            # and a line of a space is not empty.
             ("stop now", "unknown command: stop now", done),
             ("run now", "unknown command: run now", done),
+            ("events now", "unknown command: events now", done),
             (" run", "unknown command:  run", done),
             (" ", "unknown command:  ", done),
         ):
@@ -1779,6 +1805,93 @@ class TraceTest(unittest.TestCase):
         result = self.trace("job x\n\nimage ffff\n\nrun\n")
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         self.assertEqual(traces(result.stdout)[0][-2], done)
+
+    def test_events_of_a_run(self) -> None:
+        # A keystroke, a wait for the button, a keystroke; the button at 100.
+        result = self.trace("job one\nimage 0400eaea0500\nevent 100 button\nrun\n")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(
+            [line for line in result.stdout.splitlines() if not line.startswith("V ")],
+            [
+                "# one",
+                "B 0 1 2 3",
+                "I 0 4",
+                "S 4",
+                "R 0 0000040000000000",
+                "R 5 0000000000000000",
+                "I 1 eaea",
+                "P 5 button",
+                "T 100 button 1",
+                "I 2 5",
+                "S 5",
+                "R 100 0000050000000000",
+                "R 105 0000000000000000",
+                "G",
+                "E done none 105 6",
+                ".",
+            ],
+        )
+
+    def test_blocked_end(self) -> None:
+        # A wait for either change of Caps Lock, and events that do not end it: one before
+        # the wait, one of another lock key. The job keeps its events from run to run.
+        result = self.trace(
+            "job b\nimage 03ea\nevents\nrun\nevent 0 caps_on\nevent 5 num_on\nrun\n"
+        )
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        first, second = (
+            [line for line in run if line[0] in "IPTE"] for run in traces(result.stdout)
+        )
+        self.assertEqual(first, ["I 0 ea03", "P 0 caps_on+caps_off", "E blocked none 0 1"])
+        self.assertEqual(
+            second,
+            [
+                "T 0 caps_on 0",
+                "I 0 ea03",
+                "P 0 caps_on+caps_off",
+                "T 5 num_on 0",
+                "E blocked none 5 2",
+            ],
+        )
+
+    def test_events_after_the_end(self) -> None:
+        # Two events at one time, and one later: each is delivered, the run ends at the last.
+        result = self.trace(
+            "job e\nimage ffff\nevent 5 button\nevent 5 caps_on\nevent 9 num_on\nrun\n"
+        )
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        (run,) = traces(result.stdout)
+        said = what_a_trace_says(run)
+        self.assertEqual(
+            said["delivered"], ((5, "button", False), (5, "caps_on", False), (9, "num_on", False))
+        )
+        self.assertEqual((said["end"], said["time"], said["steps"]), ("done", 9, 4))
+
+    def test_events_of_a_job(self) -> None:
+        # A job starts without the events and the wait member of the job before it.
+        result = self.trace("job one\nimage eaea\nevents\nrun\njob two\nimage eaea\nrun\n")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(
+            [run[-2] for run in traces(result.stdout)],
+            ["E blocked none 0 1", "E done unsupported 0 1"],
+        )
+
+    def test_events_out_of_order(self) -> None:
+        # An event before the event before it is refused, one at the same time is not.
+        result = self.trace(
+            "job x\nimage ffff\nevent 5 button\nevent 4 button\nevent 5 caps_on\nrun\n"
+        )
+        self.assertEqual((result.returncode, result.stderr), (1, "x: bad event\n"))
+        said = what_a_trace_says(traces(result.stdout)[0])
+        self.assertEqual(said["delivered"], ((5, "button", False), (5, "caps_on", False)))
+
+    def test_most_events(self) -> None:
+        # A job holds 64 events: the next one is refused.
+        result = self.trace("job x\nimage eaea\n" + "event 1 button\n" * 65 + "run\n")
+        self.assertEqual((result.returncode, result.stderr), (1, "x: bad event\n"))
+        said = what_a_trace_says(traces(result.stdout)[0])
+        self.assertEqual(said["delivered"], ((1, "button", True),) + ((1, "button", False),) * 63)
+        self.assertEqual((said["end"], said["fault"], said["time"]), ("done", "none", 1))
 
     def test_lines_leave_at_once(self) -> None:
         # Each line leaves the program when it is printed, also into a pipe: the
@@ -1812,6 +1925,8 @@ class TraceTest(unittest.TestCase):
         for case in cases:
             jobs += [f"job {case.name}", f"image {case.image.hex()}"]
             jobs += [f"input {key:x} {value:x}" for key, value in case.inputs]
+            if case.events is not None:
+                jobs += ["events", *(f"event {time} {name}" for time, name in case.events)]
             jobs += [f"steps {case.steps}", f"restarts {case.restarts}", "run", "run"]
             jobs += ["steps 1", "run"]
         result = self.trace("\n".join(jobs) + "\n")
@@ -1837,11 +1952,19 @@ class TraceTest(unittest.TestCase):
                     "leds",
                     "exfil",
                     "attackmodes",
+                    "waits",
                 ):
                     if getattr(case, member) is not None:
                         self.assertEqual(said[member], getattr(case, member), member)
                 for key, value in case.reserved or ():
                     self.assertEqual(said["reserved"][key], value, f"reserved {key:x}")
+                # A run that ends with its payload or blocked has delivered every
+                # event, each at its time.
+                if said["end"] in ("done", "blocked"):
+                    self.assertEqual(
+                        [(time, name) for time, name, _ in said["delivered"]],
+                        list(case.events or ()),
+                    )
                 # An instruction is traced with its unit and its word, and starts at
                 # a boundary, the first one at the first.
                 for unit, word in said["instructions"]:

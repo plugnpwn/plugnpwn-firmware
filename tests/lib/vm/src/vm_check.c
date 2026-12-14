@@ -78,6 +78,7 @@ struct vm_check {
 	uint32_t attackmodes;
 	uint32_t waits;
 	uint32_t handlers;
+	uint32_t lock_saves;
 };
 
 /* Keeps the first difference of a run: it is the one worth reading. */
@@ -479,6 +480,14 @@ static void vm_check_port_wait(void *ctx, uint32_t events)
 	}
 }
 
+static void vm_check_port_lock_save(void *ctx)
+{
+	struct vm_check *check = ctx;
+
+	check->lock_saves++;
+}
+
+/* The members of the port that every case has; vm_check_run() adds those of the case. */
 static const struct pnp_vm_port vm_check_port = {
 	.report = vm_check_port_report,
 	.led = vm_check_port_led,
@@ -487,18 +496,6 @@ static const struct pnp_vm_port vm_check_port = {
 	.reserved_get = vm_check_port_reserved_get,
 	.reserved_set = vm_check_port_reserved_set,
 	.trace = vm_check_port_trace,
-};
-
-/* The port of a case with events: the same, with the wait member. */
-static const struct pnp_vm_port vm_check_wait_port = {
-	.report = vm_check_port_report,
-	.led = vm_check_port_led,
-	.exfil = vm_check_port_exfil,
-	.attackmode = vm_check_port_attackmode,
-	.reserved_get = vm_check_port_reserved_get,
-	.reserved_set = vm_check_port_reserved_set,
-	.trace = vm_check_port_trace,
-	.wait = vm_check_port_wait,
 };
 
 /*
@@ -674,6 +671,8 @@ static void vm_check_end(struct vm_check *check, const struct pnp_vm *vm, uint8_
 	vm_check_count(check, VM_CHECK_WAITS, "calls of wait", check->waits, c->wait_count);
 	vm_check_count(check, VM_CHECK_HANDLERS, "requests for the handler", check->handlers,
 		       c->handler_count);
+	vm_check_count(check, VM_CHECK_LOCK_SAVES, "calls of lock_save", check->lock_saves,
+		       c->lock_saves);
 
 	if (end == VM_CHECK_REFUSED) {
 		return;
@@ -832,6 +831,8 @@ bool vm_check_run(const struct vm_check_case *c, char message[VM_CHECK_MESSAGE_S
 {
 	struct pnp_vm *vm = &vm_check_machine;
 	struct vm_check check = {.c = c, .message = message};
+	/* The port lives as long as the run, as the context of its calls does. */
+	struct pnp_vm_port port = vm_check_port;
 	uint16_t first[PNP_VM_RESERVED_COUNT] = {0};
 	uint8_t end = VM_CHECK_RUNNING;
 	uint32_t restarts = 0U;
@@ -857,8 +858,16 @@ bool vm_check_run(const struct vm_check_case *c, char message[VM_CHECK_MESSAGE_S
 	check.vm = vm;
 	check.image = image;
 
-	if (pnp_vm_init(vm, c->port_wait ? &vm_check_wait_port : &vm_check_port, &check, image,
-			c->size) != 0) {
+	/* A case with events, if only an empty list, gives the port wait. */
+	if (c->port_wait) {
+		port.wait = vm_check_port_wait;
+	}
+
+	if (c->port_lock_save) {
+		port.lock_save = vm_check_port_lock_save;
+	}
+
+	if (pnp_vm_init(vm, &port, &check, image, c->size) != 0) {
 		end = VM_CHECK_REFUSED;
 
 		/* A machine that refused its image holds a payload that has ended. */

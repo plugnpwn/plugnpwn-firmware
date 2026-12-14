@@ -48,6 +48,7 @@ FULL = {
     "steps": 50,
     "restarts": 2,
     "events": ["7 caps_on", "9 button", "9 handler"],
+    "lock_save": True,
     "expect": {
         "end": "restart none",
         "time": 5,
@@ -63,6 +64,7 @@ FULL = {
         "attackmodes": ["1 vid=3412 pid=7856"],
         "waits": ["5 button+num_off"],
         "handlers": [True, False],
+        "lock_saves": 1,
     },
 }
 
@@ -124,6 +126,7 @@ class ParseTest(unittest.TestCase):
                     end="restart",
                     fault="none",
                     events=((7, "caps_on"), (9, "button"), (9, "handler")),
+                    lock_save=True,
                     time=5,
                     delay_ms=0,
                     strokes=(0x0204,),
@@ -140,6 +143,7 @@ class ParseTest(unittest.TestCase):
                     attackmodes=("1 vid=3412 pid=7856",),
                     waits=((5, ("button", "num_off")),),
                     handlers=(True, False),
+                    lock_saves=1,
                 )
             ],
         )
@@ -272,6 +276,22 @@ class ParseTest(unittest.TestCase):
         (parsed,) = parse(case())
         self.assertIsNone(parsed.handlers)
 
+    def test_lock_save(self) -> None:
+        (parsed,) = parse(case(lock_save=True))
+        self.assertTrue(parsed.lock_save)
+        (parsed,) = parse(case())
+        self.assertFalse(parsed.lock_save)
+        # false is the same as no member: the port has no lock_save.
+        self.assertEqual(parse(case(lock_save=False)), parse(case()))
+
+    def test_lock_saves(self) -> None:
+        for count in (0, 1, 2**32 - 1):
+            with self.subTest(count=count):
+                (parsed,) = parse(expecting(lock_saves=count))
+                self.assertEqual(parsed.lock_saves, count)
+        (parsed,) = parse(case(lock_save=True))
+        self.assertIsNone(parsed.lock_saves)
+
 
 class MalformedTest(unittest.TestCase):
     """A vector file that is not well formed is refused, and the message says where."""
@@ -325,6 +345,8 @@ class MalformedTest(unittest.TestCase):
             (expecting(events=[]), "expect: unknown member 'events'"),
             (case(waits=[]), "case: unknown member 'waits'"),
             (case(handlers=[]), "case: unknown member 'handlers'"),
+            (expecting(lock_save=True), "expect: unknown member 'lock_save'"),
+            (case(lock_saves=1), "case: unknown member 'lock_saves'"),
             (case(inputs=[]), "inputs: not an object"),
         ):
             with self.subTest(document=document):
@@ -477,6 +499,13 @@ class MalformedTest(unittest.TestCase):
             with self.subTest(number=number, member="leds"):
                 text = vector_file(expecting(leds=[7])).replace("[7]", f"[{number}]")
                 self.assertIn(f"leds: {value} is not written as an integer", self.refused(text))
+            with self.subTest(number=number, member="lock_saves"):
+                text = vector_file(expecting(lock_saves=7)).replace(
+                    '"lock_saves": 7', f'"lock_saves": {number}'
+                )
+                self.assertIn(
+                    f"lock_saves: {value} is not written as an integer", self.refused(text)
+                )
 
     def test_ends(self) -> None:
         for end in ("done", "done none now", "finished none", "done broken", "none done", "", 5):
@@ -715,6 +744,25 @@ class MalformedTest(unittest.TestCase):
                     f"file.json: group/case: handlers: {answer!r} is not true or false",
                 )
 
+    def test_lock_save(self) -> None:
+        # A JSON boolean, nothing that stands for one.
+        for value in (1, 0, "true", "false", None, [True], {}):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    self.refused(vector_file(case(lock_save=value))),
+                    f"file.json: group/case: lock_save: {value!r} is not true or false",
+                )
+
+    def test_lock_saves(self) -> None:
+        # A count of the tables' 32 bits.
+        for count in (-1, 2**32, True, "1", None, [1]):
+            with self.subTest(count=count):
+                self.assertEqual(
+                    self.refused(vector_file(expecting(lock_saves=count))),
+                    f"file.json: group/case: lock_saves: {count!r} "
+                    f"is not a whole number from 0 to {2**32 - 1}",
+                )
+
     def test_inputs(self) -> None:
         # The tables count the inputs of a case in 16 bits.
         inputs = {f"{variable:x}": "1" for variable in range(0x10000)}
@@ -854,6 +902,7 @@ class GenerateTest(ScratchTestCase):
             ".port_wait = true,",
             ".events = events_1,",
             ".event_count = 3U,",
+            ".port_lock_save = true,",
             ".end = VM_CHECK_RESTART,",
             ".fault = PNP_VM_FAULT_NONE,",
             ".time = 5LL,",
@@ -880,16 +929,18 @@ class GenerateTest(ScratchTestCase):
             ".wait_count = 1U,",
             ".handlers = handlers_1,",
             ".handler_count = 2U,",
+            ".lock_saves = 1U,",
             ".checks = VM_CHECK_TIME | VM_CHECK_DELAY | VM_CHECK_STROKES | VM_CHECK_REPORTS | "
             "VM_CHECK_REGISTERS | VM_CHECK_BOUNDARIES | VM_CHECK_RESERVED | VM_CHECK_WRITES | "
             "VM_CHECK_LEDS | VM_CHECK_EXFIL | VM_CHECK_ATTACKMODES | VM_CHECK_WAITS | "
-            "VM_CHECK_HANDLERS,",
+            "VM_CHECK_HANDLERS | VM_CHECK_LOCK_SAVES,",
         ):
             with self.subTest(member=member):
                 self.assertIn(f"\t\t{member}\n", source)
         self.assertIn("const size_t vm_check_case_count = 2U;", source)
-        # The smallest case has no events: its port has no wait member.
+        # The smallest case has no events and no lock_save: its port has neither member.
         self.assertEqual(source.count(".port_wait = true,"), 1)
+        self.assertEqual(source.count(".port_lock_save = true,"), 1)
 
     def test_events_without_an_item(self) -> None:
         source = vm_vectors.generate(parse(case(events=[])))
@@ -913,6 +964,22 @@ class GenerateTest(ScratchTestCase):
         self.assertIn("\t\t.handler_count = 0U,\n", source)
         self.assertIn("\t\t.checks = VM_CHECK_HANDLERS,\n", source)
         self.assertNotIn("handlers_0", source)
+
+    def test_lock_save(self) -> None:
+        # The member gives the port lock_save; the count of its calls is an expectation of its
+        # own, also when it is 0.
+        source = vm_vectors.generate(parse(case(lock_save=True)))
+        self.assertIn("\t\t.port_lock_save = true,\n", source)
+        self.assertNotIn(".lock_saves", source)
+        self.assertIn("\t\t.checks = 0U,\n", source)
+        source = vm_vectors.generate(parse(case(lock_save=False)))
+        self.assertNotIn("port_lock_save", source)
+        source = vm_vectors.generate(parse(expecting(lock_saves=0)))
+        self.assertNotIn("port_lock_save", source)
+        self.assertIn("\t\t.lock_saves = 0U,\n", source)
+        self.assertIn("\t\t.checks = VM_CHECK_LOCK_SAVES,\n", source)
+        source = vm_vectors.generate(parse(expecting(lock_saves=2**32 - 1)))
+        self.assertIn(f"\t\t.lock_saves = {2**32 - 1}U,\n", source)
 
     def test_an_expectation_that_is_empty_is_compared(self) -> None:
         source = vm_vectors.generate(parse(expecting(strokes=[], writes=[])))
@@ -1095,12 +1162,22 @@ WRONG_FRAME = {
 
 
 def wrong(
-    name: str, image: str, *, events: list[str] | None = None, **expect: Any
+    name: str,
+    image: str,
+    *,
+    events: list[str] | None = None,
+    lock_save: bool = False,
+    **expect: Any,
 ) -> dict[str, Any]:
-    """A case that expects a clean end, with expectations added or changed, and events if given."""
+    """A case that expects a clean end, with expectations added or changed.
+
+    The case has the members events and lock_save when they are given.
+    """
     document = {"name": f"wrong/{name}", "image": image, "expect": {"end": "done none", **expect}}
     if events is not None:
         document["events"] = events
+    if lock_save:
+        document["lock_save"] = True
     return document
 
 
@@ -1356,6 +1433,27 @@ WRONG = (
     (
         wrong("time-of-the-handler", "eaee 0001 0400 ebf4 0001", events=["20 handler"], time=20),
         "ended at 25 ms, expected 20 ms",
+    ),
+    # The save of the lock state, with the port's member lock_save and without it.
+    (
+        wrong("lock-saves-fewer", "eaeb", lock_save=True, lock_saves=2),
+        "1 calls of lock_save, expected 2",
+    ),
+    (
+        wrong("lock-saves-more", "eaeb eaeb", lock_save=True, lock_saves=1),
+        "2 calls of lock_save, expected 1",
+    ),
+    (
+        wrong("lock-save-missing", "ffff", lock_save=True, lock_saves=1),
+        "0 calls of lock_save, expected 1",
+    ),
+    (
+        wrong("lock-save-without-member", "eaeb", lock_saves=0),
+        "ended as done with fault unsupported, expected done with fault none",
+    ),
+    (
+        wrong("lock-save-member", "eaeb", lock_save=True, end="done unsupported"),
+        "ended as done with fault none, expected done with fault unsupported",
     ),
 )
 

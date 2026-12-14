@@ -1,0 +1,59 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+zephyr.elf:     file format elf32-littlearm
+
+Sections:
+Idx Name          Size      VMA       LMA       File off  Algn
+  0 rom_start     0000012c  10000000  10000000  00000114  2**2
+                  CONTENTS, ALLOC, LOAD, READONLY, CODE
+  1 text          00003a10  1000012c  1000012c  00000240  2**2
+                  CONTENTS, ALLOC, LOAD, READONLY, CODE
+  2 .ARM.exidx    00000008  10003b3c  10003b3c  00003c50  2**2
+                  CONTENTS, ALLOC, LOAD, READONLY, DATA
+  3 initlevel     00000048  10003b44  10003b44  00003c58  2**2
+                  CONTENTS, ALLOC, LOAD, READONLY, DATA
+  4 device_area   0000008c  10003b8c  10003b8c  00003ca0  2**2
+                  CONTENTS, ALLOC, LOAD, READONLY, DATA
+  5 sw_isr_table  000001a0  10003c18  10003c18  00003d2c  2**2
+                  CONTENTS, ALLOC, LOAD, READONLY, DATA
+  6 device_api_area 000000e8  10003db8  10003db8  00003ecc  2**2
+                  CONTENTS, ALLOC, LOAD, READONLY, DATA
+  7 tbss          00000004  10003ea0  10003ea0  00003fb4  2**2
+                  ALLOC, THREAD_LOCAL
+  8 rodata        000007d8  10003ea0  10003ea0  00003fb4  2**2
+                  CONTENTS, ALLOC, LOAD, READONLY, DATA
+  9 .ramfunc      000000c0  20000000  10004678  00004790  2**2
+                  CONTENTS, ALLOC, LOAD, READONLY, CODE
+ 10 datas         00000050  200000c0  10004738  00004850  2**3
+                  CONTENTS, ALLOC, LOAD, DATA
+ 11 device_states 0000000c  20000110  10004788  000048a0  2**0
+                  CONTENTS, ALLOC, LOAD, DATA
+ 12 .comment      0000001f  00000000  00000000  000048b0  2**0
+                  CONTENTS, READONLY
+ 13 .debug_aranges 000011a8  00000000  00000000  000048d0  2**3
+                  CONTENTS, READONLY, DEBUGGING, OCTETS
+ 14 .debug_info   0002fbbd  00000000  00000000  00005a78  2**0
+                  CONTENTS, READONLY, DEBUGGING, OCTETS
+ 15 .debug_abbrev 00009f7f  00000000  00000000  00035635  2**0
+                  CONTENTS, READONLY, DEBUGGING, OCTETS
+ 16 .debug_line   0001cf8a  00000000  00000000  0003f5b4  2**0
+                  CONTENTS, READONLY, DEBUGGING, OCTETS
+ 17 .debug_frame  000028ac  00000000  00000000  0005c540  2**2
+                  CONTENTS, READONLY, DEBUGGING, OCTETS
+ 18 .debug_str    0000ae02  00000000  00000000  0005edec  2**0
+                  CONTENTS, READONLY, DEBUGGING, OCTETS
+ 19 .debug_line_str 00000167  00000000  00000000  00069bee  2**0
+                  CONTENTS, READONLY, DEBUGGING, OCTETS
+ 20 .debug_loclists 0000daa4  00000000  00000000  00069d55  2**0
+                  CONTENTS, READONLY, DEBUGGING, OCTETS
+ 21 .debug_rnglists 0000239e  00000000  00000000  000777f9  2**0
+                  CONTENTS, READONLY, DEBUGGING, OCTETS
+ 22 .ARM.attributes 00000038  00000000  00000000  00079b97  2**0
+                  CONTENTS, READONLY
+ 23 .last_section 00000004  10004794  10004794  000048ac  2**2
+                  CONTENTS, ALLOC, LOAD, DATA
+ 24 bss           0000027a  20000120  20000120  000048b0  2**3
+                  ALLOC
+ 25 noinit        00000d40  200003a0  200003a0  000048b0  2**3
+                  ALLOC

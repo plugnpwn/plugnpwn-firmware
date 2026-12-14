@@ -23,8 +23,9 @@
  * controller given to pnp_usb_early_connect(). It serves one controller and
  * one context of the device stack, on one core, and its functions are called
  * from thread context. That controller is the RP2350's or Zephyr's virtual
- * controller, and pnp_usb_early_connect() refuses a controller with high speed
- * or VBUS detection.
+ * controller, and pnp_usb_early_connect() refuses a controller with high
+ * speed, with VBUS detection, or that expects its address before the status
+ * stage.
  *
  * Available with CONFIG_PNP_USB_EARLY.
  */
@@ -133,30 +134,38 @@ struct pnp_usb_early_status {
  *
  * @retval 0 The device is connected; the state is EARLY.
  * @retval -ENODEV @p dev is not ready.
- * @retval -ENOTSUP The controller offers high speed or detects VBUS.
+ * @retval -ENOTSUP The controller offers high speed, detects VBUS, or expects its
+ *                  address before the status stage.
  * @retval -EALREADY The library is not OFF, or the controller is initialised already.
  * @retval -errno Another error of the controller; the controller is left uninitialised.
  */
 int pnp_usb_early_connect(const struct device *dev);
 
 /**
- * @brief Take the device off the bus before the device stack starts.
+ * @brief Disable and shut down the controller before the device stack starts.
  *
  * For a device that must stay off the bus, and for any path that gives up
  * before the stack starts. Disables and shuts down the controller and forgets
- * the request it keeps. A request that the controller took just before the
- * call can be cached again afterwards, as without this library; a later
- * pnp_usb_early_connect() discards it once the controller's thread has passed
- * it on.
+ * the request it keeps. The device leaves the bus only where the controller's
+ * driver drops its pull-up when it disables the controller.
+ *
+ * A request that the controller took just before the call can be cached
+ * again afterwards, as without this library. A later pnp_usb_early_connect()
+ * discards it once the controller's thread has passed it on. A stack started
+ * without a new connect receives it as its first request instead, which is
+ * harmless when the device has left the bus: the host sees a new connection,
+ * so it resets the bus and sends a new SETUP before it collects any answer.
+ * The SETUP cancels the answer to the old request, and the reset returns the
+ * stack to its default state, also after an old Set Address.
  *
  * @param dev The USB device controller given to pnp_usb_early_connect().
  *
- * @retval 0 The device has left the bus; the state is OFF.
+ * @retval 0 The controller is disabled and shut down; the state is OFF.
  * @retval -EALREADY The state is OFF.
  * @retval -EINVAL @p dev is not the controller that the library holds.
  * @retval -EBUSY The state is CLAIMED: usbd_shutdown() comes first.
- * @retval -errno The controller reported an error while it was taken off the
- *                bus; the state is OFF all the same.
+ * @retval -errno The controller reported an error while it was disabled or shut down;
+ *                the state is OFF all the same.
  */
 int pnp_usb_early_disconnect(const struct device *dev);
 

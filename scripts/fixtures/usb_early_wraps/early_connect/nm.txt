@@ -1,0 +1,27 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+10003424 T __wrap_udc_enable	/workdir/plugnpwn-firmware/lib/usb_early/usb_early.c:596
+100033ac T __wrap_udc_init	/workdir/plugnpwn-firmware/lib/usb_early/usb_early.c:564
+10003528 T __wrap_udc_setup_received	/workdir/plugnpwn-firmware/lib/usb_early/usb_early.c:664
+100034d4 T __wrap_udc_shutdown	/workdir/plugnpwn-firmware/lib/usb_early/usb_early.c:638
+10003660 T __wrap_usbd_enable	/workdir/plugnpwn-firmware/lib/usb_early/usb_early.c:717
+20000ea0 b early	/workdir/plugnpwn-firmware/lib/usb_early/usb_early.c:135
+100031f8 t early_cancel_set_address	/workdir/plugnpwn-firmware/lib/usb_early/usb_early.c:381
+100031d4 t early_dequeue_status	/workdir/plugnpwn-firmware/lib/usb_early/usb_early.c:464
+10003234 t early_event	/workdir/plugnpwn-firmware/lib/usb_early/usb_early.c:308
+100031a8 t early_free_own	/workdir/plugnpwn-firmware/lib/usb_early/usb_early.c:213
+10008b1c t early_lock	/workdir/plugnpwn-firmware/lib/usb_early/usb_early.c:137
+200004e4 d early_status_done	/workdir/plugnpwn-firmware/lib/usb_early/usb_early.c:87
+10008b22 t early_unlock	/workdir/plugnpwn-firmware/lib/usb_early/usb_early.c:144
+1000093c T main	/workdir/plugnpwn-firmware/tests/lib/usb_early/board/src/main.c:56
+100036c4 T pnp_usb_early_connect	/workdir/plugnpwn-firmware/lib/usb_early/usb_early.c:740
+10003758 T pnp_usb_early_disconnect	/workdir/plugnpwn-firmware/lib/usb_early/usb_early.c:814
+100037d4 T pnp_usb_early_status	/workdir/plugnpwn-firmware/lib/usb_early/usb_early.c:841
+10007a42 T udc_enable	/workdir/zephyr/drivers/usb/udc/udc_common.c:847
+10007ad2 T udc_init	/workdir/zephyr/drivers/usb/udc/udc_common.c:898
+1000827c t udc_rpi_pico_thread_0	/workdir/zephyr/drivers/usb/udc/udc_rpi_pico.c:1226
+10007550 T udc_setup_received	/workdir/zephyr/drivers/usb/udc/udc_common.c:118
+10007b30 T udc_shutdown	/workdir/zephyr/drivers/usb/udc/udc_common.c:930
+10001fb4 T usbd_device_init_core	/workdir/zephyr/subsys/usb/device_next/usbd_core.c:226
+100068ec T usbd_device_shutdown_core	/workdir/zephyr/subsys/usb/device_next/usbd_core.c:247
+10006450 T usbd_enable	/workdir/zephyr/subsys/usb/device_next/usbd_device.c:301

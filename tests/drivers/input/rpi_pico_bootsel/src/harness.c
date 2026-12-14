@@ -264,7 +264,8 @@ static bool all_released(void)
  * Before each case of the logic and PM suites, so that a failed case does not carry its state
  * into the next: resume a node left suspended, set the line high, let every node sample it high,
  * which drops a low candidate that a failed case left pending, wait until every node has
- * reported released and start the case's logs. The held and padfail suites start from boot.
+ * reported released and start the case's logs. The held, padfail and queue suites start from
+ * boot.
  */
 static void case_rule_before(const struct ztest_unit_test *test, void *fixture)
 {

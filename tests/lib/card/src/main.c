@@ -6,8 +6,9 @@
 /*
  * The card library against a disk of the test: 1 MiB of RAM registered as "SD". On demand its
  * initialisation finds no card, fails or waits, its reads and its writes fail from a chosen
- * sector on, and its status reports it not initialised from a chosen status call on. It counts
- * the initialisations, status calls, reads, writes, syncs and DEINITs that reach it, and keeps
+ * sector on, it loses every write after a chosen number of them, as a power cut would, and its
+ * status reports it not initialised from a chosen status call on. It counts the
+ * initialisations, status calls, reads, writes, syncs and DEINITs that reach it, and keeps
  * the highest reference count that its reads saw. While a test watches the card's token, it also
  * counts the initialisations, reads, writes and DEINITs that found the token free. Each test
  * prepares its volume with the file system of the tree before the call under test, and checks
@@ -91,6 +92,7 @@ struct disk_state {
 	int32_t init_delay_ms;
 	uint32_t fail_from;
 	uint32_t write_fail_from;
+	uint32_t cut_after;
 	uint32_t uninit_from;
 	bool initialised;
 	uint32_t inits;
@@ -174,6 +176,10 @@ static int test_disk_write(struct disk_info *disk, const uint8_t *buf, uint32_t 
 	if (!in_disk(sector, count) || ((sector + count) > disk_state.write_fail_from)) {
 		return -EIO;
 	}
+	/* A write after the cut is lost without an error, as if the power had gone. */
+	if (disk_state.writes > disk_state.cut_after) {
+		return 0;
+	}
 	memcpy(&disk_image[sector * SECTOR_SIZE], buf, count * SECTOR_SIZE);
 
 	return 0;
@@ -225,6 +231,137 @@ static struct disk_info test_disk = {
 	.ops = &test_disk_ops,
 };
 
+/*
+ * The disk of the FAT32 cases, which they give the same name: more sectors than the smallest
+ * FAT32 volume takes, of which only those written with data are kept in RAM. FAT32 needs more
+ * than 65525 clusters, which with clusters of one sector and two FATs takes at least 66600
+ * sectors. A sector never written, or last written with zeros, reads as zeros. It counts the
+ * reads and writes that reach it, and keeps the most sectors that it held at once.
+ */
+#define FAT32_SECTOR_COUNT 66700U
+#define FAT32_KEPT_MAX     64U
+
+static struct {
+	uint32_t sector;
+	uint8_t data[SECTOR_SIZE];
+} fat32_kept[FAT32_KEPT_MAX];
+static size_t fat32_kept_count;
+static size_t fat32_kept_peak;
+
+/* The index of the kept sector, or fat32_kept_count when the sector is not kept. */
+static size_t fat32_find(uint32_t sector)
+{
+	size_t i = 0U;
+
+	while ((i < fat32_kept_count) && (fat32_kept[i].sector != sector)) {
+		i++;
+	}
+
+	return i;
+}
+
+static bool fat32_in_disk(uint32_t sector, uint32_t count)
+{
+	return (sector < FAT32_SECTOR_COUNT) && (count <= (FAT32_SECTOR_COUNT - sector));
+}
+
+static bool sector_is_zero(const uint8_t *data)
+{
+	size_t i = 0U;
+
+	while ((i < SECTOR_SIZE) && (data[i] == 0U)) {
+		i++;
+	}
+
+	return i == SECTOR_SIZE;
+}
+
+static int fat32_disk_read(struct disk_info *disk, uint8_t *buf, uint32_t sector, uint32_t count)
+{
+	ARG_UNUSED(disk);
+
+	disk_state.reads++;
+	if (!fat32_in_disk(sector, count)) {
+		return -EIO;
+	}
+	for (uint32_t i = 0U; i < count; i++) {
+		const size_t at = fat32_find(sector + i);
+
+		if (at < fat32_kept_count) {
+			memcpy(&buf[i * SECTOR_SIZE], fat32_kept[at].data, SECTOR_SIZE);
+		} else {
+			memset(&buf[i * SECTOR_SIZE], 0, SECTOR_SIZE);
+		}
+	}
+
+	return 0;
+}
+
+static int fat32_disk_write(struct disk_info *disk, const uint8_t *buf, uint32_t sector,
+			    uint32_t count)
+{
+	ARG_UNUSED(disk);
+
+	disk_state.writes++;
+	if (!fat32_in_disk(sector, count)) {
+		return -EIO;
+	}
+	for (uint32_t i = 0U; i < count; i++) {
+		const uint8_t *data = &buf[i * SECTOR_SIZE];
+		const size_t at = fat32_find(sector + i);
+
+		if (sector_is_zero(data)) {
+			/* A sector of zeros is not kept: the last kept sector takes its place. */
+			if (at < fat32_kept_count) {
+				fat32_kept_count--;
+				fat32_kept[at] = fat32_kept[fat32_kept_count];
+			}
+			continue;
+		}
+		if (at == fat32_kept_count) {
+			if (fat32_kept_count == FAT32_KEPT_MAX) {
+				printk("the FAT32 disk keeps at most %u sectors\n", FAT32_KEPT_MAX);
+				return -ENOSPC;
+			}
+			fat32_kept[at].sector = sector + i;
+			fat32_kept_count++;
+			fat32_kept_peak = MAX(fat32_kept_peak, fat32_kept_count);
+		}
+		memcpy(fat32_kept[at].data, data, SECTOR_SIZE);
+	}
+
+	return 0;
+}
+
+/* The disk's control operations, with the size of the FAT32 disk. */
+static int fat32_disk_ioctl(struct disk_info *disk, uint8_t cmd, void *buf)
+{
+	if (cmd == DISK_IOCTL_GET_SECTOR_COUNT) {
+		*(uint32_t *)buf = FAT32_SECTOR_COUNT;
+		return 0;
+	}
+
+	return test_disk_ioctl(disk, cmd, buf);
+}
+
+static const struct disk_operations fat32_disk_ops = {
+	.init = test_disk_init,
+	.status = test_disk_status,
+	.read = fat32_disk_read,
+	.write = fat32_disk_write,
+	.ioctl = fat32_disk_ioctl,
+};
+
+/* FAT32 with clusters of one sector and two FATs, without a partition table. */
+static MKFS_PARM fat32_format = {
+	.fmt = FM_FAT32 | FM_SFD,
+	.n_fat = 2U,
+	.au_size = SECTOR_SIZE,
+};
+
+/* The format that prepare() gives the volume: NULL for the file system's default, FAT12 here. */
+static MKFS_PARM *volume_format;
+
 /* The test's own mount, with which it prepares each volume and checks what a call left. */
 static FATFS prep_fat;
 static struct fs_mount_t prep_mnt = {
@@ -269,7 +406,7 @@ static void prepare(bool with_file, size_t len)
 	size_t done = 0U;
 	size_t n;
 
-	zassert_ok(fs_mkfs(FS_FATFS, (uintptr_t)DISK_NAME ":", NULL, 0));
+	zassert_ok(fs_mkfs(FS_FATFS, (uintptr_t)DISK_NAME ":", volume_format, 0));
 	zassert_ok(fs_mount(&prep_mnt));
 	prep_mounted = true;
 
@@ -660,6 +797,10 @@ static void card_suite_before(void *fixture)
 	(void)pnp_card_take(K_NO_WAIT);
 	pnp_card_give();
 
+	/* A FAT32 case leaves its disk and its format behind. */
+	test_disk.ops = &test_disk_ops;
+	volume_format = NULL;
+
 	/* A test that stopped half-way leaves no mount and no reference to the next one. */
 	if (prep_mounted) {
 		(void)fs_unmount(&prep_mnt);
@@ -675,6 +816,7 @@ static void card_suite_before(void *fixture)
 	disk_state = (struct disk_state){
 		.fail_from = NO_FAILURE,
 		.write_fail_from = NO_FAILURE,
+		.cut_after = NO_FAILURE,
 		.uninit_from = NO_FAILURE,
 	};
 }
@@ -1170,6 +1312,245 @@ ZTEST(card, test_uninit_status_during_write_releases_disk)
 	assert_released(1U);
 }
 
+/* What a write that a power cut stopped left at FILE_PATH, as the test's own mount reads it. */
+enum cut_outcome {
+	CUT_NO_FILE,
+	CUT_EMPTY,
+	CUT_OLD,
+	CUT_OLD_OVER_NEW,
+	CUT_OLD_OVER_OTHER,
+	CUT_UNREADABLE,
+	CUT_NEW,
+	CUT_OTHER,
+	CUT_OUTCOMES,
+};
+
+static const char *const cut_outcome_names[CUT_OUTCOMES] = {
+	[CUT_NO_FILE] = "no file",
+	[CUT_EMPTY] = "an empty file",
+	[CUT_OLD] = "the old file",
+	[CUT_OLD_OVER_NEW] = "the old entry over new data",
+	[CUT_OLD_OVER_OTHER] = "the old entry over another file's data",
+	[CUT_UNREADABLE] = "a file whose read fails",
+	[CUT_NEW] = "the new file",
+	[CUT_OTHER] = "something else",
+};
+
+/* Where the data of the write of another file start in write_data: past those of every cut. */
+#define OTHER_DATA_AT 8192U
+
+/*
+ * A write that the test cuts after each of its disk writes in turn: the length of the file
+ * before it, 0 for none, the write, whether a cluster that a removal freed lies before the file,
+ * and the outcomes that the library's header states for it.
+ */
+struct cut_case {
+	const char *name;
+	size_t old_len;
+	size_t len;
+	enum pnp_card_write_mode mode;
+	bool hole;
+	uint32_t outcomes;
+};
+
+/*
+ * The file that the append finds ends inside a sector, which the append writes again. The file
+ * of the last case lies within one cluster, behind a free cluster. After a mount, FAT12
+ * looks for a free cluster from the start of the volume: the replace puts its data in that one,
+ * and the FAT that frees the file's own cluster reaches the card before the entry. A write of
+ * another file follows each of its cuts and takes the first free cluster.
+ */
+static const struct cut_case cut_cases[] = {
+	{"a replace of a file", 4096U, 1001U, PNP_CARD_REPLACE, false,
+	 BIT(CUT_OLD) | BIT(CUT_OLD_OVER_NEW) | BIT(CUT_UNREADABLE) | BIT(CUT_NEW)},
+	{"an append to a file", 4000U, 1001U, PNP_CARD_APPEND, false, BIT(CUT_OLD) | BIT(CUT_NEW)},
+	{"a replace that creates the file", 0U, 1001U, PNP_CARD_REPLACE, false,
+	 BIT(CUT_NO_FILE) | BIT(CUT_EMPTY) | BIT(CUT_NEW)},
+	{"an append that creates the file", 0U, 1001U, PNP_CARD_APPEND, false,
+	 BIT(CUT_NO_FILE) | BIT(CUT_EMPTY) | BIT(CUT_NEW)},
+	{"a replace of a file within one cluster", 300U, 100U, PNP_CARD_REPLACE, true,
+	 BIT(CUT_OLD) | BIT(CUT_OLD_OVER_OTHER) | BIT(CUT_NEW)},
+};
+
+/*
+ * Prepares FILE_PATH of len bytes, at most a sector, behind the volume's first cluster, which a
+ * directory takes and its removal frees again.
+ */
+static void prepare_hole(size_t len)
+{
+	static uint8_t data[SECTOR_SIZE];
+	struct fs_file_t file;
+
+	zassert_true(len <= sizeof(data));
+	for (size_t i = 0U; i < len; i++) {
+		data[i] = pattern_byte(i);
+	}
+
+	prepare(false, 0U);
+	test_mount();
+	zassert_ok(fs_mkdir(DIR_PATH));
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, FILE_PATH, FS_O_CREATE | FS_O_WRITE));
+	zassert_equal(fs_write(&file, data, len), (ssize_t)len);
+	zassert_ok(fs_close(&file));
+	zassert_ok(fs_unlink(DIR_PATH));
+	test_unmount();
+
+	reset_counts();
+}
+
+/*
+ * Reads FILE_PATH with the test's own mount, which allows writes, and says what it holds. Each
+ * byte is compared at its offset: with the old file's, with the write's, and with the data of
+ * the write of another file.
+ */
+static enum cut_outcome classify_file(const struct cut_case *c)
+{
+	static uint8_t chunk[SECTOR_SIZE];
+	const size_t head = (c->mode == PNP_CARD_APPEND) ? c->old_len : 0U;
+	struct fs_dirent entry;
+	struct fs_file_t file;
+	bool is_old = true;
+	bool is_new = true;
+	bool is_old_or_data = true;
+	bool is_other = true;
+	size_t done = 0U;
+	ssize_t rc;
+	int err;
+
+	test_mount();
+	err = fs_stat(FILE_PATH, &entry);
+	if (err != 0) {
+		zassert_equal(err, -ENOENT, "stat: %d", err);
+		test_unmount();
+		return CUT_NO_FILE;
+	}
+
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, FILE_PATH, FS_O_READ));
+	do {
+		rc = fs_read(&file, chunk, MIN(sizeof(chunk), entry.size - done));
+		for (ssize_t i = 0; i < rc; i++) {
+			const size_t at = done + (size_t)i;
+			const bool old = (at < c->old_len) && (chunk[i] == pattern_byte(at));
+			const bool data = (at >= head) && (at < (head + c->len)) &&
+					  (chunk[i] == data_byte(at - head));
+
+			is_old = is_old && old;
+			is_new = is_new && ((at < head) ? old : data);
+			is_old_or_data = is_old_or_data && (old || data);
+			is_other = is_other && (chunk[i] == data_byte(OTHER_DATA_AT + at));
+		}
+		if (rc > 0) {
+			done += (size_t)rc;
+		}
+	} while ((rc > 0) && (done < entry.size));
+	zassert_ok(fs_close(&file));
+	test_unmount();
+
+	if (rc < 0) {
+		return CUT_UNREADABLE;
+	}
+	if (done < entry.size) {
+		return CUT_OTHER;
+	}
+	if (entry.size == 0U) {
+		return CUT_EMPTY;
+	}
+	if ((entry.size == c->old_len) && is_old) {
+		return CUT_OLD;
+	}
+	if ((entry.size == (head + c->len)) && is_new) {
+		return CUT_NEW;
+	}
+	if (entry.size != c->old_len) {
+		return CUT_OTHER;
+	}
+	/* Not the old file, but every byte the old file's or the write's: some are the write's. */
+	if (is_old_or_data) {
+		return CUT_OLD_OVER_NEW;
+	}
+
+	return is_other ? CUT_OLD_OVER_OTHER : CUT_OTHER;
+}
+
+/* Prepares the file of c, then makes its write with every disk write after cut_after lost. */
+static void cut_write(const struct cut_case *c, uint32_t cut_after)
+{
+	struct pnp_card_result res;
+
+	if (c->hole) {
+		prepare_hole(c->old_len);
+	} else {
+		prepare(c->old_len > 0U, c->old_len);
+	}
+	disk_state.cut_after = cut_after;
+	write_card(FILE_PATH, c->len, c->mode, &res);
+	disk_state.cut_after = NO_FAILURE;
+
+	/* The disk reported no lost write: the call itself saw no cut. */
+	assert_result(&res, PNP_CARD_OK, 0, c->len);
+}
+
+/* A write of another file, of one cluster with data of its own, after a cut. */
+static void write_other_file(void)
+{
+	struct pnp_card_result res;
+
+	pnp_card_write(DISK_NAME, MOUNT_POINT, NEW_PATH, &write_data[OTHER_DATA_AT], SECTOR_SIZE,
+		       PNP_CARD_REPLACE, K_NO_WAIT, &res);
+	assert_result(&res, PNP_CARD_OK, 0, SECTOR_SIZE);
+}
+
+ZTEST(card, test_power_cut_leaves_stated_outcome)
+{
+	uint32_t replaced = 0U;
+	uint32_t taken = 0U;
+
+	for (size_t i = 0U; i < ARRAY_SIZE(cut_cases); i++) {
+		const struct cut_case *c = &cut_cases[i];
+		uint32_t writes;
+
+		/* Uncut, the write leaves the new file: count the disk writes that it takes. */
+		cut_write(c, NO_FAILURE);
+		writes = disk_state.writes;
+		zassert_true(writes > 0U, "%s wrote nothing", c->name);
+		zassert_equal(classify_file(c), CUT_NEW, "%s did not write the file", c->name);
+
+		for (uint32_t n = 0U; n <= writes; n++) {
+			enum cut_outcome found;
+
+			cut_write(c, n);
+			found = classify_file(c);
+			TC_PRINT("%s, cut after %u of %u writes: %s\n", c->name, n, writes,
+				 cut_outcome_names[found]);
+			zassert_true((c->outcomes & BIT(found)) != 0U, "%s, cut after %u: %s",
+				     c->name, n, cut_outcome_names[found]);
+			if ((c->mode == PNP_CARD_REPLACE) && (c->old_len > 0U)) {
+				replaced |= BIT(found);
+			}
+
+			if (c->hole) {
+				write_other_file();
+				found = classify_file(c);
+				TC_PRINT("%s, cut after %u, then a write of another file: %s\n",
+					 c->name, n, cut_outcome_names[found]);
+				zassert_true((c->outcomes & BIT(found)) != 0U,
+					     "%s, cut after %u, then another write: %s", c->name, n,
+					     cut_outcome_names[found]);
+				taken |= BIT(found);
+			}
+		}
+	}
+
+	/* The outcome that reads back whole, as neither the old file nor the new one. */
+	zassert_true((replaced & BIT(CUT_OLD_OVER_NEW)) != 0U,
+		     "no cut left the old entry over new data");
+	/* A file that read back as it was, over a cluster that the FAT had already freed. */
+	zassert_true((taken & BIT(CUT_OLD_OVER_OTHER)) != 0U,
+		     "no write of another file took the cluster of a cut file");
+}
+
 ZTEST(card, test_calls_keep_boot_sector_and_label)
 {
 	static uint8_t boot[SECTOR_SIZE];
@@ -1235,6 +1616,11 @@ ZTEST(card, test_name_not_8_3_is_refused)
 	prepare(true, 4096U);
 
 	for (size_t i = 0U; i < ARRAY_SIZE(paths); i++) {
+		pnp_card_read(DISK_NAME, MOUNT_POINT, paths[i], &res);
+		zassert_equal(res.status, PNP_CARD_FAILED, "read %s: status %d", paths[i],
+			      res.status);
+		assert_result(&res, PNP_CARD_FAILED, -EINVAL, 0U);
+
 		write_card(paths[i], 16U, PNP_CARD_REPLACE, &res);
 		zassert_equal(res.status, PNP_CARD_FAILED, "write %s: status %d", paths[i],
 			      res.status);
@@ -1290,6 +1676,78 @@ ZTEST(card, test_8_3_names_are_written)
 	write_card(MOUNT_POINT "/NODIR/FILE.BIN", 100U, PNP_CARD_REPLACE, &res);
 	assert_result(&res, PNP_CARD_FAILED, -ENOENT, 0U);
 	assert_disk_released(1U);
+}
+
+ZTEST(card, test_device_names_are_refused)
+{
+	static const char *const paths[] = {
+		MOUNT_POINT "/CON",
+		MOUNT_POINT "/PRN.TXT",
+		MOUNT_POINT "/aux.bin",
+		MOUNT_POINT "/Nul.C",
+		MOUNT_POINT "/COM1",
+		MOUNT_POINT "/com9.log",
+		MOUNT_POINT "/LPT1.BIN",
+		MOUNT_POINT "/Lpt9",
+		/* The name of a directory of the path. */
+		MOUNT_POINT "/CON/FILE.BIN",
+	};
+	static const char *const others[] = {
+		/* A longer body, a number past 9, a body without its number. */
+		MOUNT_POINT "/CONS.TXT",
+		MOUNT_POINT "/COM10.BIN",
+		MOUNT_POINT "/LPT.TXT",
+		MOUNT_POINT "/NULL",
+		/* A number where none belongs, and the name of a device as the extension. */
+		MOUNT_POINT "/PRN1",
+		MOUNT_POINT "/FILE.AUX",
+	};
+	struct pnp_card_result res;
+	struct fs_file_t file;
+
+	/* FatFs itself takes such a name: the test's own mount creates a file CON. */
+	prepare(false, 0U);
+	test_mount();
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, MOUNT_POINT "/CON", FS_O_CREATE | FS_O_WRITE));
+	zassert_ok(fs_close(&file));
+	test_unmount();
+	reset_counts();
+
+	for (size_t i = 0U; i < ARRAY_SIZE(paths); i++) {
+		pnp_card_read(DISK_NAME, MOUNT_POINT, paths[i], &res);
+		zassert_equal(res.status, PNP_CARD_FAILED, "read %s: status %d", paths[i],
+			      res.status);
+		assert_result(&res, PNP_CARD_FAILED, -EINVAL, 0U);
+
+		write_card(paths[i], 16U, PNP_CARD_APPEND, &res);
+		zassert_equal(res.status, PNP_CARD_FAILED, "write %s: status %d", paths[i],
+			      res.status);
+		assert_result(&res, PNP_CARD_FAILED, -EINVAL, 0U);
+
+		remove_card(paths[i], &res);
+		zassert_equal(res.status, PNP_CARD_FAILED, "remove %s: status %d", paths[i],
+			      res.status);
+		assert_result(&res, PNP_CARD_FAILED, -EINVAL, 0U);
+	}
+
+	/* Refused before the token and the disk: the file CON is still there. */
+	zassert_equal(disk_state.inits, 0U, "the disk was initialised");
+	assert_disk_released(0U);
+	assert_stat(MOUNT_POINT "/CON", 0, FS_DIR_ENTRY_FILE);
+
+	/* Names that only resemble those of devices are written and read. */
+	for (size_t i = 0U; i < ARRAY_SIZE(others); i++) {
+		reset_counts();
+		write_card(others[i], 100U, PNP_CARD_REPLACE, &res);
+		zassert_equal(res.status, PNP_CARD_OK, "%s: status %d, err %d", others[i],
+			      res.status, res.err);
+		assert_written(&res, 100U);
+
+		pnp_card_read(DISK_NAME, MOUNT_POINT, others[i], &res);
+		assert_result(&res, PNP_CARD_OK, 0, 100U);
+		zassert_mem_equal(pnp_card_data(), write_data, 100U, "%s differs", others[i]);
+	}
 }
 
 ZTEST(card, test_token_held_makes_calls_busy)
@@ -1401,6 +1859,85 @@ ZTEST(card, test_calls_hold_token_throughout)
 	assert_released(4U);
 }
 
+/* The calls that a timer's interrupt or the system work queue makes, and their results. */
+static struct pnp_card_result refused_res[3];
+static K_SEM_DEFINE(refused_done, 0, 1);
+
+static void call_refused(void)
+{
+	pnp_card_read(DISK_NAME, MOUNT_POINT, FILE_PATH, &refused_res[0]);
+	pnp_card_write(DISK_NAME, MOUNT_POINT, FILE_PATH, write_data, 16U, PNP_CARD_REPLACE,
+		       K_NO_WAIT, &refused_res[1]);
+	pnp_card_remove(DISK_NAME, MOUNT_POINT, FILE_PATH, K_NO_WAIT, &refused_res[2]);
+	k_sem_give(&refused_done);
+}
+
+static void call_from_interrupt(struct k_timer *timer)
+{
+	ARG_UNUSED(timer);
+
+	call_refused();
+}
+
+static void call_from_work(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	call_refused();
+}
+
+static K_TIMER_DEFINE(refuse_timer, call_from_interrupt, NULL);
+static K_WORK_DEFINE(refuse_work, call_from_work);
+
+/*
+ * Prepares the file and holds the token, so that a call that reached the token would report the
+ * card busy, not refused.
+ */
+static void refuse_begin(void)
+{
+	for (size_t i = 0U; i < ARRAY_SIZE(refused_res); i++) {
+		refused_res[i] = (struct pnp_card_result){
+			.status = PNP_CARD_OK,
+			.err = 1,
+			.len = 1U,
+		};
+	}
+	k_sem_reset(&refused_done);
+
+	prepare(true, 4096U);
+	zassert_ok(pnp_card_take(K_NO_WAIT));
+}
+
+/* Each call reported -EPERM, the token stayed the test's, and nothing reached the disk. */
+static void refuse_check(void)
+{
+	zassert_ok(k_sem_take(&refused_done, K_SECONDS(1)), "the calls did not end");
+	for (size_t i = 0U; i < ARRAY_SIZE(refused_res); i++) {
+		zassert_equal(refused_res[i].status, PNP_CARD_FAILED, "call %zu: status %d", i,
+			      refused_res[i].status);
+		assert_result(&refused_res[i], PNP_CARD_FAILED, -EPERM, 0U);
+	}
+
+	zassert_equal(pnp_card_take(K_NO_WAIT), -EBUSY, "a call gave the token");
+	pnp_card_give();
+	zassert_equal(disk_state.inits, 0U, "the disk was initialised");
+	assert_disk_released(0U);
+}
+
+ZTEST(card, test_calls_from_interrupt_are_refused)
+{
+	refuse_begin();
+	k_timer_start(&refuse_timer, K_MSEC(1), K_NO_WAIT);
+	refuse_check();
+}
+
+ZTEST(card, test_calls_from_system_work_queue_are_refused)
+{
+	refuse_begin();
+	zassert_true(k_work_submit(&refuse_work) >= 0);
+	refuse_check();
+}
+
 /*
  * The stack that each kind of call uses, in a preemptible thread as the library's callers are. On
  * mps2/an385 with this test's disk in RAM, a read used 384 bytes, a write 440 and a removal 424.
@@ -1428,4 +1965,138 @@ ZTEST(card, test_stack_use_is_measured)
 
 	TC_PRINT("stack used: read %zu, write %zu, remove %zu of %zu bytes\n", read_used,
 		 write_used, remove_used, (size_t)measure_thread.stack_info.size);
+}
+
+/* Where the boot sector of FAT32 names the sector of its free count, and where that keeps it. */
+#define BPB_FS_INFO32  48
+#define FSI_FREE_COUNT 488
+
+/* Gives the disk the FAT32 disk's operations, empty, and prepares it as prepare() does. */
+static void prepare_fat32(bool with_file, size_t len)
+{
+	test_disk.ops = &fat32_disk_ops;
+	volume_format = &fat32_format;
+	fat32_kept_count = 0U;
+
+	prepare(with_file, len);
+
+	test_mount();
+	zassert_equal(prep_fat.fs_type, FS_FAT32, "volume of type %u", prep_fat.fs_type);
+	test_unmount();
+	reset_counts();
+}
+
+/*
+ * The volume's free count on the FAT32 disk. A write can move the kept sectors: the pointer holds
+ * until the next call.
+ */
+static uint8_t *fat32_free_count(void)
+{
+	size_t at = fat32_find(0U);
+	uint32_t sector;
+
+	zassert_true(at < fat32_kept_count, "no boot sector");
+	sector = sys_get_le16(&fat32_kept[at].data[BPB_FS_INFO32]);
+	at = fat32_find(sector);
+	zassert_true(at < fat32_kept_count, "no sector %u with the free count", sector);
+
+	return &fat32_kept[at].data[FSI_FREE_COUNT];
+}
+
+ZTEST(card, test_fat32_file_is_read)
+{
+	struct pnp_card_result res;
+
+	prepare_fat32(true, 4096U);
+	read_card(&res);
+
+	assert_file_read(&res, 4096U);
+	assert_disk_released(1U);
+}
+
+ZTEST(card, test_fat32_replace_creates_file)
+{
+	struct pnp_card_result res;
+
+	prepare_fat32(false, 0U);
+	write_card(FILE_PATH, 1001U, PNP_CARD_REPLACE, &res);
+
+	assert_written(&res, 1001U);
+	assert_file_holds(FILE_PATH, 0U, 1001U);
+}
+
+ZTEST(card, test_fat32_replace_empties_existing_file)
+{
+	struct pnp_card_result res;
+
+	prepare_fat32(true, 4096U);
+	write_card(FILE_PATH, 1001U, PNP_CARD_REPLACE, &res);
+
+	assert_written(&res, 1001U);
+	assert_file_holds(FILE_PATH, 0U, 1001U);
+}
+
+ZTEST(card, test_fat32_append_creates_file)
+{
+	struct pnp_card_result res;
+
+	prepare_fat32(false, 0U);
+	write_card(LOG_PATH, 100U, PNP_CARD_APPEND, &res);
+
+	assert_written(&res, 100U);
+	assert_file_holds(LOG_PATH, 0U, 100U);
+}
+
+ZTEST(card, test_fat32_append_adds_to_existing_file)
+{
+	struct pnp_card_result res;
+
+	prepare_fat32(true, 4096U);
+	write_card(FILE_PATH, 1000U, PNP_CARD_APPEND, &res);
+
+	assert_written(&res, 1000U);
+	assert_file_holds(FILE_PATH, 4096U, 5096U);
+}
+
+ZTEST(card, test_fat32_remove_deletes_file)
+{
+	struct pnp_card_result res;
+
+	prepare_fat32(true, 4096U);
+	remove_card(FILE_PATH, &res);
+
+	assert_result(&res, PNP_CARD_OK, 0, 0U);
+	zassert_true(disk_state.writes > 0U, "nothing was written");
+	assert_released(1U);
+	assert_stat(FILE_PATH, -ENOENT, FS_DIR_ENTRY_FILE);
+}
+
+ZTEST(card, test_fat32_stale_free_count_is_full)
+{
+	struct pnp_card_result res;
+	uint32_t count;
+
+	prepare_fat32(false, 0U);
+	count = sys_get_le32(fat32_free_count());
+	zassert_true(count > 0U, "no free cluster");
+
+	/* The volume is empty, but its count says that no cluster is free, and FatFs trusts it. */
+	sys_put_le32(0U, fat32_free_count());
+	write_card(NEW_PATH, 1001U, PNP_CARD_REPLACE, &res);
+
+	/* The file was created, but no cluster was found for its data. */
+	assert_result(&res, PNP_CARD_FULL, -ENOSPC, 0U);
+	assert_released(1U);
+	assert_file_holds(NEW_PATH, 0U, 0U);
+
+	/* A host's check of the volume would write the true count back: then the write fits. */
+	sys_put_le32(count, fat32_free_count());
+	reset_counts();
+	write_card(NEW_PATH, 1001U, PNP_CARD_REPLACE, &res);
+
+	assert_written(&res, 1001U);
+	assert_file_holds(NEW_PATH, 0U, 1001U);
+
+	TC_PRINT("FAT32 disk: at most %zu of %u sectors kept so far\n", fat32_kept_peak,
+		 FAT32_KEPT_MAX);
 }

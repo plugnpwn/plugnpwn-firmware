@@ -29,7 +29,7 @@
 int pnp_supervisor_arch_capture(struct pnp_start_records *records);
 
 /**
- * @brief Mark the restart and reset the whole chip.
+ * @brief Mark the restart and reset the system.
  *
  * Does not return when the reset succeeds. When it returns, the restart
  * marker has been cleared again.

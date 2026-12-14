@@ -560,6 +560,20 @@ static void withdraw_rounds(void *p1, void *p2, void *p3)
 	}
 }
 
+/* A quiet wait in a thread of its own: its result, and when it ended. */
+static int quiet_err;
+static int64_t quiet_end_ms;
+
+static void quiet_entry(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	quiet_err = pnp_drive_wait_quiet(K_MSEC(QUIET_MS), K_MSEC(LONG_MS));
+	quiet_end_ms = k_uptime_get();
+}
+
 /* What the withdraw had done when the test let the host's held read go. */
 static bool lent_at_release;
 static uint32_t syncs_at_release;
@@ -575,6 +589,30 @@ static void release_read(struct k_work *work)
 }
 
 static K_WORK_DELAYABLE_DEFINE(release_work, release_read);
+
+/*
+ * A caller of the lend and the withdraw in a preemptible thread, as the drive requires: it lends,
+ * then withdraws once the host's read waits in the card, which the system work queue lets go later.
+ */
+static void lend_withdraw_entry(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	helper_err = pnp_drive_lend(K_NO_WAIT);
+	if (helper_err != 0) {
+		return;
+	}
+
+	if (k_sem_take(&read_held, K_MSEC(HOLD_LIMIT_MS)) != 0) {
+		helper_err = -ETIMEDOUT;
+		return;
+	}
+
+	(void)k_work_schedule(&release_work, K_MSEC(HOLD_MS));
+	helper_err = pnp_drive_withdraw();
+}
 
 /* What the host found while the lend waited for the token. */
 static bool lent_at_give;
@@ -937,6 +975,49 @@ ZTEST(drive, test_withdraw_waits_for_held_read)
 	zassert_equal(disk_access_read(DRIVE_NAME, host_buf, 0U, 1U), -ENODEV);
 }
 
+ZTEST(drive, test_withdraw_in_preemptible_thread_waits_for_cooperative_read)
+{
+	static uint8_t next_buf[SECTOR_SIZE];
+	int first;
+	int next;
+
+	/*
+	 * The product's relation: the class's thread, cooperative as the test thread, calls the
+	 * disk, and a preemptible thread lends and withdraws.
+	 */
+	zassert_true(k_thread_priority_get(k_current_get()) < 0, "the test thread is preemptible");
+	disk_state.hold_read = true;
+	helper_start(0U, lend_withdraw_entry);
+	zassert_true(WAIT_FOR(pnp_drive_is_lent(), LONG_MS * USEC_PER_MSEC, k_msleep(1)),
+		     "the drive was not lent");
+	reset_counts();
+
+	/*
+	 * The read waits in the card while the withdraw begins, and the withdraw waits for it.
+	 * The next call follows without a yield, as the class's sync follows its last write: the
+	 * withdraw took the drive as the read let it go, so the call finds it withdrawn.
+	 */
+	first = disk_access_read(DRIVE_NAME, host_buf, HELD_SECTOR, 1U);
+	next = disk_access_read(DRIVE_NAME, next_buf, 0U, 1U);
+
+	helper_join(0U);
+	zassert_ok(helper_err, "lend or withdraw: %d", helper_err);
+	zassert_ok(first, "read: %d", first);
+	zassert_mem_equal(host_buf, &disk_image[HELD_SECTOR * SECTOR_SIZE], SECTOR_SIZE);
+	zassert_equal(next, -ENODEV, "the next call: %d", next);
+
+	/* While the read was in the card, the drive was lent and the card not synced. */
+	zassert_true(lent_at_release, "withdrawn during the host's read");
+	zassert_equal(syncs_at_release, 0U, "synced during the host's read");
+
+	/* The card saw the read, then the withdraw's sync and release. */
+	zassert_equal(disk_state.log_len, 3U, "%zu operations", disk_state.log_len);
+	zassert_equal(disk_state.log[0], OP_READ);
+	zassert_equal(disk_state.log[1], OP_SYNC);
+	zassert_equal(disk_state.log[2], OP_DEINIT);
+	assert_card_free();
+}
+
 ZTEST(drive, test_failed_sync_or_release_still_withdraws)
 {
 	/* A sync that fails: its error, and the card free all the same. */
@@ -1165,6 +1246,9 @@ ZTEST(drive, test_wait_quiet_ends_at_limit_under_steady_reads)
 	int64_t waited;
 
 	lend();
+
+	/* As the class begins a command: a status call, which ends a write command left open. */
+	zassert_equal(disk_access_status(DRIVE_NAME), DISK_STATUS_OK);
 	helper_start(0U, steady_entry);
 
 	/* A read every STEP_MS: the host is never quiet for QUIET_MS. */
@@ -1192,6 +1276,9 @@ ZTEST(drive, test_wait_quiet_waits_for_read_in_progress)
 	int64_t start;
 
 	lend();
+
+	/* As the class begins a command: a status call, which ends a write command left open. */
+	zassert_equal(disk_access_status(DRIVE_NAME), DISK_STATUS_OK);
 	disk_state.hold_read = true;
 	helper_start(0U, read_entry);
 	zassert_ok(k_sem_take(&read_held, K_MSEC(HOLD_LIMIT_MS)));
@@ -1207,6 +1294,105 @@ ZTEST(drive, test_wait_quiet_waits_for_read_in_progress)
 
 	/* Once it has ended, the wait ends after the quiet time. */
 	zassert_ok(pnp_drive_wait_quiet(K_MSEC(QUIET_MS), K_MSEC(QUIET_LIMIT_MS)));
+
+	zassert_ok(pnp_drive_withdraw());
+	assert_card_free();
+}
+
+ZTEST(drive, test_wait_quiet_waits_for_sync_of_write)
+{
+	int64_t synced_ms;
+	int64_t start;
+	uint32_t value;
+
+	lend();
+
+	/* A WRITE(10) of two buffers, as the class makes it: the status and the sizes first. */
+	zassert_equal(disk_access_status(DRIVE_NAME), DISK_STATUS_OK);
+	zassert_ok(disk_access_ioctl(DRIVE_NAME, DISK_IOCTL_GET_SECTOR_COUNT, &value));
+	zassert_ok(disk_access_ioctl(DRIVE_NAME, DISK_IOCTL_GET_SECTOR_SIZE, &value));
+	zassert_ok(disk_access_write(DRIVE_NAME, host_buf, 0U, 1U));
+
+	/* Between the two buffers the host makes no call for longer than the quiet time. */
+	start = k_uptime_get();
+	zassert_equal(pnp_drive_wait_quiet(K_MSEC(QUIET_MS), K_MSEC(3 * QUIET_MS)), -EAGAIN);
+	zassert_true(k_uptime_delta(&start) >= (3 * QUIET_MS));
+
+	/* After the second buffer too, the wait goes on past the quiet time until the sync. */
+	zassert_ok(disk_access_write(DRIVE_NAME, host_buf, 1U, 1U));
+	helper_start(0U, quiet_entry);
+	k_msleep(3 * QUIET_MS);
+	zassert_equal(k_thread_join(&helpers[0], K_NO_WAIT), -EBUSY,
+		      "the wait ended before the sync");
+
+	synced_ms = k_uptime_get();
+	zassert_ok(disk_access_ioctl(DRIVE_NAME, DISK_IOCTL_CTRL_SYNC, NULL));
+	helper_join(0U);
+	zassert_ok(quiet_err, "wait: %d", quiet_err);
+	zassert_true((quiet_end_ms >= synced_ms) && (quiet_end_ms < (synced_ms + LONG_MS)),
+		     "the wait ended at %lld ms, the sync came at %lld ms", quiet_end_ms,
+		     synced_ms);
+
+	zassert_ok(pnp_drive_withdraw());
+	assert_card_free();
+}
+
+ZTEST(drive, test_wait_quiet_ends_after_status_of_cut_write)
+{
+	int64_t start;
+	int64_t waited;
+
+	lend();
+
+	/* The first buffer of a WRITE(10) whose host goes no further: no sync comes. */
+	zassert_equal(disk_access_status(DRIVE_NAME), DISK_STATUS_OK);
+	zassert_ok(disk_access_write(DRIVE_NAME, host_buf, 0U, 1U));
+	start = k_uptime_get();
+	zassert_equal(pnp_drive_wait_quiet(K_MSEC(QUIET_MS), K_MSEC(3 * QUIET_MS)), -EAGAIN);
+	zassert_true(k_uptime_delta(&start) >= (3 * QUIET_MS));
+
+	/* A withdraw cuts the command, and leaves it open until the host ends it. */
+	zassert_ok(pnp_drive_withdraw());
+	zassert_equal(pnp_drive_wait_quiet(K_MSEC(QUIET_MS), K_MSEC(3 * QUIET_MS)), -EAGAIN);
+
+	/* The host's next command begins with a status call: the wait ends after the quiet time. */
+	zassert_equal(disk_access_status(DRIVE_NAME), DISK_STATUS_NOMEDIA);
+	start = k_uptime_get();
+	zassert_ok(pnp_drive_wait_quiet(K_MSEC(QUIET_MS), K_MSEC(QUIET_LIMIT_MS)));
+	waited = k_uptime_delta(&start);
+	zassert_true((waited >= QUIET_MS) && (waited < QUIET_LIMIT_MS), "waited %lld ms", waited);
+
+	assert_card_free();
+}
+
+ZTEST(drive, test_wait_quiet_starts_again_at_close_of_write)
+{
+	int64_t status_ms;
+	int64_t waited;
+
+	lend();
+
+	/* The first buffer of a WRITE(10) whose host goes no further: no sync comes. */
+	zassert_equal(disk_access_status(DRIVE_NAME), DISK_STATUS_OK);
+	zassert_ok(disk_access_write(DRIVE_NAME, host_buf, 0U, 1U));
+
+	/* Only the open command holds a wait of its own thread, long past its quiet time. */
+	helper_start(0U, quiet_entry);
+	k_msleep(3 * QUIET_MS);
+	zassert_equal(k_thread_join(&helpers[0], K_NO_WAIT), -EBUSY,
+		      "the wait ended before the status call");
+
+	/*
+	 * The host's next command begins with a status call, which closes the write command and
+	 * starts the quiet time again: the wait ends one quiet time later, not at that call.
+	 */
+	status_ms = k_uptime_get();
+	zassert_equal(disk_access_status(DRIVE_NAME), DISK_STATUS_OK);
+	helper_join(0U);
+	zassert_ok(quiet_err, "wait: %d", quiet_err);
+	waited = quiet_end_ms - status_ms;
+	zassert_true((waited >= QUIET_MS) && (waited < QUIET_LIMIT_MS),
+		     "the wait ended %lld ms after the status call", waited);
 
 	zassert_ok(pnp_drive_withdraw());
 	assert_card_free();

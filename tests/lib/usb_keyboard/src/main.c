@@ -920,6 +920,47 @@ ZTEST(usb_keyboard, test_09_is_presented)
 	zassert_false(pnp_usb_keyboard_is_presented(&identity_a), "presented after the removal");
 }
 
+ZTEST(usb_keyboard, test_10_reset_with_report_queued)
+{
+	uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE];
+	uint8_t setup[8];
+
+	keyboard_up(&identity_a);
+	/* The configuration's change, taken so that the next one is the reset's. */
+	zassert_ok(pnp_usb_keyboard_wait_change(K_SECONDS(1)));
+	zassert_equal(pnp_usb_keyboard_wait_change(K_NO_WAIT), -EAGAIN);
+
+	zassert_ok(pnp_usb_keyboard_send(report_press));
+	zassert_equal(pnp_usb_keyboard_wait_sent(K_MSEC(100)), -EAGAIN);
+
+	/*
+	 * The host resets the bus with the report queued and not polled. The stack
+	 * leaves its configuration, which cancels the report's transfer and
+	 * disables the interface.
+	 */
+	zassert_equal(atomic_get(&req_queued), 0, "a transfer is queued before the bus reset");
+	zassert_ok(uhc_bus_reset(uhc));
+	test_udev.addr = 0U;
+	zassert_ok(pnp_usb_keyboard_wait_sent(K_SECONDS(1)), "no completion after the bus reset");
+	zassert_ok(pnp_usb_keyboard_wait_change(K_SECONDS(1)), "no change at the bus reset");
+	zassert_false(pnp_usb_keyboard_ready(NULL), "ready after the bus reset");
+	zassert_equal(pnp_usb_keyboard_send(report_release), -EACCES);
+
+	/* Addressed and configured again, the keyboard is ready and its reports go. */
+	setup_make(setup, REQTYPE_DEVICE_OUT, USB_SREQ_SET_ADDRESS, TEST_ADDRESS, 0U, 0U);
+	zassert_ok(host_control(setup, 0U, NULL, 0U, NULL), "Set Address failed");
+	test_udev.addr = TEST_ADDRESS;
+	host_set_configuration();
+	zassert_true(pnp_usb_keyboard_ready(NULL), "not ready after Set Configuration");
+
+	zassert_ok(pnp_usb_keyboard_send(report_high));
+	host_poll_report(report);
+	zassert_mem_equal(report, report_high, sizeof(report));
+	zassert_ok(pnp_usb_keyboard_wait_sent(K_SECONDS(1)));
+
+	keyboard_down();
+}
+
 /* The host controller is on before any connect: before uhc_init() it drops the connect event. */
 static void *usb_keyboard_setup(void)
 {

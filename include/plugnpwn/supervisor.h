@@ -12,10 +12,15 @@
  * ordered table. It arms the hardware watchdog of the @c watchdog0 alias and
  * feeds it from a cooperative thread of its own, so the watchdog does not
  * depend on the progress of the application's work. Its restart resets the
- * whole chip once the button that the devicetree chooses as
+ * system through the boot ROM once the button that the devicetree chooses as
  * @c plugnpwn,button has stayed released for a settle time: a reset with that
  * button down would start the USB boot loader. A reset by the watchdog itself
  * cannot wait for the button.
+ *
+ * The restart resets every stage of the power-on state machine but the
+ * processors' cold domain, and no more: the power manager, its record of the
+ * last chip reset and the debug port keep their state, and the library's
+ * restart marker survives for that reason.
  *
  * The records exist on the RP2350 only. On another SoC they are unavailable,
  * the cause is @ref PNP_START_CAUSE_OTHER and the restart is not supported.
@@ -111,10 +116,10 @@ struct pnp_start_records {
  *
  * @retval PNP_START_CAUSE_UPDATE The boot type is a boot after a firmware update.
  * @retval PNP_START_CAUSE_RESTART Otherwise, SCRATCH0 holds the restart marker.
+ * @retval PNP_START_CAUSE_WATCHDOG Otherwise, the watchdog's REASON is not 0.
  * @retval PNP_START_CAUSE_DEBUG Otherwise, the chip reset record holds a debugger's reset: a
  *         reset request from the Arm debugger, a rescue reset or a system reset request from the
  *         RISC-V debugger.
- * @retval PNP_START_CAUSE_WATCHDOG Otherwise, the watchdog's REASON is not 0.
  * @retval PNP_START_CAUSE_POWER Otherwise, the chip reset record holds a power-on, a brown-out
  *         or the RUN pin, and SCRATCH1 lacks the run marker.
  * @retval PNP_START_CAUSE_OTHER No row matches.
@@ -157,7 +162,7 @@ const struct pnp_start_records *pnp_supervisor_start_records(void);
  * button is released and the time ended on time and no later than
  * @p release. Without a chosen button it does not wait.
  * The call then marks the restart, so that the next start reads as
- * @ref PNP_START_CAUSE_RESTART, and resets the whole chip.
+ * @ref PNP_START_CAUSE_RESTART, and resets the system through the boot ROM.
  *
  * One call waits at a time; a second one waits for the first, within its own
  * @p release.

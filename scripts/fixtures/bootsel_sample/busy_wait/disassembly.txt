@@ -1,0 +1,65 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+zephyr.elf:     file format elf32-littlearm
+
+
+Disassembly of section rom_start:
+
+Disassembly of section text:
+
+Disassembly of section .ramfunc:
+
+20000000 <rpi_pico_bootsel_sample>:
+20000000:	stmdb	sp!, {r4, r5, r6, r7, r8, lr}
+20000004:	mrs	r6, BASEPRI
+20000008:	movs	r3, #16
+2000000a:	msr	BASEPRI_MAX, r3
+2000000e:	movs	r5, #0
+20000010:	ldr.w	ip, [pc, #132]	@ 20000098 <rpi_pico_bootsel_sample+0x98>
+20000014:	movw	r0, #1650	@ 0x672
+20000018:	ldr.w	r7, [ip, #40]	@ 0x28
+2000001c:	mov	r2, r5
+2000001e:	mov	r4, r7
+20000020:	ldr.w	lr, [pc, #120]	@ 2000009c <rpi_pico_bootsel_sample+0x9c>
+20000024:	ldr.w	r1, [lr, #24]
+20000028:	ldr.w	r3, [ip, #40]	@ 0x28
+2000002c:	and.w	r1, r1, #512	@ 0x200
+20000030:	sub.w	r8, r3, r7
+20000034:	cmp.w	r8, #10
+20000038:	bhi.n	2000008a <rpi_pico_bootsel_sample+0x8a>
+2000003a:	cbz	r1, 20000080 <rpi_pico_bootsel_sample+0x80>
+2000003c:	subs	r3, r3, r4
+2000003e:	cmp	r3, #1
+20000040:	add.w	r2, r2, #1
+20000044:	bhi.n	2000004c <rpi_pico_bootsel_sample+0x4c>
+20000046:	cmp.w	r2, #300	@ 0x12c
+2000004a:	bne.n	20000086 <rpi_pico_bootsel_sample+0x86>
+2000004c:	ldr	r4, [pc, #76]	@ (2000009c <rpi_pico_bootsel_sample+0x9c>)
+2000004e:	ldr	r7, [r4, #28]
+20000050:	bic.w	r3, r7, #49152	@ 0xc000
+20000054:	orr.w	r3, r3, #32768	@ 0x8000
+20000058:	str	r3, [r4, #28]
+2000005a:	dsb	sy
+2000005e:	movs	r0, #9
+20000060:	bl	200000a0 <__z_impl_k_busy_wait_veneer>
+20000064:	mov.w	r3, #3489660928	@ 0xd0000000
+20000068:	ldr	r0, [r3, #8]
+2000006a:	str	r7, [r4, #28]
+2000006c:	ldr	r3, [r4, #28]
+2000006e:	dsb	sy
+20000072:	msr	BASEPRI, r6
+20000076:	ubfx	r0, r0, #27, #1
+2000007a:	orr.w	r0, r0, r5, lsl #1
+2000007e:	b.n	20000092 <rpi_pico_bootsel_sample+0x92>
+20000080:	mov	r2, r1
+20000082:	mov	r4, r3
+20000084:	movs	r5, #1
+20000086:	subs	r0, #1
+20000088:	bne.n	20000024 <rpi_pico_bootsel_sample+0x24>
+2000008a:	msr	BASEPRI, r6
+2000008e:	mvn.w	r0, #15
+20000092:	ldmia.w	sp!, {r4, r5, r6, r7, r8, pc}
+20000096:	nop
+20000098:	.word	0x400b0000
+2000009c:	.word	0x40030000

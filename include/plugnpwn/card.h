@@ -22,7 +22,11 @@
  *
  * The calls block and may take seconds. They are made from preemptible
  * threads: the SD stack waits for a busy card without yielding, which in a
- * cooperative thread would hold the processor for that time.
+ * cooperative thread would hold the processor for that time. A call from an
+ * interrupt, which cannot block, or from the system work queue, whose other
+ * work would wait behind it, is refused before it takes the token: it reports
+ * @ref PNP_CARD_FAILED, @c err -EPERM. A call from another cooperative thread
+ * is not detected.
  *
  * Available with CONFIG_PNP_CARD.
  */
@@ -61,7 +65,10 @@ enum pnp_card_status {
 	PNP_CARD_BAD_FILE,
 	/** Another owner held the card for longer than the call waited for it. */
 	PNP_CARD_BUSY,
-	/** The volume filled up during a write: the file holds the bytes that fitted. */
+	/**
+	 * The volume filled up during a write, or the file reached the largest size of FAT: the
+	 * file holds the bytes that fitted.
+	 */
 	PNP_CARD_FULL,
 	/** Any other error, which @c err gives, such as a name that is not 8.3. */
 	PNP_CARD_FAILED,
@@ -121,6 +128,9 @@ void pnp_card_give(void);
 /**
  * @brief Read one file whole from the FAT volume of a disk.
  *
+ * Checks @p path first, as pnp_card_write() does: a path of another form is
+ * refused before the card is touched.
+ *
  * Takes the card's token, waiting for it at most CONFIG_PNP_CARD_READ_WAIT_MS
  * milliseconds. Then initialises @p disk, mounts its FAT volume at
  * @p mount_point read-only and without formatting, and reads the file at
@@ -135,6 +145,10 @@ void pnp_card_give(void);
  * The call blocks and may take seconds. The library owns @p disk for the whole
  * call: nothing outside it may hold a reference to the disk meanwhile.
  *
+ * A call from an interrupt or from the system work queue is refused before it
+ * takes the token: it reports @ref PNP_CARD_FAILED, @c err -EPERM, and the
+ * disk is not touched.
+ *
  * The result in @p res:
  * - @ref PNP_CARD_OK, @c err 0: the buffer holds the file, @c len bytes; an
  *   empty file gives @c len 0.
@@ -148,6 +162,8 @@ void pnp_card_give(void);
  * - @ref PNP_CARD_NO_FILE, @c err -ENOENT: the volume holds no file at @p path.
  * - @ref PNP_CARD_BAD_FILE: the file is longer than the buffer
  *   (@c err -EFBIG), or a read failed (@c err as the read gave it).
+ * - @ref PNP_CARD_FAILED, @c err -EINVAL: a path of another form than
+ *   pnp_card_write() takes. The disk was not touched.
  *
  * A NULL argument breaks the contract. With the default run-time checks
  * (CONFIG_RUNTIME_ERROR_CHECKS) the call then returns at once and changes
@@ -179,8 +195,11 @@ const uint8_t *pnp_card_data(void);
  * characters and, optionally, a dot and an extension of one to three. Their
  * characters are printable ASCII other than the space, the quotation mark, the
  * backslash and * + , . / : ; < = > ? [ ] |, which FAT does not take in such a
- * name. Letters may be of either case: FAT stores such a name in upper case. A
- * path of another form is refused before the card is touched.
+ * name. Letters may be of either case: FAT stores such a name in upper case.
+ * The body may not be CON, PRN, AUX, NUL, COM1 to COM9 or LPT1 to LPT9, in any
+ * case and whatever the extension: DOS and Windows take such a name for a
+ * device and cannot open a file that has it. A path of another form is refused
+ * before the card is touched.
  *
  * Then takes the card's token, waiting for it at most @p timeout, initialises
  * @p disk and mounts its FAT volume at @p mount_point for writing, without
@@ -195,10 +214,28 @@ const uint8_t *pnp_card_data(void);
  * - Only the file's data, its directory, the FAT and, on FAT32, the volume's
  *   record of free space change. The library never formats the disk and
  *   never sets the volume's label.
- * - A replace is not atomic. A power loss during it can leave the file short,
- *   or with an entry that no longer matches its clusters: the open frees the
- *   file's clusters, and that can reach the card before the close writes the
- *   file's new entry.
+ * - The file gets the fixed date and time that the file system is built
+ *   with: the device has no clock.
+ * - No write is safe against a power cut. The outcomes that follow are those
+ *   of a card that keeps every sector written before the cut, whole and in
+ *   order; a card that tears or loses a sector can leave other damage. A
+ *   write that a cut stops can leave a new file missing, empty or whole, and
+ *   a file that it appends to as it was or with the whole append. A file that
+ *   it replaces can be left as it was, as the new file, or as its old
+ *   directory entry, with its old length, over clusters and a FAT that the
+ *   write has begun to change: the write can reuse the clusters that the
+ *   replace freed, and it writes the entry after the data and the FAT. Such a
+ *   file:
+ *   - fails to read with @ref PNP_CARD_BAD_FILE where the FAT no longer links
+ *     a cluster that its length needs;
+ *   - can read back whole, as @ref PNP_CARD_OK, with new data in place of
+ *     some or all of its old data; the rest of the sector in which the new
+ *     data end, and a cluster that the write took but had not yet filled,
+ *     can hold other bytes, such as part of the FAT or the data of a removed
+ *     file;
+ *   - if it lies within one cluster, needs no link and can read back as it
+ *     was although the FAT marks its cluster free: a later write can then
+ *     take the cluster and change the file.
  * - The data of a call that returned @ref PNP_CARD_OK or @ref PNP_CARD_FULL
  *   are on the card: an append is durable once the call returns.
  *
@@ -207,9 +244,15 @@ const uint8_t *pnp_card_data(void);
  *
  * The result in @p res:
  * - @ref PNP_CARD_OK, @c err 0: the file holds the data; @c len is @p len.
- * - @ref PNP_CARD_FULL, @c err -ENOSPC: the volume filled up. The file holds
- *   the first @c len bytes of the data, closed and synced; an append that is
- *   tried again writes them a second time.
+ * - @ref PNP_CARD_FULL, @c err -ENOSPC: the volume filled up, or an append
+ *   took the file to 4 GiB minus one byte, the largest that FAT keeps. The
+ *   file holds the first @c len bytes of the data, closed and synced; an
+ *   append that is tried again writes them a second time. On FAT32 the file
+ *   system takes the number of free clusters from the count that the volume
+ *   keeps, and trusts it: while that count is stale at zero, a write that
+ *   needs a new cluster reports full although the volume has space. Only the
+ *   clusters that a removal or a replace frees count as free again, until a
+ *   host's check of the volume repairs the count.
  * - @ref PNP_CARD_BUSY: another owner held the card, @c err -EBUSY when
  *   @p timeout is K_NO_WAIT and -EAGAIN after it. The disk was not touched.
  * - @ref PNP_CARD_NO_CARD, @ref PNP_CARD_NO_VOLUME: the disk did not
@@ -230,6 +273,10 @@ const uint8_t *pnp_card_data(void);
  * @p len other than 0, breaks the contract. With the default run-time checks
  * (CONFIG_RUNTIME_ERROR_CHECKS) the call then returns at once and changes
  * nothing.
+ *
+ * A call from an interrupt or from the system work queue is refused before it
+ * takes the token: it reports @ref PNP_CARD_FAILED, @c err -EPERM, and the
+ * disk is not touched.
  *
  * @param disk Name of the disk in the disk access layer, such as "SD".
  * @param mount_point Mount point of the FAT volume of @p disk, such as "/SD:".
@@ -256,6 +303,12 @@ void pnp_card_write(const char *disk, const char *mount_point, const char *path,
  * card when the call returns. The call releases the disk as pnp_card_read()
  * does and gives the token back.
  *
+ * A file that a host created with a long name also has directory entries for
+ * that name, which the library does not read: a removal leaves them behind,
+ * where they keep taking room in the directory. A removal is not safe against
+ * a power cut either: it can leave the file as it was, or no file while the
+ * file's clusters may still be marked as used.
+ *
  * The result in @p res, whose @c len is 0:
  * - @ref PNP_CARD_OK, @c err 0: the file was removed.
  * - @ref PNP_CARD_NO_FILE, @c err -ENOENT: the volume holds nothing at
@@ -273,6 +326,10 @@ void pnp_card_write(const char *disk, const char *mount_point, const char *path,
  * A NULL argument breaks the contract. With the default run-time checks
  * (CONFIG_RUNTIME_ERROR_CHECKS) the call then returns at once and changes
  * nothing.
+ *
+ * A call from an interrupt or from the system work queue is refused before it
+ * takes the token: it reports @ref PNP_CARD_FAILED, @c err -EPERM, and the
+ * disk is not touched.
  *
  * @param disk Name of the disk in the disk access layer, such as "SD".
  * @param mount_point Mount point of the FAT volume of @p disk, such as "/SD:".

@@ -55,6 +55,13 @@
 BUILD_ASSERT(CMD_LEN == (2U * BUF_LEN), "a command is not two buffers of the class");
 BUILD_ASSERT((CMD_LBA + CMD_SECTORS) <= SECTOR_COUNT, "a command goes past the disk");
 
+/* The write that a withdraw cuts: 24 sectors from sector 8, three buffers of the class. */
+#define CUT_SECTORS 24U
+#define CUT_LEN     (CUT_SECTORS * SECTOR_SIZE)
+
+BUILD_ASSERT(CUT_LEN == (3U * BUF_LEN), "the cut write is not three buffers of the class");
+BUILD_ASSERT((CMD_LBA + CUT_SECTORS) <= SECTOR_COUNT, "the cut write goes past the disk");
+
 /* The drive alone in its set: interface 0, on bulk IN 0x81 and bulk OUT 0x01. */
 #define DRIVE_EP_IN  0x81U
 #define DRIVE_EP_OUT 0x01U
@@ -140,7 +147,7 @@ static K_SEM_DEFINE(call_held, 0, 1);
 static K_SEM_DEFINE(call_release, 0, 1);
 
 /* The data stage of the host's commands. */
-static uint8_t host_data[CMD_LEN];
+static uint8_t host_data[CUT_LEN];
 
 /* The drive's one logical unit; its tag runs on from command to command. */
 static struct bot_lun drive_lun = {
@@ -411,6 +418,63 @@ static void write_sectors(void)
 	zassert_equal(res.residue, 0U, "WRITE (10): residue %u", (unsigned int)res.residue);
 }
 
+/* A command without a data stage, the @p cb_len bytes of @p cb; returns bCSWStatus. */
+static uint8_t command_without_data(const uint8_t *cb, size_t cb_len)
+{
+	struct bot_result res;
+
+	zassert_ok(bot_command(&drive_lun, cb, cb_len, BOT_DIR_NONE, NULL, 0U, &res),
+		   "command 0x%02x: no valid status", cb[0]);
+	zassert_equal(res.residue, 0U, "command 0x%02x: residue %u", cb[0],
+		      (unsigned int)res.residue);
+
+	return res.status;
+}
+
+/*
+ * READ FORMAT CAPACITIES into @p data: it passes and moves the header and one
+ * descriptor. The block length that the class sends is not checked: the class
+ * fills that field wrongly.
+ */
+static void read_format_capacities(uint8_t data[BOT_FORMAT_CAPACITIES_LEN])
+{
+	struct bot_result res;
+	uint8_t cb[BOT_CB_MAX];
+	const size_t cb_len = bot_cb_read_format_capacities(cb, BOT_FORMAT_CAPACITIES_LEN);
+
+	zassert_ok(bot_command(&drive_lun, cb, cb_len, BOT_DIR_IN, data, BOT_FORMAT_CAPACITIES_LEN,
+			       &res),
+		   "READ FORMAT CAPACITIES: no valid status");
+	zassert_equal(res.status, BOT_STATUS_PASSED, "READ FORMAT CAPACITIES: status %u",
+		      res.status);
+	zassert_equal(res.moved, BOT_FORMAT_CAPACITIES_LEN, "READ FORMAT CAPACITIES: %zu bytes",
+		      res.moved);
+	zassert_equal(res.residue, 0U, "READ FORMAT CAPACITIES: residue %u",
+		      (unsigned int)res.residue);
+	/* One descriptor of eight bytes. */
+	zassert_equal(data[BOT_FORMAT_LIST_LEN], 8U, "capacity list of %u bytes",
+		      data[BOT_FORMAT_LIST_LEN]);
+}
+
+/*
+ * A command with a data stage of @p length bytes that finds no medium: it
+ * fails, the class halts the pipe of the data stage before a byte moves, and
+ * the sense tells why.
+ */
+static void check_no_medium(const char *name, const uint8_t *cb, size_t cb_len, enum bot_dir dir,
+			    uint32_t length)
+{
+	struct bot_result res;
+
+	zassert_ok(bot_command(&drive_lun, cb, cb_len, dir, host_data, length, &res),
+		   "%s: no valid status", name);
+	zassert_equal(res.status, BOT_STATUS_FAILED, "%s: status %u", name, res.status);
+	zassert_true(res.stalled, "%s: the data stage was not halted", name);
+	zassert_equal(res.moved, 0U, "%s: %zu bytes", name, res.moved);
+	zassert_equal(res.residue, length, "%s: residue %u", name, (unsigned int)res.residue);
+	check_sense(BOT_SENSE_NOT_READY, BOT_ASC_NO_MEDIUM, 0x00U);
+}
+
 /* Whether the drive was still lent when the test let the held call go. */
 static bool lent_at_release;
 
@@ -673,7 +737,9 @@ ZTEST(drive_usb, test_08_withdraw_during_write)
 	uint8_t cb[BOT_CB_MAX];
 	uint32_t stalls;
 	size_t first;
+	size_t rest;
 	size_t cb_len;
+	int err;
 
 	disk_fill(0x88U);
 	lend();
@@ -682,14 +748,14 @@ ZTEST(drive_usb, test_08_withdraw_during_write)
 	reset_counts();
 
 	/* The new data: the complement of what the command's sectors hold. */
-	for (size_t i = 0U; i < CMD_LEN; i++) {
+	for (size_t i = 0U; i < CUT_LEN; i++) {
 		host_data[i] = (uint8_t)~disk_image[CMD_OFFSET + i];
 	}
 
-	/* The disk call of the command's first buffer waits in the test disk. */
+	/* A write of three buffers; the disk call of its first buffer waits in the test disk. */
 	disk_state.hold_write = true;
-	cb_len = bot_cb_write(cb, CMD_LBA, CMD_SECTORS);
-	zassert_ok(bot_send_cbw(&drive_lun, cb, cb_len, BOT_DIR_OUT, CMD_LEN));
+	cb_len = bot_cb_write(cb, CMD_LBA, CUT_SECTORS);
+	zassert_ok(bot_send_cbw(&drive_lun, cb, cb_len, BOT_DIR_OUT, CUT_LEN));
 	zassert_ok(bot_data_out(&drive_lun, host_data, BUF_LEN, &first));
 	zassert_ok(k_sem_take(&call_held, K_MSEC(LONG_MS)), "the class did not write the card");
 
@@ -702,26 +768,36 @@ ZTEST(drive_usb, test_08_withdraw_during_write)
 	zassert_ok(pnp_drive_withdraw());
 	zassert_true(lent_at_release, "the withdraw did not wait for the call of the card");
 
-	/* The host sends the second buffer, then reads the command's status. */
+	/*
+	 * The host sends the rest of the data. A halt of the bulk OUT pipe ends the
+	 * data stage: the host clears it, as the transport prescribes, and reads the
+	 * command's status.
+	 */
 	stalls = host_stalls();
-	zassert_ok(bot_data_out(&drive_lun, &host_data[BUF_LEN], CMD_LEN - BUF_LEN, &res.moved));
-	res.moved += first;
+	err = bot_data_out(&drive_lun, &host_data[BUF_LEN], CUT_LEN - BUF_LEN, &rest);
+	res.moved = first + rest;
+	res.stalled = err == -EPIPE;
+	if (res.stalled) {
+		zassert_ok(drive_lun.pipes->clear_halt(drive_lun.ep_out));
+	}
 	zassert_ok(bot_receive_csw(&drive_lun, &res), "WRITE (10): no valid status");
-	res.stalled = host_stalls() != stalls;
 	TC_PRINT("withdrawn during WRITE (10): %zu of %u bytes, status %u, residue %u, %s\n",
-		 res.moved, CMD_LEN, res.status, (unsigned int)res.residue,
-		 res.stalled ? "stall before the status" : "no stall");
+		 res.moved, CUT_LEN, res.status, (unsigned int)res.residue,
+		 res.stalled ? "bulk OUT halted" : "no halt");
 
 	/*
 	 * The second buffer's write found the drive withdrawn: the front disk
-	 * refused it, and the sync that the class makes after the command's last
-	 * buffer as well. The command fails with that buffer as its residue. The
-	 * host sent all the data that it announced, so no pipe is halted.
+	 * refused it, and the sync that the class makes after a failed write as
+	 * well. The class takes no more data: it halts the bulk OUT pipe before the
+	 * third buffer, and the command fails with the second and the third as its
+	 * residue.
 	 */
-	zassert_equal(res.moved, CMD_LEN, "%zu bytes", res.moved);
+	zassert_true((err == 0) || res.stalled, "data stage: %d", err);
+	zassert_equal(res.moved, 2U * BUF_LEN, "%zu bytes", res.moved);
 	zassert_equal(res.status, BOT_STATUS_FAILED, "status %u", res.status);
-	zassert_equal(res.residue, CMD_LEN - BUF_LEN, "residue %u", (unsigned int)res.residue);
-	zassert_false(res.stalled, "a pipe was halted before the status");
+	zassert_equal(res.residue, CUT_LEN - BUF_LEN, "residue %u", (unsigned int)res.residue);
+	zassert_true(res.stalled, "the bulk OUT pipe was not halted");
+	zassert_equal(host_stalls() - stalls, 1U, "%u stalls", host_stalls() - stalls);
 
 	/* With the sense of a failed write. */
 	check_sense(SENSE_MEDIUM_ERROR, ASC_WRITE_ERROR, 0x00U);
@@ -732,7 +808,10 @@ ZTEST(drive_usb, test_08_withdraw_during_write)
 	zassert_equal(calls(OP_SYNC), 1U, "%u syncs", calls(OP_SYNC));
 	zassert_equal(calls(OP_DEINIT), 1U, "%u releases", calls(OP_DEINIT));
 
-	/* The first buffer's sectors hold the new data, the rest of the command's the old. */
+	/*
+	 * The first buffer stays written, and the second, which the front disk refused, left
+	 * its sectors as they were. The third never left the host.
+	 */
 	zassert_mem_equal(&disk_image[CMD_OFFSET], host_data, BUF_LEN);
 	for (size_t i = BUF_LEN; i < CMD_LEN; i++) {
 		/* The old data is the complement of the new. */
@@ -741,6 +820,103 @@ ZTEST(drive_usb, test_08_withdraw_during_write)
 	zassert_mem_equal(&disk_image[CMD_OFFSET + BUF_LEN], &host_data[BUF_LEN],
 			  CMD_LEN - BUF_LEN);
 
+	set_down();
+}
+
+ZTEST(drive_usb, test_09_withdrawn_answers)
+{
+	uint8_t data[BOT_FORMAT_CAPACITIES_LEN];
+	uint8_t cb[BOT_CB_MAX];
+	size_t cb_len;
+
+	lend();
+	set_up();
+	zassert_equal(test_unit_ready(), BOT_STATUS_PASSED, "not ready while lent");
+	zassert_ok(pnp_drive_withdraw());
+	reset_counts();
+
+	/* The commands that need the medium fail with "no medium". */
+	cb_len = bot_cb_read_capacity(cb);
+	check_no_medium("READ CAPACITY (10)", cb, cb_len, BOT_DIR_IN, BOT_CAPACITY_LEN);
+	cb_len = bot_cb_read(cb, CMD_LBA, CMD_SECTORS);
+	check_no_medium("READ (10)", cb, cb_len, BOT_DIR_IN, CMD_LEN);
+	cb_len = bot_cb_write(cb, CMD_LBA, CMD_SECTORS);
+	check_no_medium("WRITE (10)", cb, cb_len, BOT_DIR_OUT, CMD_LEN);
+
+	/* READ FORMAT CAPACITIES passes, with a descriptor of no medium. */
+	read_format_capacities(data);
+	zassert_equal(sys_get_be32(&data[BOT_FORMAT_BLOCKS]), UINT32_MAX, "%u blocks",
+		      sys_get_be32(&data[BOT_FORMAT_BLOCKS]));
+	zassert_equal(data[BOT_FORMAT_TYPE] & BOT_FORMAT_TYPE_MASK, BOT_FORMAT_NO_MEDIUM,
+		      "descriptor type %u", data[BOT_FORMAT_TYPE] & BOT_FORMAT_TYPE_MASK);
+
+	/* Nothing of the host reached the card. */
+	zassert_equal(card_calls(), 0U, "the card was called while withdrawn");
+
+	set_down();
+}
+
+ZTEST(drive_usb, test_10_host_ejects)
+{
+	uint8_t data[BOT_FORMAT_CAPACITIES_LEN];
+	struct pnp_drive_activity before;
+	struct pnp_drive_activity after;
+	uint8_t cb[BOT_CB_MAX];
+	size_t cb_len;
+
+	disk_fill(0xAAU);
+	lend();
+	set_up();
+	zassert_equal(test_unit_ready(), BOT_STATUS_PASSED, "not ready while lent");
+
+	/*
+	 * The host allows the removal and ejects the medium. From then on the class
+	 * answers TEST UNIT READY with "no medium" itself: none of it reaches the
+	 * front disk.
+	 */
+	pnp_drive_activity(&before);
+	cb_len = bot_cb_prevent_allow(cb, false);
+	zassert_equal(command_without_data(cb, cb_len), BOT_STATUS_PASSED,
+		      "the removal was not allowed");
+	cb_len = bot_cb_start_stop_unit(cb, false);
+	zassert_equal(command_without_data(cb, cb_len), BOT_STATUS_PASSED, "the eject failed");
+	zassert_equal(test_unit_ready(), BOT_STATUS_FAILED, "ready after the eject");
+	check_sense(BOT_SENSE_NOT_READY, BOT_ASC_NO_MEDIUM, 0x00U);
+	pnp_drive_activity(&after);
+	zassert_equal(after.answered + after.refused, before.answered + before.refused,
+		      "the front disk saw a call");
+
+	/* Withdrawn, the host's polls still do not reach it: it has not seen the medium go. */
+	zassert_ok(pnp_drive_withdraw());
+	reset_counts();
+	zassert_equal(test_unit_ready(), BOT_STATUS_FAILED, "ready while withdrawn");
+	zassert_equal(pnp_drive_wait_seen(K_NO_WAIT), -EAGAIN, "seen without a status call");
+
+	/* Only READ FORMAT CAPACITIES reaches it, through the status call, which it refuses. */
+	read_format_capacities(data);
+	zassert_equal(data[BOT_FORMAT_TYPE] & BOT_FORMAT_TYPE_MASK, BOT_FORMAT_NO_MEDIUM,
+		      "descriptor type %u", data[BOT_FORMAT_TYPE] & BOT_FORMAT_TYPE_MASK);
+	zassert_ok(pnp_drive_wait_seen(K_NO_WAIT), "the refused status call was not seen");
+	zassert_equal(card_calls(), 0U, "the card was called while withdrawn");
+
+	/* Lent again, the class answers "no medium" itself until the host loads the medium. */
+	lend();
+	zassert_equal(test_unit_ready(), BOT_STATUS_FAILED, "ready before the host loaded it");
+	zassert_equal(card_calls(), 0U, "the poll reached the card");
+	read_format_capacities(data);
+	zassert_equal(sys_get_be32(&data[BOT_FORMAT_BLOCKS]), SECTOR_COUNT, "%u blocks",
+		      sys_get_be32(&data[BOT_FORMAT_BLOCKS]));
+	zassert_equal(data[BOT_FORMAT_TYPE] & BOT_FORMAT_TYPE_MASK, BOT_FORMAT_FORMATTED,
+		      "descriptor type %u", data[BOT_FORMAT_TYPE] & BOT_FORMAT_TYPE_MASK);
+
+	/* The host loads the medium: it is back, with what the card holds. */
+	cb_len = bot_cb_start_stop_unit(cb, true);
+	zassert_equal(command_without_data(cb, cb_len), BOT_STATUS_PASSED, "the load failed");
+	zassert_equal(test_unit_ready(), BOT_STATUS_PASSED, "not ready after the load");
+	read_sectors();
+	zassert_mem_equal(host_data, &disk_image[CMD_OFFSET], CMD_LEN);
+
+	zassert_ok(pnp_drive_withdraw());
 	set_down();
 }
 

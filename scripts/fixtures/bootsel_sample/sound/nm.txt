@@ -1,0 +1,18 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+10003dec 0000001c r clock_control_rpi_pico_api
+10003edc 000000f0 r clock_control_rpi_pico_config
+200000cc 00000008 d clock_control_rpi_pico_data
+100031e0 0000001e t clock_control_rpi_pico_get_rate
+100031c8 00000018 t clock_control_rpi_pico_get_status
+10001520 0000012c t clock_control_rpi_pico_init
+1000313c 0000003c t clock_control_rpi_pico_off
+10003100 0000003c t clock_control_rpi_pico_on
+10001424 000000fc T clock_control_rpi_pico_reconfigure
+10003ec4 00000018 r pio_rpi_pico_config_0
+100030c2 0000003e t pio_rpi_pico_init
+20000000 000000b0 T rpi_pico_bootsel_sample
+100012f8 00000104 t rpi_pico_calc_clock_freq
+1000125c 0000009c t rpi_pico_get_clock_src.isra.0
+10003178 00000050 t rpi_pico_is_clock_enabled.isra.0
+100013fc 00000028 t rpi_pico_rosc_write.isra.0

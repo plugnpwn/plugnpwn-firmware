@@ -14,6 +14,7 @@
  * owner outside the library ends its own before it gives the token back.
  */
 
+#include <ctype.h>
 #include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -65,8 +66,34 @@ static bool is_name_char(char c)
 }
 
 /*
- * Whether the len characters at name form a short name: a body of one to eight characters and,
- * optionally, a dot and an extension of one to three.
+ * Whether the len characters at body name a device of DOS and Windows: CON, PRN, AUX, NUL, COM1
+ * to COM9 or LPT1 to LPT9, in any case. Such a host takes a name with that body for the device,
+ * whatever its extension, and cannot open the file. FatFs takes these names as any other.
+ */
+static bool is_device_name(const char *body, size_t len)
+{
+	char name[4];
+
+	if ((len != 3U) && (len != 4U)) {
+		return false;
+	}
+
+	for (size_t i = 0U; i < len; i++) {
+		name[i] = (char)toupper((unsigned char)body[i]);
+	}
+
+	if (len == 3U) {
+		return (memcmp(name, "CON", 3) == 0) || (memcmp(name, "PRN", 3) == 0) ||
+		       (memcmp(name, "AUX", 3) == 0) || (memcmp(name, "NUL", 3) == 0);
+	}
+
+	return ((memcmp(name, "COM", 3) == 0) || (memcmp(name, "LPT", 3) == 0)) &&
+	       (name[3] >= '1') && (name[3] <= '9');
+}
+
+/*
+ * Whether the len characters at name form a short name: a body of one to eight characters that
+ * names no device and, optionally, a dot and an extension of one to three.
  */
 static bool is_short_name(const char *name, size_t len)
 {
@@ -87,7 +114,7 @@ static bool is_short_name(const char *name, size_t len)
 		valid = (&name[i] == dot) || is_name_char(name[i]);
 	}
 
-	return valid;
+	return valid && !is_device_name(name, body);
 }
 
 /*
@@ -280,12 +307,22 @@ static void card_end(const char *disk, bool mounted)
 
 /*
  * Takes the token, the disk and its volume. When one of them cannot be had, the result says
- * why and nothing stays taken.
+ * why and nothing stays taken. A caller in an interrupt or on the system work queue gets none.
  */
 static bool card_begin(const char *disk, const char *mount_point, uint8_t mount_flags,
 		       k_timeout_t timeout, struct pnp_card_result *res)
 {
 	int err;
+
+	/*
+	 * The call blocks: an interrupt cannot, and the system work queue would hold back its
+	 * other work, such as a give of the token, for the whole call.
+	 */
+	if (k_is_in_isr() || (k_current_get() == k_work_queue_thread_get(&k_sys_work_q))) {
+		res->status = PNP_CARD_FAILED;
+		res->err = -EPERM;
+		return false;
+	}
 
 	err = k_sem_take(&card_token, timeout);
 	if (err != 0) {
@@ -335,6 +372,13 @@ void pnp_card_read(const char *disk, const char *mount_point, const char *path,
 	}
 
 	res->len = 0U;
+
+	/* Checked before the token: a refused call touches nothing. */
+	if (!is_short_path(mount_point, path)) {
+		res->status = PNP_CARD_FAILED;
+		res->err = -EINVAL;
+		return;
+	}
 
 	if (card_begin(disk, mount_point, FS_MOUNT_FLAG_NO_FORMAT | FS_MOUNT_FLAG_READ_ONLY,
 		       K_MSEC(CONFIG_PNP_CARD_READ_WAIT_MS), res)) {

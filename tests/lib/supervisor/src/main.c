@@ -22,8 +22,13 @@
 #include <zephyr/kernel.h>
 /* The analyzer's header needs the kernel's first. */
 #include <zephyr/debug/thread_analyzer.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/logging/log_backend.h>
+#include <zephyr/logging/log_ctrl.h>
+#include <zephyr/logging/log_msg.h>
 #include <zephyr/pm/device.h>
 #include <zephyr/pm/device_runtime.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
@@ -65,7 +70,7 @@ static const struct table_case table_cases[] = {
 	{"update after a run",
 	 {0U, 0U, PNP_START_BOOT_TYPE_FLASH_UPDATE, 0U, PNP_START_RAN_MARKER},
 	 PNP_START_CAUSE_UPDATE},
-	/* Row 2: the restart marker, over a debugger's reset, REASON and power. */
+	/* Row 2: the restart marker, over REASON, a debugger's reset and power. */
 	{"restart, rows 3 to 5 set",
 	 {PNP_START_CHIP_RESET_RESCUE | PNP_START_CHIP_RESET_BOR, 2U, 0, PNP_START_RESTART_MARKER,
 	  0U},
@@ -73,25 +78,29 @@ static const struct table_case table_cases[] = {
 	{"restart through the watchdog",
 	 {CHIP_RESET_UNREAD, 2U, 0, PNP_START_RESTART_MARKER, PNP_START_RAN_MARKER},
 	 PNP_START_CAUSE_RESTART},
-	/* Row 3: each debugger's reset, over REASON and power. */
-	{"Arm debugger",
-	 {PNP_START_CHIP_RESET_DP_RESET_REQ | PNP_START_CHIP_RESET_POR, 1U, 0, 0U, 0U},
-	 PNP_START_CAUSE_DEBUG},
-	{"rescue",
-	 {PNP_START_CHIP_RESET_RESCUE, 0U, 0, 0U, PNP_START_RAN_MARKER},
-	 PNP_START_CAUSE_DEBUG},
-	{"RISC-V debugger",
-	 {PNP_START_CHIP_RESET_HZD_SYS_RESET_REQ | PNP_START_CHIP_RESET_RUN_LOW, 1U, 0, 0U, 0U},
-	 PNP_START_CAUSE_DEBUG},
-	/* Row 4: REASON, over power. */
+	/* Row 3: REASON, over a debugger's reset and power. */
 	{"watchdog, power-on set",
 	 {PNP_START_CHIP_RESET_POR, 1U, 0, 0U, 0U},
 	 PNP_START_CAUSE_WATCHDOG},
 	{"watchdog after a run",
 	 {CHIP_RESET_UNREAD, 1U, 0, 0U, PNP_START_RAN_MARKER},
 	 PNP_START_CAUSE_WATCHDOG},
+	/* A timeout after a debugger's reset, whose record the power manager keeps. */
+	{"watchdog after a debugger's reset",
+	 {PNP_START_CHIP_RESET_DP_RESET_REQ, 1U, 0, 0U, PNP_START_RAN_MARKER},
+	 PNP_START_CAUSE_WATCHDOG},
 	/* REASON with only its bit of a forced reset. */
 	{"watchdog forced", {0U, 2U, 0, 0U, PNP_START_RAN_MARKER}, PNP_START_CAUSE_WATCHDOG},
+	/* Row 4: each debugger's reset, over power. */
+	{"Arm debugger",
+	 {PNP_START_CHIP_RESET_DP_RESET_REQ | PNP_START_CHIP_RESET_POR, 0U, 0, 0U, 0U},
+	 PNP_START_CAUSE_DEBUG},
+	{"rescue",
+	 {PNP_START_CHIP_RESET_RESCUE, 0U, 0, 0U, PNP_START_RAN_MARKER},
+	 PNP_START_CAUSE_DEBUG},
+	{"RISC-V debugger",
+	 {PNP_START_CHIP_RESET_HZD_SYS_RESET_REQ | PNP_START_CHIP_RESET_RUN_LOW, 0U, 0, 0U, 0U},
+	 PNP_START_CAUSE_DEBUG},
 	/* Row 5: each reset that comes with power, without the run marker. */
 	{"power-on", {PNP_START_CHIP_RESET_POR, 0U, 0, 0U, 0U}, PNP_START_CAUSE_POWER},
 	{"brown-out", {PNP_START_CHIP_RESET_BOR, 0U, 0, 0U, 0U}, PNP_START_CAUSE_POWER},
@@ -160,10 +169,10 @@ static void check_combination(uint32_t set, uint32_t reason)
 		expected = PNP_START_CAUSE_UPDATE;
 	} else if ((set & SET_RESTART) != 0U) {
 		expected = PNP_START_CAUSE_RESTART;
-	} else if ((set & SET_DEBUG) != 0U) {
-		expected = PNP_START_CAUSE_DEBUG;
 	} else if ((set & SET_REASON) != 0U) {
 		expected = PNP_START_CAUSE_WATCHDOG;
+	} else if ((set & SET_DEBUG) != 0U) {
+		expected = PNP_START_CAUSE_DEBUG;
 	} else if (((set & SET_POWER) != 0U) && ((set & SET_RAN) == 0U)) {
 		expected = PNP_START_CAUSE_POWER;
 	} else {
@@ -251,6 +260,61 @@ ZTEST(supervisor_watchdog, test_fed_every_quarter)
 	zassert_within(fed, FEED_PERIODS, 1);
 }
 
+static K_THREAD_STACK_DEFINE(spin_stack, 512);
+static struct k_thread spin_thread;
+
+/* How long the spin lasts, and the feeds counted at its start and at its end. */
+static struct {
+	int32_t length_ms;
+	uint32_t feeds_before;
+	uint32_t feeds_after;
+} spin;
+
+static void spin_processor(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	spin.feeds_before = fake_wdt.feeds;
+	k_busy_wait(spin.length_ms * USEC_PER_MSEC);
+	spin.feeds_after = fake_wdt.feeds;
+}
+
+/* A thread at @p priority spins for @p length_ms without a pause; returns the feeds meanwhile. */
+static uint32_t spin_feeds(int priority, int32_t length_ms)
+{
+	spin.length_ms = length_ms;
+
+	(void)k_thread_create(&spin_thread, spin_stack, K_THREAD_STACK_SIZEOF(spin_stack),
+			      spin_processor, NULL, NULL, NULL, priority, 0, K_NO_WAIT);
+	zassert_ok(k_thread_join(&spin_thread, K_SECONDS(2)));
+
+	return spin.feeds_after - spin.feeds_before;
+}
+
+ZTEST(supervisor_watchdog, test_preemptible_spin_fed)
+{
+	/* The cooperative feeder preempts a preemptible thread that never blocks. */
+	uint32_t fed = spin_feeds(K_PRIO_PREEMPT(0), (5 * FEED_PERIOD_MS) / 2);
+
+	TC_PRINT("%u feeds in a preemptible spin of %d ms\n", fed, (5 * FEED_PERIOD_MS) / 2);
+	zassert_true(fed >= 2U, "%u feeds in the spin", fed);
+}
+
+ZTEST(supervisor_watchdog, test_cooperative_spin_not_fed)
+{
+	/* No thread preempts a cooperative one, not even the feeder at the same priority. */
+	uint32_t fed = spin_feeds(CONFIG_PNP_SUPERVISOR_PRIORITY, (3 * FEED_PERIOD_MS) / 2);
+
+	TC_PRINT("%u feeds in a cooperative spin of %d ms\n", fed, (3 * FEED_PERIOD_MS) / 2);
+	zassert_equal(fed, 0U, "%u feeds in the spin", fed);
+
+	/* The feeds come again once the spin has ended. */
+	k_msleep(FEED_PERIOD_MS);
+	zassert_true(fake_wdt.feeds > spin.feeds_after, "no feed after the spin");
+}
+
 static struct thread_analyzer_info feeder_info;
 static bool feeder_found;
 
@@ -271,6 +335,68 @@ ZTEST(supervisor_watchdog, test_feeder_stack)
 		 feeder_info.stack_size);
 	zassert_true(feeder_info.stack_used < feeder_info.stack_size);
 }
+
+#if defined(CONFIG_TEST_SUPERVISOR_SETUP_FAILS)
+
+/* The library's log source, and the errors from it that the test's log backend has seen. */
+static int supervisor_source;
+static atomic_t supervisor_errors;
+
+static void count_errors(const struct log_backend *const backend, union log_msg_generic *msg)
+{
+	ARG_UNUSED(backend);
+
+	if ((log_msg_get_source_id(&msg->log) == supervisor_source) &&
+	    (log_msg_get_level(&msg->log) == LOG_LEVEL_ERR)) {
+		(void)atomic_inc(&supervisor_errors);
+	}
+}
+
+static void count_panic(const struct log_backend *const backend)
+{
+	ARG_UNUSED(backend);
+}
+
+static const struct log_backend_api count_api = {
+	.process = count_errors,
+	.panic = count_panic,
+};
+
+/* Enabled by the case, so that it sees only the messages that the case causes. */
+LOG_BACKEND_DEFINE(count_backend, count_api, false);
+
+ZTEST(supervisor_watchdog, test_fed_after_failed_setup)
+{
+	uint32_t before;
+
+	/* The set-up failed after the test's watchdog had started: the feeds go on. */
+	zassert_equal(fake_wdt.setups, 1U);
+	before = fake_wdt.feeds;
+	k_msleep(2 * FEED_PERIOD_MS);
+	zassert_within(fake_wdt.feeds - before, 2, 1);
+	zassert_equal(fake_wdt.feed_channel, FAKE_WDT_CHANNEL);
+
+	/* What was logged so far, the failed set-up included, is processed before counting. */
+	supervisor_source = log_source_id_get("pnp_supervisor");
+	zassert_true(supervisor_source >= 0, "no log source of the library");
+	log_flush();
+	log_backend_enable(&count_backend, NULL, LOG_LEVEL_ERR);
+
+	/* Feeds that fail do not stop the feeder, which logs only the first of them. */
+	before = fake_wdt.failed_feeds;
+	fake_wdt.feed_error = -EIO;
+	k_msleep(3 * FEED_PERIOD_MS);
+	fake_wdt.feed_error = 0;
+	zassert_within(fake_wdt.failed_feeds - before, 3, 1);
+	log_flush();
+	zassert_equal(atomic_get(&supervisor_errors), 1, "%ld errors logged",
+		      atomic_get(&supervisor_errors));
+
+	before = fake_wdt.feeds;
+	k_msleep(2 * FEED_PERIOD_MS);
+	zassert_within(fake_wdt.feeds - before, 2, 1);
+}
+#endif
 
 ZTEST_SUITE(supervisor_watchdog, NULL, NULL, NULL, NULL, NULL);
 

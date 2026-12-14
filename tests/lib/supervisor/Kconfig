@@ -15,4 +15,10 @@ config TEST_SUPERVISOR_BUTTON_FAILS
 	  The test's button returns an error from its initialisation, so it is
 	  never ready.
 
+config TEST_SUPERVISOR_SETUP_FAILS
+	bool "Watchdog whose set-up fails"
+	help
+	  The test's watchdog starts at its set-up and then returns an error
+	  from it, as a driver does when a step after its enable fails.
+
 source "Kconfig.zephyr"

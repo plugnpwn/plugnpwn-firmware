@@ -53,7 +53,8 @@ static int fake_wdt_setup(const struct device *dev, uint8_t options)
 	fake_wdt.options = options;
 	fake_wdt.setup_ms = k_uptime_get();
 
-	return 0;
+	/* Started either way: a driver may start the watchdog before a later step fails. */
+	return IS_ENABLED(CONFIG_TEST_SUPERVISOR_SETUP_FAILS) ? -EIO : 0;
 }
 
 static int fake_wdt_disable(const struct device *dev)
@@ -81,6 +82,11 @@ static int fake_wdt_feed(const struct device *dev, int channel_id)
 	if (fake_wdt.setups == 0U) {
 		fake_wdt.feeds_unarmed++;
 		return -EINVAL;
+	}
+
+	if (fake_wdt.feed_error != 0) {
+		fake_wdt.failed_feeds++;
+		return fake_wdt.feed_error;
 	}
 
 	if (fake_wdt.feeds == 0U) {

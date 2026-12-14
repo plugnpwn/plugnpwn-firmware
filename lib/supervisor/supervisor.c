@@ -83,13 +83,15 @@ static bool after_power_on(const struct pnp_start_records *records)
 
 /*
  * The first row that matches gives the cause. A restart or an update resets the chip through
- * the watchdog, so their rows come before the watchdog's.
+ * the watchdog, so their rows come before the watchdog's. The watchdog's row comes before the
+ * debugger's: REASON is the fresh record of the reset that just happened, while the power
+ * manager keeps its record of a debugger's reset across a reset by the watchdog.
  */
 static const struct start_row start_table[] = {
 	{after_update, PNP_START_CAUSE_UPDATE},
 	{after_restart, PNP_START_CAUSE_RESTART},
-	{after_debug_reset, PNP_START_CAUSE_DEBUG},
 	{after_watchdog_reset, PNP_START_CAUSE_WATCHDOG},
+	{after_debug_reset, PNP_START_CAUSE_DEBUG},
 	{after_power_on, PNP_START_CAUSE_POWER},
 };
 
@@ -167,11 +169,14 @@ BUILD_ASSERT((CONFIG_PNP_SUPERVISOR_PRIORITY < 0) &&
 
 #if defined(CONFIG_SD_STACK)
 /*
- * A card call may spin for the SD host's own wait plus the SD stack's data timeout, in a
- * cooperative thread that blocks the feeder. That must stay within the three quarters of the
- * watchdog's timeout that a thread may hold the processor for. The check counts the host's wait
- * as one more data timeout, which holds while the data timeout is at least the host's wait (one
- * second on the board's SD host).
+ * The board's SD host sleeps between its polls of a busy card, but the SD stack's wait for a
+ * ready card does not yield: it lasts up to the data timeout plus the time of its polls, which
+ * its loop does not count. Two such waits can follow each other with no yield between them, the
+ * one that ends a failed write and the sync that the USB mass-storage class issues at once, in a
+ * cooperative thread that keeps the feeder from running. Twice the data timeout must therefore
+ * stay within the three quarters of the watchdog's timeout that a thread may hold the processor
+ * for. The time of the polls is the unknown part of that margin: it is to be measured on the
+ * board.
  */
 BUILD_ASSERT((8LL * CONFIG_SD_DATA_TIMEOUT) <= (3LL * CONFIG_PNP_SUPERVISOR_TIMEOUT_MS),
 	     "Twice CONFIG_SD_DATA_TIMEOUT exceeds three quarters of "
@@ -207,10 +212,13 @@ static void watchdog_arm(void)
 		return;
 	}
 
+	/*
+	 * A driver may start the watchdog before a later step of its set-up fails, so the feeder
+	 * runs on the installed timeout whatever the set-up returns.
+	 */
 	ret = wdt_setup(wdt_dev, WDT_OPT_PAUSE_HALTED_BY_DBG);
 	if (ret < 0) {
-		LOG_ERR("Watchdog not started: %d", ret);
-		return;
+		LOG_ERR("Watchdog set-up failed: %d", ret);
 	}
 
 	wdt_channel = channel;
@@ -218,6 +226,7 @@ static void watchdog_arm(void)
 
 static void supervisor_feed(void *p1, void *p2, void *p3)
 {
+	bool failure_logged = false;
 	int ret;
 
 	ARG_UNUSED(p1);
@@ -236,8 +245,10 @@ static void supervisor_feed(void *p1, void *p2, void *p3)
 		(void)k_timer_status_sync(&feed_timer);
 
 		ret = wdt_feed(wdt_dev, wdt_channel);
-		if (ret < 0) {
+		if ((ret < 0) && !failure_logged) {
+			/* Once: a watchdog that never started fails every feed. */
 			LOG_ERR("Watchdog not fed: %d", ret);
+			failure_logged = true;
 		}
 	}
 }

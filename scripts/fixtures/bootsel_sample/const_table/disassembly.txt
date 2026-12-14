@@ -1,0 +1,78 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+zephyr.elf:     file format elf32-littlearm
+
+
+Disassembly of section rom_start:
+
+Disassembly of section text:
+
+Disassembly of section .ramfunc:
+
+20000000 <rpi_pico_bootsel_sample>:
+20000000:	stmdb	sp!, {r4, r5, r6, r7, r8, r9, sl, lr}
+20000004:	mrs	r5, BASEPRI
+20000008:	movs	r3, #16
+2000000a:	msr	BASEPRI_MAX, r3
+2000000e:	movs	r2, #0
+20000010:	ldr.w	ip, [pc, #160]	@ 200000b4 <rpi_pico_bootsel_sample+0xb4>
+20000014:	mov	r0, r2
+20000016:	ldr.w	r7, [ip, #40]	@ 0x28
+2000001a:	mov	r1, r2
+2000001c:	mov	r6, r7
+2000001e:	movw	lr, #1650	@ 0x672
+20000022:	ldr.w	r8, [pc, #148]	@ 200000b8 <rpi_pico_bootsel_sample+0xb8>
+20000026:	ldr.w	r9, [pc, #148]	@ 200000bc <rpi_pico_bootsel_sample+0xbc>
+2000002a:	and.w	r3, r1, #1
+2000002e:	ldr.w	r4, [r8, #24]
+20000032:	ldr.w	r3, [r9, r3, lsl #2]
+20000036:	ands	r4, r3
+20000038:	ldr.w	r3, [ip, #40]	@ 0x28
+2000003c:	sub.w	sl, r3, r7
+20000040:	cmp.w	sl, #10
+20000044:	bhi.n	200000aa <rpi_pico_bootsel_sample+0xaa>
+20000046:	cbz	r4, 2000009e <rpi_pico_bootsel_sample+0x9e>
+20000048:	subs	r3, r3, r6
+2000004a:	cmp	r3, #1
+2000004c:	add.w	r0, r0, #1
+20000050:	bhi.n	20000058 <rpi_pico_bootsel_sample+0x58>
+20000052:	cmp.w	r0, #300	@ 0x12c
+20000056:	bne.n	200000a4 <rpi_pico_bootsel_sample+0xa4>
+20000058:	ldr	r1, [pc, #92]	@ (200000b8 <rpi_pico_bootsel_sample+0xb8>)
+2000005a:	ldr	r4, [r1, #28]
+2000005c:	bic.w	r3, r4, #49152	@ 0xc000
+20000060:	orr.w	r3, r3, #32768	@ 0x8000
+20000064:	str	r3, [r1, #28]
+20000066:	dsb	sy
+2000006a:	movw	r3, #1350	@ 0x546
+2000006e:	ldr	r0, [pc, #68]	@ (200000b4 <rpi_pico_bootsel_sample+0xb4>)
+20000070:	ldr	r6, [r0, #40]	@ 0x28
+20000072:	ldr	r1, [r0, #40]	@ 0x28
+20000074:	subs	r1, r1, r6
+20000076:	cmp	r1, #8
+20000078:	bhi.n	2000007e <rpi_pico_bootsel_sample+0x7e>
+2000007a:	subs	r3, #1
+2000007c:	bne.n	20000072 <rpi_pico_bootsel_sample+0x72>
+2000007e:	mov.w	r3, #3489660928	@ 0xd0000000
+20000082:	ldr	r0, [r3, #8]
+20000084:	ldr	r3, [pc, #48]	@ (200000b8 <rpi_pico_bootsel_sample+0xb8>)
+20000086:	str	r4, [r3, #28]
+20000088:	ldr	r3, [r3, #28]
+2000008a:	dsb	sy
+2000008e:	msr	BASEPRI, r5
+20000092:	ubfx	r0, r0, #27, #1
+20000096:	orr.w	r0, r0, r2, lsl #1
+2000009a:	ldmia.w	sp!, {r4, r5, r6, r7, r8, r9, sl, pc}
+2000009e:	mov	r0, r4
+200000a0:	mov	r6, r3
+200000a2:	movs	r2, #1
+200000a4:	adds	r1, #1
+200000a6:	cmp	r1, lr
+200000a8:	bne.n	2000002a <rpi_pico_bootsel_sample+0x2a>
+200000aa:	msr	BASEPRI, r5
+200000ae:	mvn.w	r0, #15
+200000b2:	b.n	2000009a <rpi_pico_bootsel_sample+0x9a>
+200000b4:	.word	0x400b0000
+200000b8:	.word	0x40030000
+200000bc:	.word	0x10003ec4

@@ -187,8 +187,8 @@ static void early_reset_address(const struct device *dev)
 	}
 
 	/*
-	 * -EPERM: the controller is disabled. The device is off the bus, and a
-	 * connect writes address 0 after its enable.
+	 * -EPERM: the controller is disabled, and a connect writes address 0
+	 * after its enable.
 	 */
 	ret = udc_set_address(dev, 0U);
 	if ((ret != 0) && (ret != -EPERM)) {
@@ -235,11 +235,9 @@ static bool early_apply_address(const struct device *dev)
 		return false;
 	}
 
-	if (udc_caps(dev).addr_before_status == 0U) {
-		if (udc_set_address(dev, address) != 0) {
-			(void)atomic_inc(&early.errors);
-			return false;
-		}
+	if (udc_set_address(dev, address) != 0) {
+		(void)atomic_inc(&early.errors);
+		return false;
 	}
 
 	(void)atomic_set(&early.early_address, (atomic_val_t)address);
@@ -375,8 +373,8 @@ static bool early_kept_set_address(const struct udc_data *const data, uint8_t *c
 }
 
 /*
- * A queue or a write failed: frees the buffers that the controller layer has
- * not taken and forgets the address. Called under the controller's lock.
+ * A queue failed: frees the buffers that the controller layer has not taken
+ * and forgets the address. Called under the controller's lock.
  */
 static void early_cancel_set_address(const struct device *dev)
 {
@@ -430,15 +428,6 @@ static void early_set_address(const struct device *dev, const uint8_t address)
 	k_sem_reset(&early_status_done);
 	early.setup_buf = setup_buf;
 	early.status_buf = status_buf;
-
-	/* Such a controller takes the address before the status stage, as from the stack. */
-	if (udc_caps(dev).addr_before_status != 0U) {
-		if (udc_set_address(dev, address) != 0) {
-			/* Nothing is queued yet: the request stays kept for the stack. */
-			early_cancel_set_address(dev);
-			return;
-		}
-	}
 
 	/*
 	 * A SETUP is kept, so the controller layer completes the SETUP buffer at
@@ -498,10 +487,12 @@ static void early_handover(const struct device *dev)
 }
 
 /*
- * Takes the device off the bus and forgets the kept request. Called under the
- * controller's lock, in EARLY. Returns the first error; the state becomes OFF
- * in every case, because the controller layer marks the controller disabled
- * and shut down even when its driver fails.
+ * Disables and shuts down the controller and forgets the kept request. The
+ * device leaves the bus only where the driver drops its pull-up when it
+ * disables the controller. Called under the controller's lock, in EARLY.
+ * Returns the first error; the state becomes OFF in every case, because the
+ * controller layer marks the controller disabled and shut down even when its
+ * driver fails.
  */
 static int early_release(const struct device *dev)
 {
@@ -530,7 +521,12 @@ static int early_release(const struct device *dev)
 	 * would reach a session of the stack that starts without a new connect as
 	 * soon as it queues its SETUP buffer. A SETUP that the driver's thread
 	 * passes on after this point is cached again; a later connect discards it
-	 * once the driver's thread has passed it on.
+	 * once the driver's thread has passed it on. A stack that starts without
+	 * a new connect answers it instead, which is harmless when the device has
+	 * left the bus: the host resets the new connection and sends a SETUP
+	 * before it collects any answer. The SETUP cancels the old answer, and the
+	 * reset returns the stack to its default state, also after an old Set
+	 * Address.
 	 */
 	data->setup_pending = false;
 	data->setup_valid = false;
@@ -752,10 +748,11 @@ int pnp_usb_early_connect(const struct device *dev)
 	/*
 	 * The stack learns the speed only from a reset, and a controller that
 	 * detects VBUS makes it wait for a VBUS message: the library delivers
-	 * neither.
+	 * neither. The library sets the address only after the status stage, too
+	 * late for a controller that expects it before.
 	 */
 	caps = udc_caps(dev);
-	if ((caps.hs != 0U) || (caps.can_detect_vbus != 0U)) {
+	if ((caps.hs != 0U) || (caps.can_detect_vbus != 0U) || (caps.addr_before_status != 0U)) {
 		return -ENOTSUP;
 	}
 

@@ -24,8 +24,9 @@
  * busy; a withdraw gives both back. For the firmware to use the card while the
  * host has the drive, the caller withdraws it, uses the card through the card
  * library, waits until the host has seen the medium go
- * (pnp_drive_wait_seen()) and lends it again: the host then takes the card as
- * a new medium and reads its volume afresh.
+ * (pnp_drive_wait_seen()) and lends it again. A host is then expected to take
+ * the card as a new medium and read its volume afresh; this is not yet
+ * verified on hosts.
  *
  * Rules for the caller:
  * - Withdraw the drive before the USB device whose mass-storage class uses it
@@ -141,21 +142,38 @@ int pnp_drive_lend(k_timeout_t take);
  * release return, the call ends with the drive withdrawn and the token given
  * back.
  *
- * When no lend runs in another thread, its wait is bounded by the card's own
- * limits: the host's call in flight, then the sync and the release, each
- * within the SD stack's data timeout. A withdraw that comes while a lend of
- * another thread waits for the card's token waits as long, then withdraws the
- * drive that the lend lent, or finds it withdrawn if the lend failed.
+ * When no lend runs in another thread, the call waits only for the card, in
+ * three parts, in this order. On a card of the SD stack:
+ * - the host's call in flight, if one runs: a read or a write takes up to
+ *   1 + CONFIG_SD_DATA_RETRIES tries of the SD host, each within that host's
+ *   own limits, then at most one wait of the SD stack for the card to be
+ *   ready, and after a failed write a query of the blocks written; a sync
+ *   takes one such wait;
+ * - the sync: one more such wait;
+ * - the release: one more such wait, then the SD host's power-off.
+ *
+ * A read or a write takes that time once only if its buffer meets
+ * CONFIG_SDHC_BUFFER_ALIGNMENT, as every buffer does at an alignment of 1:
+ * the SD stack moves any other buffer in pieces, through a buffer of its
+ * own, and each piece can take as long.
+ *
+ * Each wait of the SD stack for the card lasts up to CONFIG_SD_DATA_TIMEOUT,
+ * plus the time of the status queries that it makes. A withdraw that comes
+ * while a lend of another thread waits for the card's token waits as long,
+ * then withdraws the drive that the lend lent, or finds it withdrawn if the
+ * lend failed.
  *
  * A withdraw during a command of the host is accepted. The host then sees:
  * - for a READ(10), the rest of the transfer ends with GOOD status and a
  *   residue, without sense data;
- * - a WRITE(10) fails with MEDIUM ERROR;
+ * - a WRITE(10) fails with MEDIUM ERROR, and the buffers of it that reached
+ *   the card before the withdraw, the one in flight among them, stay written;
  * - a host that asked to keep the medium (PREVENT ALLOW MEDIUM REMOVAL, which
  *   the front disk does not see) may lose writes that it had cached.
  *
- * A caller that wants to avoid the first two waits with pnp_drive_wait_quiet()
- * first. Whether to take the third risk is the caller's decision.
+ * A caller that wants to avoid the first two outcomes calls
+ * pnp_drive_wait_quiet() first. Whether to take the third risk is the
+ * caller's decision.
  *
  * @retval 0 The drive is withdrawn.
  * @retval -EALREADY The drive was withdrawn already; nothing changed.
@@ -169,15 +187,30 @@ int pnp_drive_withdraw(void);
  * @brief Wait until the host has made no read or write call for a while.
  *
  * The quiet time counts from this call at the earliest and starts again at
- * the end of each read or write call of the host; a read or write in progress
- * keeps it from ending. @p quiet must be longer than the longest gap between
- * two disk calls of one command of the host: a shorter one can end inside a
- * command.
+ * the end of each read or write call of the host and at the sync call or
+ * status call that closes a write command; a read or write in progress keeps
+ * it from ending. A write command of several buffers keeps it from ending as
+ * well, from the end of its first write call that reaches the card until the
+ * host's next sync call or status call: the mass-storage class makes one
+ * write call per buffer and waits for the host between two of them, syncs
+ * after the last buffer of a write command and after a failed write, and
+ * begins every command that reaches the disk with a status call. @p limit
+ * covers a host that stops in the middle of a write command.
+ *
+ * The class makes no call at the end of a read command, so a read command of
+ * several buffers is not covered this way: @p quiet must be longer than the
+ * longest gap between two read calls of one command of the host, or the wait
+ * can end inside a READ(10).
+ *
+ * A 0 does not prove that the host has nothing left to write: what it still
+ * holds in its cache, and its commands that never reach the disk, such as
+ * START STOP UNIT and PREVENT ALLOW MEDIUM REMOVAL, are not seen here.
  *
  * @param quiet How long the host must have made no read or write call.
  * @param limit How long to wait at most.
  *
- * @retval 0 The host made no read or write call for @p quiet.
+ * @retval 0 The host made no read or write call for @p quiet, and no write
+ *         command of it is open.
  * @retval -EAGAIN @p limit passed first.
  */
 int pnp_drive_wait_quiet(k_timeout_t quiet, k_timeout_t limit);
@@ -193,8 +226,9 @@ int pnp_drive_wait_quiet(k_timeout_t quiet, k_timeout_t limit);
  * withdrawn.
  *
  * The mass-storage class reports no UNIT ATTENTION when a medium changes.
- * Called before the next lend, this wait is how the drive returns as changed:
- * a host that saw the medium go takes its return as a new medium.
+ * Called before the next lend, this wait is meant to make the drive return as
+ * changed: a host that saw the medium go is expected to take its return as a
+ * new medium, which is not yet verified on hosts.
  *
  * A host that ejected the medium itself is another case. The class answers
  * its TEST UNIT READY, READ CAPACITY, READ(10) and WRITE(10) with "no medium"

@@ -41,11 +41,14 @@ config PNP_SUPERVISOR_TIMEOUT_MS
 	help
 	  The time without a feed after which the watchdog resets the chip.
 	  With the SD stack the build refuses a timeout whose three quarters
-	  are shorter than twice CONFIG_SD_DATA_TIMEOUT: a card call may spin
-	  for the SD host's own wait plus the stack's data timeout, and it
-	  blocks the feeder meanwhile. The check counts the host's wait as one
-	  more data timeout, which holds while CONFIG_SD_DATA_TIMEOUT is at
-	  least the host's wait, one second on the board's SD host.
+	  are shorter than twice CONFIG_SD_DATA_TIMEOUT. The board's SD host
+	  sleeps between its polls of a busy card, but the SD stack's wait for
+	  a ready card does not yield, for up to CONFIG_SD_DATA_TIMEOUT plus
+	  the time of its polls, which it does not count. Two such waits can
+	  follow each other, the one that ends a failed write and the sync
+	  that the USB mass-storage class issues at once, and in a cooperative
+	  thread they keep the feeder from running. The time of the polls is
+	  the unknown part of the margin: it is to be measured on the board.
 
 config PNP_SUPERVISOR_PRIORITY
 	int "Priority of the watchdog's feeder thread"

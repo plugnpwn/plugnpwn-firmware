@@ -169,11 +169,14 @@ BUILD_ASSERT((CONFIG_PNP_SUPERVISOR_PRIORITY < 0) &&
 
 #if defined(CONFIG_SD_STACK)
 /*
- * A card call may spin for the SD host's own wait plus the SD stack's data timeout, in a
- * cooperative thread that blocks the feeder. That must stay within the three quarters of the
- * watchdog's timeout that a thread may hold the processor for. The check counts the host's wait
- * as one more data timeout, which holds while the data timeout is at least the host's wait (one
- * second on the board's SD host).
+ * The board's SD host sleeps between its polls of a busy card, but the SD stack's wait for a
+ * ready card does not yield: it lasts up to the data timeout plus the time of its polls, which
+ * its loop does not count. Two such waits can follow each other with no yield between them, the
+ * one that ends a failed write and the sync that the USB mass-storage class issues at once, in a
+ * cooperative thread that keeps the feeder from running. Twice the data timeout must therefore
+ * stay within the three quarters of the watchdog's timeout that a thread may hold the processor
+ * for. The time of the polls is the unknown part of that margin: it is to be measured on the
+ * board.
  */
 BUILD_ASSERT((8LL * CONFIG_SD_DATA_TIMEOUT) <= (3LL * CONFIG_PNP_SUPERVISOR_TIMEOUT_MS),
 	     "Twice CONFIG_SD_DATA_TIMEOUT exceeds three quarters of "

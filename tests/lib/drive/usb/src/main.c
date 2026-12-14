@@ -55,6 +55,13 @@
 BUILD_ASSERT(CMD_LEN == (2U * BUF_LEN), "a command is not two buffers of the class");
 BUILD_ASSERT((CMD_LBA + CMD_SECTORS) <= SECTOR_COUNT, "a command goes past the disk");
 
+/* The write that a withdraw cuts: 24 sectors from sector 8, three buffers of the class. */
+#define CUT_SECTORS 24U
+#define CUT_LEN     (CUT_SECTORS * SECTOR_SIZE)
+
+BUILD_ASSERT(CUT_LEN == (3U * BUF_LEN), "the cut write is not three buffers of the class");
+BUILD_ASSERT((CMD_LBA + CUT_SECTORS) <= SECTOR_COUNT, "the cut write goes past the disk");
+
 /* The drive alone in its set: interface 0, on bulk IN 0x81 and bulk OUT 0x01. */
 #define DRIVE_EP_IN  0x81U
 #define DRIVE_EP_OUT 0x01U
@@ -140,7 +147,7 @@ static K_SEM_DEFINE(call_held, 0, 1);
 static K_SEM_DEFINE(call_release, 0, 1);
 
 /* The data stage of the host's commands. */
-static uint8_t host_data[CMD_LEN];
+static uint8_t host_data[CUT_LEN];
 
 /* The drive's one logical unit; its tag runs on from command to command. */
 static struct bot_lun drive_lun = {
@@ -730,7 +737,9 @@ ZTEST(drive_usb, test_08_withdraw_during_write)
 	uint8_t cb[BOT_CB_MAX];
 	uint32_t stalls;
 	size_t first;
+	size_t rest;
 	size_t cb_len;
+	int err;
 
 	disk_fill(0x88U);
 	lend();
@@ -739,14 +748,14 @@ ZTEST(drive_usb, test_08_withdraw_during_write)
 	reset_counts();
 
 	/* The new data: the complement of what the command's sectors hold. */
-	for (size_t i = 0U; i < CMD_LEN; i++) {
+	for (size_t i = 0U; i < CUT_LEN; i++) {
 		host_data[i] = (uint8_t)~disk_image[CMD_OFFSET + i];
 	}
 
-	/* The disk call of the command's first buffer waits in the test disk. */
+	/* A write of three buffers; the disk call of its first buffer waits in the test disk. */
 	disk_state.hold_write = true;
-	cb_len = bot_cb_write(cb, CMD_LBA, CMD_SECTORS);
-	zassert_ok(bot_send_cbw(&drive_lun, cb, cb_len, BOT_DIR_OUT, CMD_LEN));
+	cb_len = bot_cb_write(cb, CMD_LBA, CUT_SECTORS);
+	zassert_ok(bot_send_cbw(&drive_lun, cb, cb_len, BOT_DIR_OUT, CUT_LEN));
 	zassert_ok(bot_data_out(&drive_lun, host_data, BUF_LEN, &first));
 	zassert_ok(k_sem_take(&call_held, K_MSEC(LONG_MS)), "the class did not write the card");
 
@@ -759,26 +768,36 @@ ZTEST(drive_usb, test_08_withdraw_during_write)
 	zassert_ok(pnp_drive_withdraw());
 	zassert_true(lent_at_release, "the withdraw did not wait for the call of the card");
 
-	/* The host sends the second buffer, then reads the command's status. */
+	/*
+	 * The host sends the rest of the data. A halt of the bulk OUT pipe ends the
+	 * data stage: the host clears it, as the transport prescribes, and reads the
+	 * command's status.
+	 */
 	stalls = host_stalls();
-	zassert_ok(bot_data_out(&drive_lun, &host_data[BUF_LEN], CMD_LEN - BUF_LEN, &res.moved));
-	res.moved += first;
+	err = bot_data_out(&drive_lun, &host_data[BUF_LEN], CUT_LEN - BUF_LEN, &rest);
+	res.moved = first + rest;
+	res.stalled = err == -EPIPE;
+	if (res.stalled) {
+		zassert_ok(drive_lun.pipes->clear_halt(drive_lun.ep_out));
+	}
 	zassert_ok(bot_receive_csw(&drive_lun, &res), "WRITE (10): no valid status");
-	res.stalled = host_stalls() != stalls;
 	TC_PRINT("withdrawn during WRITE (10): %zu of %u bytes, status %u, residue %u, %s\n",
-		 res.moved, CMD_LEN, res.status, (unsigned int)res.residue,
-		 res.stalled ? "stall before the status" : "no stall");
+		 res.moved, CUT_LEN, res.status, (unsigned int)res.residue,
+		 res.stalled ? "bulk OUT halted" : "no halt");
 
 	/*
 	 * The second buffer's write found the drive withdrawn: the front disk
-	 * refused it, and the sync that the class makes after the command's last
-	 * buffer as well. The command fails with that buffer as its residue. The
-	 * host sent all the data that it announced, so no pipe is halted.
+	 * refused it, and the sync that the class makes after a failed write as
+	 * well. The class takes no more data: it halts the bulk OUT pipe before the
+	 * third buffer, and the command fails with the second and the third as its
+	 * residue.
 	 */
-	zassert_equal(res.moved, CMD_LEN, "%zu bytes", res.moved);
+	zassert_true((err == 0) || res.stalled, "data stage: %d", err);
+	zassert_equal(res.moved, 2U * BUF_LEN, "%zu bytes", res.moved);
 	zassert_equal(res.status, BOT_STATUS_FAILED, "status %u", res.status);
-	zassert_equal(res.residue, CMD_LEN - BUF_LEN, "residue %u", (unsigned int)res.residue);
-	zassert_false(res.stalled, "a pipe was halted before the status");
+	zassert_equal(res.residue, CUT_LEN - BUF_LEN, "residue %u", (unsigned int)res.residue);
+	zassert_true(res.stalled, "the bulk OUT pipe was not halted");
+	zassert_equal(host_stalls() - stalls, 1U, "%u stalls", host_stalls() - stalls);
 
 	/* With the sense of a failed write. */
 	check_sense(SENSE_MEDIUM_ERROR, ASC_WRITE_ERROR, 0x00U);
@@ -789,7 +808,10 @@ ZTEST(drive_usb, test_08_withdraw_during_write)
 	zassert_equal(calls(OP_SYNC), 1U, "%u syncs", calls(OP_SYNC));
 	zassert_equal(calls(OP_DEINIT), 1U, "%u releases", calls(OP_DEINIT));
 
-	/* The first buffer's sectors hold the new data, the rest of the command's the old. */
+	/*
+	 * The first buffer stays written, and the second, which the front disk refused, left
+	 * its sectors as they were. The third never left the host.
+	 */
 	zassert_mem_equal(&disk_image[CMD_OFFSET], host_data, BUF_LEN);
 	for (size_t i = BUF_LEN; i < CMD_LEN; i++) {
 		/* The old data is the complement of the new. */

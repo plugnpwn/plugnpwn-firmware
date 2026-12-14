@@ -1998,6 +1998,480 @@ static bool vm_check_storage_idle(char message[VM_CHECK_MESSAGE_SIZE])
 			       "the wait for an inactive drive waits while the drive is idle");
 }
 
+/* What the port below saw of the button handler, and where it asks for the handler. */
+struct vm_check_asker {
+	struct pnp_vm *vm;
+	/*
+	 * Where the port asks: in the first report that presses a key, in every
+	 * call of wait, in the trace of the instruction at the unit given.
+	 */
+	bool in_report;
+	bool in_wait;
+	bool in_instruction;
+	uint32_t instruction_at;
+	/* The number of requests, and the answer to the last one. */
+	uint32_t asked;
+	bool answer;
+	/* The trace calls of the handler: entries and closes, and the unit of the last of each. */
+	uint32_t entries;
+	uint32_t closes;
+	uint32_t entry_at;
+	uint32_t close_at;
+	/* A trace call of the handler had a value other than 1 and 0. */
+	bool strayed;
+};
+
+static void vm_check_ask(struct vm_check_asker *asker)
+{
+	asker->asked++;
+	asker->answer = pnp_vm_request_handler(asker->vm);
+}
+
+static void vm_check_asker_report(void *ctx, const uint8_t report[PNP_VM_REPORT_SIZE])
+{
+	struct vm_check_asker *asker = ctx;
+
+	/* The third byte of a report is its first key. */
+	if (asker->in_report && asker->asked == 0U && report[2] != 0U) {
+		vm_check_ask(asker);
+	}
+}
+
+static void vm_check_asker_trace(void *ctx, enum pnp_vm_trace what, uint32_t at, uint32_t value)
+{
+	struct vm_check_asker *asker = ctx;
+
+	if (what == PNP_VM_TRACE_INSTRUCTION && asker->in_instruction &&
+	    at == asker->instruction_at) {
+		vm_check_ask(asker);
+	}
+
+	if (what != PNP_VM_TRACE_HANDLER) {
+		return;
+	}
+
+	if (value == 1U) {
+		asker->entries++;
+		asker->entry_at = at;
+	} else if (value == 0U) {
+		asker->closes++;
+		asker->close_at = at;
+	} else {
+		asker->strayed = true;
+	}
+}
+
+static void vm_check_asker_wait(void *ctx, uint32_t events)
+{
+	struct vm_check_asker *asker = ctx;
+
+	(void)events;
+	if (asker->in_wait) {
+		vm_check_ask(asker);
+	}
+}
+
+static const struct pnp_vm_port vm_check_asking_port = {
+	.report = vm_check_asker_report,
+	.trace = vm_check_asker_trace,
+	.wait = vm_check_asker_wait,
+};
+
+/* Steps a machine until its payload, or its handler, is over; a few steps are enough. */
+static bool vm_check_to_end(struct pnp_vm *vm, int64_t *now)
+{
+	for (int step = 0; step < 20; step++) {
+		enum pnp_vm_status status = pnp_vm_step(vm, *now);
+
+		if (status == PNP_VM_DONE) {
+			return true;
+		}
+
+		if (status == PNP_VM_WAITING) {
+			*now = pnp_vm_deadline(vm);
+		}
+	}
+
+	return false;
+}
+
+/*
+ * A request for the handler is dropped for a NULL machine, for a machine
+ * without a payload and before the definition of the handler has run.
+ * pnp_vm_init() forgets the handler, and a request that waits for its entry.
+ */
+static bool vm_check_requests(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_asker asker = {.vm = vm};
+	/* The definition of a handler that types a key, then a keystroke. */
+	uint8_t image[12] = {0xEA, 0xEE, 0x00, 0x01, 0x05, 0x00,
+			     0xEB, 0xF4, 0x00, 0x01, 0x04, 0x00};
+
+	return vm_check_expect(message, !pnp_vm_request_handler(NULL),
+			       "a NULL machine takes a request for the handler") &&
+	       vm_check_expect(message,
+			       pnp_vm_init(vm, &vm_check_asking_port, &asker, image, 3U) ==
+					       -EINVAL &&
+				       !pnp_vm_request_handler(vm),
+			       "a machine without a payload takes a request for the handler") &&
+	       vm_check_expect(
+		       message,
+		       pnp_vm_init(vm, &vm_check_asking_port, &asker, image, sizeof(image)) == 0 &&
+			       !pnp_vm_request_handler(vm),
+		       "a request for the handler is taken before its definition runs") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 0) == PNP_VM_RUNNING && pnp_vm_request_handler(vm),
+			       "a request for the handler is dropped after its definition ran") &&
+	       vm_check_expect(
+		       message,
+		       pnp_vm_init(vm, &vm_check_asking_port, &asker, image, sizeof(image)) == 0 &&
+			       !pnp_vm_request_handler(vm),
+		       "pnp_vm_init() keeps the handler of the payload before") &&
+	       vm_check_expect(message, pnp_vm_step(vm, 0) == PNP_VM_RUNNING && asker.entries == 0U,
+			       "pnp_vm_init() keeps a request for the handler");
+}
+
+/*
+ * A request from inside the report of a press is taken: the step after lets
+ * the key go, and the handler starts at the step after that.
+ */
+static bool vm_check_request_in_report(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_asker asker = {.vm = vm, .in_report = true};
+	/* The definition of a handler that types a key, then a keystroke. */
+	uint8_t image[12] = {0xEA, 0xEE, 0x00, 0x01, 0x05, 0x00,
+			     0xEB, 0xF4, 0x00, 0x01, 0x04, 0x00};
+
+	return vm_check_expect(
+		       message,
+		       pnp_vm_init(vm, &vm_check_asking_port, &asker, image, sizeof(image)) == 0,
+		       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 0) == PNP_VM_RUNNING &&
+				       pnp_vm_step(vm, 0) == PNP_VM_WAITING && asker.asked == 1U &&
+				       asker.answer,
+			       "a request from inside the report of a press is dropped") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, PNP_VM_KEY_DOWN_MS) == PNP_VM_RUNNING &&
+				       asker.entries == 0U,
+			       "the handler starts before the key of a keystroke goes up") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, PNP_VM_KEY_DOWN_MS) == PNP_VM_WAITING &&
+				       asker.entries == 1U && asker.entry_at == 2U,
+			       "the handler does not start at the step after the release");
+}
+
+/*
+ * A request from inside the call of wait is dropped for a wait for the
+ * button. For another wait it is taken: the step still says that the machine
+ * is blocked, and the next step enters the handler.
+ */
+static bool vm_check_request_in_wait(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_asker button = {.vm = vm, .in_wait = true};
+	struct vm_check_asker caps = {.vm = vm, .in_wait = true};
+	/* The definition of a handler that types a key, then a wait for the button. */
+	uint8_t image[12] = {0xEA, 0xEE, 0x00, 0x01, 0x05, 0x00,
+			     0xEB, 0xF4, 0x00, 0x01, 0xEA, 0xEA};
+
+	if (!(vm_check_expect(
+		      message,
+		      pnp_vm_init(vm, &vm_check_asking_port, &button, image, sizeof(image)) == 0,
+		      "pnp_vm_init() refuses a good image") &&
+	      vm_check_expect(message,
+			      pnp_vm_step(vm, 0) == PNP_VM_RUNNING &&
+				      pnp_vm_step(vm, 0) == PNP_VM_BLOCKED && button.asked == 1U &&
+				      !button.answer,
+			      "a request from inside the call of a wait for the button is taken") &&
+	      vm_check_expect(message, pnp_vm_step(vm, 0) == PNP_VM_BLOCKED && button.entries == 0U,
+			      "the handler interrupts a wait for the button"))) {
+		return false;
+	}
+
+	/* The same payload with a wait for Caps Lock on. */
+	image[10] = 0x01;
+
+	return vm_check_expect(
+		       message,
+		       pnp_vm_init(vm, &vm_check_asking_port, &caps, image, sizeof(image)) == 0,
+		       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(
+		       message,
+		       pnp_vm_step(vm, 0) == PNP_VM_RUNNING &&
+			       pnp_vm_step(vm, 0) == PNP_VM_BLOCKED && caps.asked == 1U &&
+			       caps.answer && pnp_vm_blocked_on(vm) == (1U << PNP_VM_EVENT_CAPS_ON),
+		       "a step whose call of wait took a request does not return blocked") &&
+	       vm_check_expect(
+		       message,
+		       pnp_vm_step(vm, 0) == PNP_VM_WAITING && caps.entries == 1U &&
+			       caps.entry_at == 2U && pnp_vm_blocked_on(vm) == 0U,
+		       "the step after a request from inside wait does not enter the handler");
+}
+
+/*
+ * A request from inside the trace of an instruction comes before the
+ * instruction. Before a wait for the button it is carried out after that
+ * wait: the handler starts at the step after the press. Before a call that
+ * ends the payload with a fault it is never carried out. Before a restart
+ * it is carried out at the first step of the payload that starts over.
+ */
+static bool vm_check_request_in_trace(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_asker button = {.vm = vm, .in_instruction = true, .instruction_at = 5U};
+	struct vm_check_asker fault = {.vm = vm, .in_instruction = true, .instruction_at = 5U};
+	struct vm_check_asker restart = {.vm = vm, .in_instruction = true, .instruction_at = 5U};
+	/* The definition of a handler that types a key, a wait for the button, a keystroke. */
+	uint8_t image[14] = {0xEA, 0xEE, 0x00, 0x01, 0x05, 0x00, 0xEB,
+			     0xF4, 0x00, 0x01, 0xEA, 0xEA, 0x04, 0x00};
+
+	if (!(vm_check_expect(
+		      message,
+		      pnp_vm_init(vm, &vm_check_asking_port, &button, image, sizeof(image)) == 0,
+		      "pnp_vm_init() refuses a good image") &&
+	      vm_check_expect(
+		      message,
+		      pnp_vm_step(vm, 0) == PNP_VM_RUNNING &&
+			      pnp_vm_step(vm, 0) == PNP_VM_BLOCKED && button.asked == 1U &&
+			      button.answer,
+		      "a request from inside the trace of a wait for the button is dropped") &&
+	      vm_check_expect(message, pnp_vm_step(vm, 0) == PNP_VM_BLOCKED && button.entries == 0U,
+			      "the handler interrupts a wait for the button") &&
+	      vm_check_expect(message,
+			      pnp_vm_event(vm, PNP_VM_EVENT_BUTTON) &&
+				      pnp_vm_step(vm, 0) == PNP_VM_WAITING &&
+				      button.entries == 1U && button.entry_at == 2U,
+			      "the handler does not start after the wait for the button"))) {
+		return false;
+	}
+
+	/* The same payload with a call beyond the image in place of the wait. */
+	image[10] = 0xF7;
+	image[11] = 0xF7;
+	image[12] = 0xFF;
+	image[13] = 0xFF;
+
+	if (!(vm_check_expect(
+		      message,
+		      pnp_vm_init(vm, &vm_check_asking_port, &fault, image, sizeof(image)) == 0,
+		      "pnp_vm_init() refuses a good image") &&
+	      vm_check_expect(message,
+			      pnp_vm_step(vm, 0) == PNP_VM_RUNNING &&
+				      pnp_vm_step(vm, 0) == PNP_VM_DONE &&
+				      pnp_vm_fault(vm) == PNP_VM_FAULT_TARGET &&
+				      fault.asked == 1U && fault.answer,
+			      "a request from inside the trace of a call is dropped, or the call "
+			      "does not end the payload as a bad target") &&
+	      vm_check_expect(message,
+			      pnp_vm_step(vm, 0) == PNP_VM_DONE && fault.entries == 0U &&
+				      !pnp_vm_request_handler(vm),
+			      "the handler runs after a fault"))) {
+		return false;
+	}
+
+	/* The same payload with a restart in place of the call, and the keystroke after it. */
+	image[10] = 0xEA;
+	image[11] = 0xF1;
+	image[12] = 0x04;
+	image[13] = 0x00;
+
+	return vm_check_expect(
+		       message,
+		       pnp_vm_init(vm, &vm_check_asking_port, &restart, image, sizeof(image)) == 0,
+		       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 0) == PNP_VM_RUNNING &&
+				       pnp_vm_step(vm, 0) == PNP_VM_RESTART &&
+				       restart.asked == 1U && restart.answer &&
+				       restart.entries == 0U,
+			       "a request from inside the trace of a restart is dropped, or the "
+			       "restart does not start the payload over") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 0) == PNP_VM_WAITING && restart.entries == 1U &&
+				       restart.entry_at == 2U,
+			       "the handler does not start at the first step after the restart");
+}
+
+/*
+ * The handler's calls count together with the frames of the payload: a call
+ * of the handler with every frame in use ends the payload and lets every key
+ * go.
+ */
+static bool vm_check_handler_depth(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_counter counter = {0};
+	/*
+	 * The definition of a handler that calls unit 8, a hold of a key, and at
+	 * unit 8 a call of that unit itself.
+	 */
+	uint8_t image[20] = {0xEA, 0xEE, 0x00, 0x01, 0xF7, 0xF7, 0x08, 0x00, 0xEB, 0xF4,
+			     0x00, 0x01, 0xFF, 0xF8, 0x04, 0x00, 0xF7, 0xF7, 0x08, 0x00};
+
+	if (!(vm_check_expect(
+		      message,
+		      pnp_vm_init(vm, &vm_check_counting_port, &counter, image, sizeof(image)) == 0,
+		      "pnp_vm_init() refuses a good image") &&
+	      vm_check_expect(message,
+			      pnp_vm_step(vm, 0) == PNP_VM_RUNNING &&
+				      pnp_vm_step(vm, 0) == PNP_VM_RUNNING && counter.reports == 1U,
+			      "a hold does not send its report"))) {
+		return false;
+	}
+
+	for (int call = 0; call < PNP_VM_CALL_DEPTH; call++) {
+		if (!vm_check_expect(message, pnp_vm_step(vm, 0) == PNP_VM_RUNNING,
+				     "a call that has a frame does not run")) {
+			return false;
+		}
+	}
+
+	return vm_check_expect(message, pnp_vm_request_handler(vm),
+			       "a payload that uses every frame drops a request for the handler") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 0) == PNP_VM_DONE &&
+				       pnp_vm_fault(vm) == PNP_VM_FAULT_STACK,
+			       "a call of the handler without a frame does not end the payload") &&
+	       vm_check_expect(message, counter.reports == 2U,
+			       "a call of the handler without a frame does not let the keys go");
+}
+
+/*
+ * The handler is traced once at each entry and once at the close that ends
+ * it. A handler that a stop ends is not traced at its end.
+ */
+static bool vm_check_handler_traced(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_asker asker = {.vm = vm};
+	/* The definition of a handler that types a key; the payload ends after it. */
+	uint8_t image[10] = {0xEA, 0xEE, 0x00, 0x01, 0x05, 0x00, 0xEB, 0xF4, 0x00, 0x01};
+	int64_t now = 0;
+
+	if (!vm_check_expect(message,
+			     pnp_vm_init(vm, &vm_check_asking_port, &asker, image, sizeof(image)) ==
+					     0 &&
+				     vm_check_to_end(vm, &now) && asker.entries == 0U,
+			     "a payload that defines a handler does not end, or enters it")) {
+		return false;
+	}
+
+	for (uint32_t run = 1U; run <= 2U; run++) {
+		if (!vm_check_expect(message,
+				     pnp_vm_request_handler(vm) && vm_check_to_end(vm, &now) &&
+					     asker.entries == run && asker.closes == run &&
+					     asker.entry_at == 2U && asker.close_at == 3U &&
+					     !asker.strayed,
+				     "the handler is not traced once at its entry and once at its "
+				     "close")) {
+			return false;
+		}
+	}
+
+	/* A stop as the handler's first instruction. */
+	image[4] = 0xEB;
+	image[5] = 0xF1;
+
+	return vm_check_expect(
+		       message,
+		       pnp_vm_init(vm, &vm_check_asking_port, &asker, image, sizeof(image)) == 0 &&
+			       vm_check_to_end(vm, &now) && pnp_vm_request_handler(vm) &&
+			       pnp_vm_step(vm, now) == PNP_VM_DONE &&
+			       pnp_vm_fault(vm) == PNP_VM_FAULT_NONE,
+		       "a stop in the handler does not end the payload") &&
+	       vm_check_expect(message, asker.entries == 3U && asker.closes == 2U && !asker.strayed,
+			       "a handler that a stop ends is traced at its end");
+}
+
+/*
+ * While the handler runs, an event of the wait that it interrupted ends that
+ * wait once, and the payload goes on after it when the handler ends.
+ * pnp_vm_blocked_on() gives the events of the wait that holds now: none while
+ * the handler is in a delay.
+ */
+static bool vm_check_handler_marks(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_asker asker = {.vm = vm};
+	/*
+	 * The definition of a handler with a delay of 20 ms, a wait for Caps Lock
+	 * on, a keystroke.
+	 */
+	uint8_t image[14] = {0xEA, 0xEE, 0x00, 0x01, 0x00, 0x14, 0xEB,
+			     0xF4, 0x00, 0x01, 0x01, 0xEA, 0x04, 0x00};
+
+	return vm_check_expect(
+		       message,
+		       pnp_vm_init(vm, &vm_check_asking_port, &asker, image, sizeof(image)) == 0,
+		       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(
+		       message,
+		       pnp_vm_step(vm, 0) == PNP_VM_RUNNING &&
+			       pnp_vm_step(vm, 0) == PNP_VM_BLOCKED && pnp_vm_request_handler(vm) &&
+			       pnp_vm_step(vm, 0) == PNP_VM_WAITING && pnp_vm_blocked_on(vm) == 0U,
+		       "a handler in a delay leaves the machine blocked") &&
+	       vm_check_expect(
+		       message,
+		       !pnp_vm_event(vm, PNP_VM_EVENT_CAPS_OFF) &&
+			       pnp_vm_event(vm, PNP_VM_EVENT_CAPS_ON) &&
+			       !pnp_vm_event(vm, PNP_VM_EVENT_CAPS_ON),
+		       "an event does not end the wait that the handler interrupted once") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 20) == PNP_VM_RUNNING &&
+				       pnp_vm_step(vm, 20) == PNP_VM_WAITING,
+			       "the payload does not go on after a wait that ended in the handler");
+}
+
+/*
+ * A stop or a restart in the handler drops the wait that the handler
+ * interrupted: an event of that wait ends nothing after it.
+ */
+static bool vm_check_handler_drops(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_asker asker = {.vm = vm};
+	/* The definition of a handler that stops, a wait for Caps Lock on, a keystroke. */
+	uint8_t image[14] = {0xEA, 0xEE, 0x00, 0x01, 0xEB, 0xF1, 0xEB,
+			     0xF4, 0x00, 0x01, 0x01, 0xEA, 0x04, 0x00};
+
+	if (!(vm_check_expect(
+		      message,
+		      pnp_vm_init(vm, &vm_check_asking_port, &asker, image, sizeof(image)) == 0,
+		      "pnp_vm_init() refuses a good image") &&
+	      vm_check_expect(message,
+			      pnp_vm_step(vm, 0) == PNP_VM_RUNNING &&
+				      pnp_vm_step(vm, 0) == PNP_VM_BLOCKED &&
+				      pnp_vm_request_handler(vm) &&
+				      pnp_vm_step(vm, 0) == PNP_VM_DONE &&
+				      pnp_vm_fault(vm) == PNP_VM_FAULT_NONE,
+			      "a stop in the handler does not end the payload") &&
+	      vm_check_expect(
+		      message, !pnp_vm_event(vm, PNP_VM_EVENT_CAPS_ON),
+		      "a stop in the handler keeps the wait that the handler interrupted"))) {
+		return false;
+	}
+
+	/* The same payload with a restart in place of the stop. */
+	image[4] = 0xEA;
+
+	return vm_check_expect(
+		       message,
+		       pnp_vm_init(vm, &vm_check_asking_port, &asker, image, sizeof(image)) == 0,
+		       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 0) == PNP_VM_RUNNING &&
+				       pnp_vm_step(vm, 0) == PNP_VM_BLOCKED &&
+				       pnp_vm_request_handler(vm) &&
+				       pnp_vm_step(vm, 0) == PNP_VM_RESTART,
+			       "a restart in the handler does not restart the payload") &&
+	       vm_check_expect(
+		       message, !pnp_vm_event(vm, PNP_VM_EVENT_CAPS_ON),
+		       "a restart in the handler keeps the wait that the handler interrupted");
+}
+
 bool vm_check_interface(char message[VM_CHECK_MESSAGE_SIZE])
 {
 	message[0] = '\0';
@@ -2008,5 +2482,9 @@ bool vm_check_interface(char message[VM_CHECK_MESSAGE_SIZE])
 	       vm_check_depth(message) && vm_check_traced(message) && vm_check_alone(message) &&
 	       vm_check_mode_kept(message) && vm_check_events(message) &&
 	       vm_check_wait_unsupported(message) && vm_check_wait_inside(message) &&
-	       vm_check_wait_init(message) && vm_check_storage_idle(message);
+	       vm_check_wait_init(message) && vm_check_storage_idle(message) &&
+	       vm_check_requests(message) && vm_check_request_in_report(message) &&
+	       vm_check_request_in_wait(message) && vm_check_request_in_trace(message) &&
+	       vm_check_handler_depth(message) && vm_check_handler_traced(message) &&
+	       vm_check_handler_marks(message) && vm_check_handler_drops(message);
 }

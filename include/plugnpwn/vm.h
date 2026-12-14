@@ -10,8 +10,8 @@
  * The machine runs one PnP Script image. It is plain C: it allocates nothing,
  * keeps no global state, never waits and never reads a clock. The caller owns
  * the image and the machine's state, gives the time to every step, delivers
- * the events that end a wait of the payload and carries out the effects
- * through a table of functions, the port.
+ * the events that end a wait of the payload, asks for the payload's button
+ * handler and carries out the effects through a table of functions, the port.
  *
  * The values of a payload are 16-bit numbers without a sign, from 0 to
  * 65,535: in its registers, in the reserved variables, in what it exfiltrates
@@ -111,8 +111,10 @@ enum pnp_vm_status {
 	 * The payload waits for an event: the machine is blocked until
 	 * pnp_vm_event() delivers one of those that pnp_vm_blocked_on() gives.
 	 * A step returns this exactly when the machine is blocked as the step
-	 * returns, and a step while it is blocked changes nothing. The wait has
-	 * no time-out, and pnp_vm_deadline() has no meaning while it lasts.
+	 * returns, and a step while it is blocked changes nothing, unless a
+	 * request for the button handler waits: see pnp_vm_request_handler().
+	 * The wait has no time-out, and pnp_vm_deadline() has no meaning while
+	 * it lasts.
 	 */
 	PNP_VM_BLOCKED,
 	/**
@@ -121,7 +123,11 @@ enum pnp_vm_status {
 	 * as before the first step. Then call pnp_vm_step() again.
 	 */
 	PNP_VM_RESTART,
-	/** The payload has ended. Further steps do nothing. */
+	/**
+	 * The payload has ended. Further steps do nothing, until
+	 * pnp_vm_request_handler() takes a request: the steps after it run the
+	 * payload's button handler.
+	 */
 	PNP_VM_DONE,
 };
 
@@ -249,7 +255,8 @@ enum pnp_vm_trace {
 	PNP_VM_TRACE_INSTRUCTION,
 	/**
 	 * A delay starts: @p at is the unit of its instruction, @p value its
-	 * length in milliseconds.
+	 * length in milliseconds. A delay that the button handler interrupts is
+	 * not traced again when it goes on.
 	 */
 	PNP_VM_TRACE_DELAY,
 	/**
@@ -257,6 +264,14 @@ enum pnp_vm_trace {
 	 * usage, with the modifiers in the high byte.
 	 */
 	PNP_VM_TRACE_STROKE,
+	/**
+	 * The button handler starts or ends. At its entry @p at is the first
+	 * unit of its body and @p value 1; at the close that ends it, @p at is
+	 * the unit of the close and @p value 0. A handler that a stop, a
+	 * restart, a fault or the end of the image ends is not traced at its
+	 * end.
+	 */
+	PNP_VM_TRACE_HANDLER,
 };
 
 /**
@@ -270,10 +285,10 @@ enum pnp_vm_trace {
  *
  * The machine calls these functions only from inside pnp_vm_step(). A
  * function of the port must not call pnp_vm_init() or pnp_vm_step() on the
- * machine that called it; it may call pnp_vm_event() and
- * pnp_vm_blocked_on(). A pointer that a function receives is valid only
- * during the call: a caller that needs the report or the statement later
- * copies it.
+ * machine that called it; it may call pnp_vm_event(),
+ * pnp_vm_request_handler() and pnp_vm_blocked_on(). A pointer that a function
+ * receives is valid only during the call: a caller that needs the report or
+ * the statement later copies it.
  */
 struct pnp_vm_port {
 	/**
@@ -386,6 +401,27 @@ struct pnp_vm {
 	struct pnp_vm_frame frames[PNP_VM_CALL_DEPTH];
 	/* The values of the reserved variables. */
 	uint16_t reserved[PNP_VM_RESERVED_COUNT];
+	/* A definition registered the button handler: the first unit of its body, and its id. */
+	bool has_handler;
+	uint32_t handler;
+	uint16_t handler_id;
+	/* A request for the handler waits for the step that enters it. */
+	bool requested;
+	/* The handler runs. The members below hold what it interrupted. */
+	bool handling;
+	/* The id of the running handler: its close with this id ends it. */
+	uint16_t saved_id;
+	/* The depth of the call stack at the entry: the handler's calls stay above it. */
+	uint16_t saved_depth;
+	/* The state, the next instruction and the modifier flag at the entry. */
+	uint8_t saved_state;
+	bool saved_flag;
+	uint32_t saved_pc;
+	/* The time that an interrupted delay has left. */
+	int64_t saved_left;
+	/* The events of an interrupted wait, and whether one of them came since. */
+	uint32_t saved_events;
+	bool saved_over;
 	/** @endcond */
 };
 
@@ -417,8 +453,10 @@ int pnp_vm_init(struct pnp_vm *vm, const struct pnp_vm_port *port, void *ctx, ui
  *
  * One step executes one instruction, or one half of a keystroke. A step
  * before the end of a wait changes nothing, and so does a step while the
- * machine waits for an event. A late step counts from its own time: the
- * machine does not catch up.
+ * machine waits for an event, unless a request for the button handler
+ * waits: that step enters the handler, as pnp_vm_request_handler()
+ * describes, and executes the handler's first instruction. A late step
+ * counts from its own time: the machine does not catch up.
  *
  * A step sends at most two keyboard reports, one after the other. An
  * instruction that presses a key together with modifiers that are not held
@@ -462,20 +500,29 @@ int64_t pnp_vm_deadline(const struct pnp_vm *vm);
  *
  * Call it from the thread that steps the machine: between two steps, or from
  * inside a call of the port. When the machine is blocked on a wait that
- * @p event ends, the wait is over, and the next step executes the
- * instruction after it. In every other case the call changes nothing: an
- * event is never kept for a later wait, so only an event that is delivered
- * after a wait began ends it. Inside a call of the port other than wait the
- * machine is in the middle of an instruction, and so not blocked.
+ * @p event ends, the wait is over, and the payload goes on after it, after
+ * the button handler when a request for it waits. In every other case the
+ * call changes nothing: an event is never kept for a later wait, so only an
+ * event that is delivered after a wait began ends it. Inside a call of the
+ * port other than wait the machine is in the middle of an instruction, and so
+ * not blocked.
+ *
+ * The one other case: while the button handler runs, the wait of the payload
+ * that it interrupted is kept, and an event that ends that wait marks it as
+ * over, from inside any call of the port as well. The payload goes on after
+ * the wait once the handler has ended. The same event can end a wait of the
+ * handler and the kept wait of the payload.
  *
  * @param vm The machine; may be NULL.
  * @param event The event.
  *
- * @retval true The event ended the wait that blocked the machine.
- * @retval false It did not: the machine is not blocked, its wait does not
- *               end at @p event, @p vm is NULL or @p event is not one of
- *               enum pnp_vm_event. A machine that has ended, or that holds
- *               no payload, is not blocked.
+ * @retval true The event ended the wait that blocked the machine, or the
+ *              wait that the handler interrupted.
+ * @retval false It did not: neither the wait that blocks the machine nor a
+ *               wait that the handler interrupted and that is not over
+ *               ends at @p event, or @p vm is NULL, or @p event is not one
+ *               of enum pnp_vm_event. A machine that has ended, or that
+ *               holds no payload, is not blocked.
  */
 bool pnp_vm_event(struct pnp_vm *vm, enum pnp_vm_event event);
 
@@ -491,6 +538,55 @@ bool pnp_vm_event(struct pnp_vm *vm, enum pnp_vm_event event);
  *         wait; 0 when the machine is not blocked or @p vm is NULL.
  */
 uint32_t pnp_vm_blocked_on(const struct pnp_vm *vm);
+
+/**
+ * @brief Ask for the payload's button handler.
+ *
+ * Call it from the thread that steps the machine: between two steps, or from
+ * inside a call of the port. Requests are not queued: while one waits for its
+ * entry or the handler runs, another is dropped. The handler is the one whose
+ * definition the payload executed last.
+ *
+ * The handler is entered at the start of the first step at which the machine
+ * is ready for the next instruction (also while that instruction waits for the
+ * gap before a press, and when no instruction is left), in a delay, blocked on
+ * a wait that does not end at #PNP_VM_EVENT_BUTTON, or ended without a fault.
+ * While a keystroke is down, the step lets the key go and the next step
+ * enters. The entry saves what the handler interrupts: the next instruction,
+ * the modifier flag, the depth of the call stack, and the time left of a delay
+ * or the events of a wait. It clears the modifier flag, and the same step
+ * executes the handler's first instruction. The gap before a press, the hold
+ * table and every variable stay as the payload left them.
+ *
+ * The handler's calls stay above the frames of the payload: a return or a
+ * function's close that would end a call of the payload is passed over. The
+ * handler's close ends the handler wherever it is executed, inside a function
+ * that the handler called as well; the call stack falls back to its depth at
+ * the entry, and the machine returns to what the handler interrupted. The step
+ * that executes the close returns #PNP_VM_RUNNING to go on, #PNP_VM_WAITING
+ * for the rest of a delay, #PNP_VM_BLOCKED for a wait that is not over yet,
+ * without a new call of the port's wait, or #PNP_VM_DONE for a payload that
+ * had ended. A stop, a restart, a fault or the end of the image inside the
+ * handler ends or restarts the payload as anywhere else, and the handler with
+ * it.
+ *
+ * While the handler of a payload that has ended runs, its steps return
+ * #PNP_VM_RUNNING, #PNP_VM_WAITING or #PNP_VM_BLOCKED as for a payload that
+ * runs, and pnp_vm_fault() stays #PNP_VM_FAULT_NONE; the step that ends it
+ * returns #PNP_VM_DONE. A caller that got true steps the machine again, also
+ * after #PNP_VM_DONE.
+ *
+ * @param vm The machine; may be NULL.
+ *
+ * @retval true The request is taken: the handler runs once the machine is at
+ *              one of the places of entry above.
+ * @retval false The request is dropped and changes nothing: @p vm is NULL or
+ *               holds no payload, the payload has executed no definition of a
+ *               handler, the handler runs or a request waits for its entry
+ *               already, the payload ended with a fault, or the machine waits
+ *               for the button.
+ */
+bool pnp_vm_request_handler(struct pnp_vm *vm);
 
 /**
  * @brief The reason why the payload ended early.

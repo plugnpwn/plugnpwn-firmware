@@ -1,0 +1,469 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+zephyr.elf:     file format elf32-littlearm
+
+
+Disassembly of section text:
+
+1000093c <main>:
+1000093c:	push	{r4, r5, lr}
+1000093e:	ldr	r0, [pc, #116]	@ (100009b4 <main+0x78>)
+10000940:	sub	sp, #196	@ 0xc4
+10000942:	bl	100036c4 <pnp_usb_early_connect>
+10000946:	mov	r5, r0
+10000948:	movw	r0, #3000	@ 0xbb8
+1000094c:	movs	r1, #0
+1000094e:	bl	10004e5c <z_impl_k_sleep_ticks>
+10000952:	add	r0, sp, #16
+10000954:	bl	100037d4 <pnp_usb_early_status>
+10000958:	bl	100009c4 <test_device_register>
+1000095c:	mov	r4, r0
+1000095e:	cbnz	r0, 10000980 <main+0x44>
+10000960:	bl	100009bc <test_device_usbd>
+10000964:	bl	100063f0 <usbd_init>
+10000968:	mov	r4, r0
+1000096a:	cbnz	r0, 10000980 <main+0x44>
+1000096c:	bl	100009bc <test_device_usbd>
+10000970:	bl	10003660 <__wrap_usbd_enable>
+10000974:	mov	r4, r0
+10000976:	cbz	r0, 10000986 <main+0x4a>
+10000978:	bl	100009bc <test_device_usbd>
+1000097c:	bl	100064d6 <usbd_shutdown>
+10000980:	ldr	r0, [pc, #48]	@ (100009b4 <main+0x78>)
+10000982:	bl	10003758 <pnp_usb_early_disconnect>
+10000986:	add	r0, sp, #104	@ 0x68
+10000988:	bl	100037d4 <pnp_usb_early_status>
+1000098c:	ldr	r3, [sp, #148]	@ 0x94
+1000098e:	mov	r1, r5
+10000990:	strd	r4, r3, [sp, #8]
+10000994:	ldrb.w	r3, [sp, #78]	@ 0x4e
+10000998:	ldr	r2, [sp, #20]
+1000099a:	str	r3, [sp, #4]
+1000099c:	ldrb.w	r3, [sp, #77]	@ 0x4d
+100009a0:	ldr	r0, [pc, #20]	@ (100009b8 <main+0x7c>)
+100009a2:	str	r3, [sp, #0]
+100009a4:	ldrb.w	r3, [sp, #76]	@ 0x4c
+100009a8:	bl	10005f18 <printk>
+100009ac:	movs	r0, #0
+100009ae:	add	sp, #196	@ 0xc4
+100009b0:	pop	{r4, r5, pc}
+100009b2:	nop
+100009b4:	.word	0x1000969c
+100009b8:	.word	0x10009c1a
+
+10001fb4 <usbd_device_init_core>:
+10001fbe:	bl	100033ac <__wrap_udc_init>
+10001fd6:	bl	100034d4 <__wrap_udc_shutdown>
+
+100033ac <__wrap_udc_init>:
+100033ac:	push	{r3, r4, r5, r6, r7, lr}
+100033ae:	ldr	r4, [pc, #112]	@ (10003420 <__wrap_udc_init+0x74>)
+100033b0:	mov	r5, r0
+100033b2:	ldr	r3, [r4, #0]
+100033b4:	mov	r7, r1
+100033b6:	cmp	r3, r0
+100033b8:	mov	r6, r2
+100033ba:	beq.n	100033d0 <__wrap_udc_init+0x24>
+100033bc:	add.w	r0, r4, #104	@ 0x68
+100033c0:	bl	10008b72 <atomic_inc.isra.0>
+100033c4:	mov	r2, r6
+100033c6:	mov	r0, r5
+100033c8:	ldmia.w	sp!, {r3, r4, r5, r6, r7, lr}
+100033cc:	b.w	10007ad2 <udc_init>
+100033d0:	bl	10008b1c <early_lock>
+100033d4:	ldrb	r3, [r4, #4]
+100033d6:	cbnz	r3, 100033f6 <__wrap_udc_init+0x4a>
+100033d8:	add.w	r0, r4, #104	@ 0x68
+100033dc:	bl	10008b72 <atomic_inc.isra.0>
+100033e0:	mov	r1, r7
+100033e2:	mov	r2, r6
+100033e4:	mov	r0, r5
+100033e6:	bl	10007ad2 <udc_init>
+100033ea:	mov	r4, r0
+100033ec:	mov	r0, r5
+100033ee:	bl	10008b22 <early_unlock>
+100033f2:	mov	r0, r4
+100033f4:	pop	{r3, r4, r5, r6, r7, pc}
+100033f6:	cbz	r7, 10003412 <__wrap_udc_init+0x66>
+100033f8:	cbz	r6, 10003412 <__wrap_udc_init+0x66>
+100033fa:	cmp	r3, #2
+100033fc:	beq.n	10003418 <__wrap_udc_init+0x6c>
+100033fe:	movs	r3, #2
+10003400:	add.w	r0, r4, #96	@ 0x60
+10003404:	strd	r7, r6, [r4, #8]
+10003408:	strb	r3, [r4, #4]
+1000340a:	bl	10008b72 <atomic_inc.isra.0>
+1000340e:	movs	r4, #0
+10003410:	b.n	100033ec <__wrap_udc_init+0x40>
+10003412:	mvn.w	r4, #21
+10003416:	b.n	100033ec <__wrap_udc_init+0x40>
+10003418:	mvn.w	r4, #119	@ 0x77
+1000341c:	b.n	100033ec <__wrap_udc_init+0x40>
+1000341e:	nop
+10003420:	.word	0x20000ea0
+
+10003424 <__wrap_udc_enable>:
+10003424:	push	{r3, r4, r5, lr}
+10003426:	ldr	r4, [pc, #152]	@ (100034c0 <__wrap_udc_enable+0x9c>)
+10003428:	mov	r5, r0
+1000342a:	ldr	r3, [r4, #0]
+1000342c:	cmp	r3, r0
+1000342e:	beq.n	10003442 <__wrap_udc_enable+0x1e>
+10003430:	add.w	r0, r4, #108	@ 0x6c
+10003434:	bl	10008b72 <atomic_inc.isra.0>
+10003438:	mov	r0, r5
+1000343a:	ldmia.w	sp!, {r3, r4, r5, lr}
+1000343e:	b.w	10007a42 <udc_enable>
+10003442:	ldrb	r3, [r4, #4]
+10003444:	cmp	r3, #2
+10003446:	bne.n	10003458 <__wrap_udc_enable+0x34>
+10003448:	ldr	r3, [r4, #20]
+1000344a:	cbz	r3, 10003458 <__wrap_udc_enable+0x34>
+1000344c:	mov.w	r2, #500	@ 0x1f4
+10003450:	movs	r3, #0
+10003452:	ldr	r0, [pc, #112]	@ (100034c4 <__wrap_udc_enable+0xa0>)
+10003454:	bl	10004484 <z_impl_k_sem_take>
+10003458:	mov	r0, r5
+1000345a:	bl	10008b1c <early_lock>
+1000345e:	ldrb	r3, [r4, #4]
+10003460:	cmp	r3, #2
+10003462:	bne.n	100034ae <__wrap_udc_enable+0x8a>
+10003464:	mov	r0, r5
+10003466:	bl	100031d4 <early_dequeue_status>
+1000346a:	ldr	r3, [r4, #12]
+1000346c:	str	r3, [r4, #32]
+1000346e:	ldr	r3, [r5, #16]
+10003470:	mrs	r2, BASEPRI
+10003474:	movs	r1, #16
+10003476:	msr	BASEPRI_MAX, r1
+1000347a:	ldr	r0, [pc, #76]	@ (100034c8 <__wrap_udc_enable+0xa4>)
+1000347c:	bl	10008b28 <atomic_get>
+10003480:	ldr	r1, [r4, #12]
+10003482:	strb.w	r0, [r4, #36]	@ 0x24
+10003486:	str.w	r1, [r3, #156]	@ 0x9c
+1000348a:	ldr	r1, [r4, #8]
+1000348c:	str.w	r1, [r3, #152]	@ 0x98
+10003490:	msr	BASEPRI, r2
+10003494:	movs	r1, #0
+10003496:	ldr	r0, [pc, #52]	@ (100034cc <__wrap_udc_enable+0xa8>)
+10003498:	strd	r1, r1, [r4, #8]
+1000349c:	bl	10008b72 <atomic_inc.isra.0>
+100034a0:	strb	r1, [r4, #4]
+100034a2:	mov	r4, r1
+100034a4:	mov	r0, r5
+100034a6:	bl	10008b22 <early_unlock>
+100034aa:	mov	r0, r4
+100034ac:	pop	{r3, r4, r5, pc}
+100034ae:	ldr	r0, [pc, #32]	@ (100034d0 <__wrap_udc_enable+0xac>)
+100034b0:	bl	10008b72 <atomic_inc.isra.0>
+100034b4:	mov	r0, r5
+100034b6:	bl	10007a42 <udc_enable>
+100034ba:	mov	r4, r0
+100034bc:	b.n	100034a4 <__wrap_udc_enable+0x80>
+100034be:	nop
+100034c0:	.word	0x20000ea0
+100034c4:	.word	0x200004e4
+100034c8:	.word	0x20000ecc
+100034cc:	.word	0x20000f04
+100034d0:	.word	0x20000f0c
+
+100034d4 <__wrap_udc_shutdown>:
+100034d4:	push	{r3, r4, r5, lr}
+100034d6:	ldr	r4, [pc, #76]	@ (10003524 <__wrap_udc_shutdown+0x50>)
+100034d8:	mov	r5, r0
+100034da:	ldr	r3, [r4, #0]
+100034dc:	cmp	r3, r0
+100034de:	beq.n	100034f2 <__wrap_udc_shutdown+0x1e>
+100034e0:	add.w	r0, r4, #112	@ 0x70
+100034e4:	bl	10008b72 <atomic_inc.isra.0>
+100034e8:	mov	r0, r5
+100034ea:	ldmia.w	sp!, {r3, r4, r5, lr}
+100034ee:	b.w	10007b30 <udc_shutdown>
+100034f2:	bl	10008b1c <early_lock>
+100034f6:	ldrb	r3, [r4, #4]
+100034f8:	cmp	r3, #2
+100034fa:	bne.n	10003512 <__wrap_udc_shutdown+0x3e>
+100034fc:	movs	r0, #0
+100034fe:	movs	r3, #1
+10003500:	strd	r0, r0, [r4, #8]
+10003504:	strb	r3, [r4, #4]
+10003506:	mov	r4, r0
+10003508:	mov	r0, r5
+1000350a:	bl	10008b22 <early_unlock>
+1000350e:	mov	r0, r4
+10003510:	pop	{r3, r4, r5, pc}
+10003512:	add.w	r0, r4, #112	@ 0x70
+10003516:	bl	10008b72 <atomic_inc.isra.0>
+1000351a:	mov	r0, r5
+1000351c:	bl	10007b30 <udc_shutdown>
+10003520:	b.n	10003506 <__wrap_udc_shutdown+0x32>
+10003522:	nop
+10003524:	.word	0x20000ea0
+
+10003528 <__wrap_udc_setup_received>:
+10003528:	stmdb	sp!, {r0, r1, r2, r4, r5, r6, r7, r8, r9, sl, fp, lr}
+1000352c:	mov	r4, r0
+1000352e:	ldr	r7, [r0, #16]
+10003530:	bl	10007550 <udc_setup_received>
+10003534:	bl	10009328 <z_impl_k_uptime_ticks>
+10003538:	ldr	r5, [pc, #276]	@ (10003650 <__wrap_udc_setup_received+0x128>)
+1000353a:	mov	sl, r0
+1000353c:	ldr	r3, [r5, #0]
+1000353e:	mov	fp, r1
+10003540:	cmp	r3, r4
+10003542:	bne.w	1000364a <__wrap_udc_setup_received+0x122>
+10003546:	ldrb	r3, [r5, #4]
+10003548:	cmp	r3, #0
+1000354a:	beq.n	1000364a <__wrap_udc_setup_received+0x122>
+1000354c:	mov	r0, r4
+1000354e:	bl	10008b1c <early_lock>
+10003552:	ldrb	r3, [r5, #4]
+10003554:	cmp	r3, #1
+10003556:	bne.n	10003606 <__wrap_udc_setup_received+0xde>
+10003558:	ldrb.w	r3, [r7, #176]	@ 0xb0
+1000355c:	cmp	r3, #0
+1000355e:	beq.n	1000360a <__wrap_udc_setup_received+0xe2>
+10003560:	ldrb.w	r3, [r7, #177]	@ 0xb1
+10003564:	cmp	r3, #0
+10003566:	beq.n	1000360a <__wrap_udc_setup_received+0xe2>
+10003568:	mov	r3, sp
+1000356a:	ldr.w	r0, [r7, #168]	@ 0xa8
+1000356e:	ldr.w	r1, [r7, #172]	@ 0xac
+10003572:	stmia	r3!, {r0, r1}
+10003574:	ldrh.w	r3, [sp]
+10003578:	cmp.w	r3, #1280	@ 0x500
+1000357c:	bne.n	1000360a <__wrap_udc_setup_received+0xe2>
+1000357e:	ldrh.w	r9, [sp, #2]
+10003582:	cmp.w	r9, #127	@ 0x7f
+10003586:	bhi.n	1000360a <__wrap_udc_setup_received+0xe2>
+10003588:	ldrh.w	r3, [sp, #4]
+1000358c:	ldrh.w	r2, [sp, #6]
+10003590:	orrs	r3, r2
+10003592:	uxth	r3, r3
+10003594:	cbnz	r3, 1000360a <__wrap_udc_setup_received+0xe2>
+10003596:	mov	r0, r4
+10003598:	bl	10007992 <udc_ctrl_setup_alloc>
+1000359c:	mov	r6, r0
+1000359e:	cbz	r0, 10003600 <__wrap_udc_setup_received+0xd8>
+100035a0:	movs	r1, #128	@ 0x80
+100035a2:	mov	r0, r4
+100035a4:	bl	100079d8 <udc_ctrl_status_alloc>
+100035a8:	mov	r8, r0
+100035aa:	cbz	r0, 100035f8 <__wrap_udc_setup_received+0xd0>
+100035ac:	uxtb.w	r9, r9
+100035b0:	add.w	r0, r5, #56	@ 0x38
+100035b4:	ldaex	r3, [r0]
+100035b8:	adds	r3, #2
+100035ba:	stlex	r2, r3, [r0]
+100035be:	cmp	r2, #0
+100035c0:	bne.n	100035b4 <__wrap_udc_setup_received+0x8c>
+100035c2:	subs	r0, #16
+100035c4:	strb.w	r9, [r5, #24]
+100035c8:	bl	10008b28 <atomic_get>
+100035cc:	str	r0, [r5, #28]
+100035ce:	ldr	r0, [pc, #132]	@ (10003654 <__wrap_udc_setup_received+0x12c>)
+100035d0:	bl	100044c4 <z_impl_k_sem_reset>
+100035d4:	strd	r6, r8, [r5, #16]
+100035d8:	ldr	r3, [r4, #16]
+100035da:	ldrb.w	r3, [r3, #128]	@ 0x80
+100035de:	lsls	r3, r3, #28
+100035e0:	bmi.n	10003636 <__wrap_udc_setup_received+0x10e>
+100035e2:	mov	r1, r6
+100035e4:	mov	r0, r4
+100035e6:	bl	10007848 <udc_ep_enqueue>
+100035ea:	cbnz	r0, 10003642 <__wrap_udc_setup_received+0x11a>
+100035ec:	mov	r1, r8
+100035ee:	mov	r0, r4
+100035f0:	bl	10007848 <udc_ep_enqueue>
+100035f4:	cbnz	r0, 10003642 <__wrap_udc_setup_received+0x11a>
+100035f6:	b.n	10003606 <__wrap_udc_setup_received+0xde>
+100035f8:	mov	r1, r6
+100035fa:	mov	r0, r4
+100035fc:	bl	100079fa <udc_ep_buf_free>
+10003600:	ldr	r0, [pc, #84]	@ (10003658 <__wrap_udc_setup_received+0x130>)
+10003602:	bl	10008b72 <atomic_inc.isra.0>
+10003606:	ldrb	r3, [r5, #4]
+10003608:	cbz	r3, 1000362a <__wrap_udc_setup_received+0x102>
+1000360a:	ldrb.w	r3, [r7, #176]	@ 0xb0
+1000360e:	cbz	r3, 1000362a <__wrap_udc_setup_received+0x102>
+10003610:	movs	r2, #10
+10003612:	movs	r3, #0
+10003614:	mov	r0, sl
+10003616:	mov	r1, fp
+10003618:	ldr	r5, [pc, #64]	@ (1000365c <__wrap_udc_setup_received+0x134>)
+1000361a:	bl	10000638 <__aeabi_uldivmod>
+1000361e:	ldaex	r3, [r5]
+10003622:	stlex	r2, r0, [r5]
+10003626:	cmp	r2, #0
+10003628:	bne.n	1000361e <__wrap_udc_setup_received+0xf6>
+1000362a:	mov	r0, r4
+1000362c:	add	sp, #12
+1000362e:	ldmia.w	sp!, {r4, r5, r6, r7, r8, r9, sl, fp, lr}
+10003632:	b.w	10008b22 <early_unlock>
+10003636:	mov	r1, r9
+10003638:	mov	r0, r4
+1000363a:	bl	10008b2e <udc_set_address>
+1000363e:	cmp	r0, #0
+10003640:	beq.n	100035e2 <__wrap_udc_setup_received+0xba>
+10003642:	mov	r0, r4
+10003644:	bl	100031f8 <early_cancel_set_address>
+10003648:	b.n	10003606 <__wrap_udc_setup_received+0xde>
+1000364a:	add	sp, #12
+1000364c:	ldmia.w	sp!, {r4, r5, r6, r7, r8, r9, sl, fp, pc}
+10003650:	.word	0x20000ea0
+10003654:	.word	0x200004e4
+10003658:	.word	0x20000eec
+1000365c:	.word	0x20000ed0
+
+10003660 <__wrap_usbd_enable>:
+10003660:	push	{r3, r4, r5, r6, r7, lr}
+10003662:	mov	r4, r0
+10003664:	bl	10004f10 <k_sched_lock>
+10003668:	adds	r7, r4, #4
+1000366a:	mov.w	r2, #4294967295	@ 0xffffffff
+1000366e:	mov.w	r3, #4294967295	@ 0xffffffff
+10003672:	mov	r0, r7
+10003674:	bl	10004174 <z_impl_k_mutex_lock>
+10003678:	ldr	r0, [pc, #64]	@ (100036bc <__wrap_usbd_enable+0x5c>)
+1000367a:	bl	10008b28 <atomic_get>
+1000367e:	mov	r6, r0
+10003680:	mov	r0, r4
+10003682:	bl	10006450 <usbd_enable>
+10003686:	mov	r5, r0
+10003688:	cbnz	r0, 100036ae <__wrap_usbd_enable+0x4e>
+1000368a:	ldr	r0, [pc, #48]	@ (100036bc <__wrap_usbd_enable+0x5c>)
+1000368c:	bl	10008b28 <atomic_get>
+10003690:	cmp	r0, r6
+10003692:	beq.n	100036ae <__wrap_usbd_enable+0x4e>
+10003694:	ldr	r2, [pc, #40]	@ (100036c0 <__wrap_usbd_enable+0x60>)
+10003696:	ldr	r3, [r2, #32]
+10003698:	cmp	r3, r4
+1000369a:	bne.n	100036ae <__wrap_usbd_enable+0x4e>
+1000369c:	ldrb.w	r2, [r2, #36]	@ 0x24
+100036a0:	cbz	r2, 100036ae <__wrap_usbd_enable+0x4e>
+100036a2:	ldrb.w	r2, [r3, #48]	@ 0x30
+100036a6:	cbnz	r2, 100036ae <__wrap_usbd_enable+0x4e>
+100036a8:	movs	r2, #1
+100036aa:	strb.w	r2, [r3, #48]	@ 0x30
+100036ae:	mov	r0, r7
+100036b0:	bl	100042ac <z_impl_k_mutex_unlock>
+100036b4:	bl	10004f30 <k_sched_unlock>
+100036b8:	mov	r0, r5
+100036ba:	pop	{r3, r4, r5, r6, r7, pc}
+100036bc:	.word	0x20000f04
+100036c0:	.word	0x20000ea0
+
+100036c4 <pnp_usb_early_connect>:
+100036c4:	push	{r3, r4, r5, r6, r7, lr}
+100036c6:	mov	r5, r0
+100036c8:	bl	10008d00 <z_impl_device_is_ready>
+100036cc:	cbz	r0, 10003744 <pnp_usb_early_connect+0x80>
+100036ce:	ldr	r7, [r5, #16]
+100036d0:	ldrb.w	r3, [r7, #128]	@ 0x80
+100036d4:	tst.w	r3, #17
+100036d8:	bne.n	1000374a <pnp_usb_early_connect+0x86>
+100036da:	ldr	r6, [pc, #116]	@ (10003750 <pnp_usb_early_connect+0x8c>)
+100036dc:	mov	r0, r5
+100036de:	bl	10008b1c <early_lock>
+100036e2:	ldrb	r3, [r6, #4]
+100036e4:	cbnz	r3, 1000373e <pnp_usb_early_connect+0x7a>
+100036e6:	mov	r2, r6
+100036e8:	mov	r0, r5
+100036ea:	ldr	r1, [pc, #104]	@ (10003754 <pnp_usb_early_connect+0x90>)
+100036ec:	bl	10007ad2 <udc_init>
+100036f0:	mov	r4, r0
+100036f2:	cbnz	r0, 10003708 <pnp_usb_early_connect+0x44>
+100036f4:	strh.w	r0, [r7, #176]	@ 0xb0
+100036f8:	mov	r0, r5
+100036fa:	bl	10007a42 <udc_enable>
+100036fe:	mov	r4, r0
+10003700:	cbz	r0, 10003712 <pnp_usb_early_connect+0x4e>
+10003702:	mov	r0, r5
+10003704:	bl	10007b30 <udc_shutdown>
+10003708:	mov	r0, r5
+1000370a:	bl	10008b22 <early_unlock>
+1000370e:	mov	r0, r4
+10003710:	pop	{r3, r4, r5, r6, r7, pc}
+10003712:	mov	r1, r0
+10003714:	mov	r0, r5
+10003716:	bl	10008b2e <udc_set_address>
+1000371a:	mov	r4, r0
+1000371c:	cbz	r0, 10003726 <pnp_usb_early_connect+0x62>
+1000371e:	mov	r0, r5
+10003720:	bl	10007a92 <udc_disable>
+10003724:	b.n	10003702 <pnp_usb_early_connect+0x3e>
+10003726:	add.w	r0, r6, #44	@ 0x2c
+1000372a:	bl	10008b62 <atomic_clear.isra.0>
+1000372e:	add.w	r0, r6, #48	@ 0x30
+10003732:	bl	10008b62 <atomic_clear.isra.0>
+10003736:	movs	r3, #1
+10003738:	str	r5, [r6, #0]
+1000373a:	strb	r3, [r6, #4]
+1000373c:	b.n	10003708 <pnp_usb_early_connect+0x44>
+1000373e:	mvn.w	r4, #119	@ 0x77
+10003742:	b.n	10003708 <pnp_usb_early_connect+0x44>
+10003744:	mvn.w	r4, #18
+10003748:	b.n	1000370e <pnp_usb_early_connect+0x4a>
+1000374a:	mvn.w	r4, #133	@ 0x85
+1000374e:	b.n	1000370e <pnp_usb_early_connect+0x4a>
+10003750:	.word	0x20000ea0
+10003754:	.word	0x10003235
+
+10003758 <pnp_usb_early_disconnect>:
+10003758:	stmdb	sp!, {r4, r5, r6, r7, r8, lr}
+1000375c:	ldr	r6, [pc, #112]	@ (100037d0 <pnp_usb_early_disconnect+0x78>)
+1000375e:	mov	r5, r0
+10003760:	ldr	r4, [r6, #0]
+10003762:	cbz	r4, 100037ca <pnp_usb_early_disconnect+0x72>
+10003764:	mov	r0, r4
+10003766:	bl	10008b1c <early_lock>
+1000376a:	ldrb	r3, [r6, #4]
+1000376c:	cbz	r3, 100037b8 <pnp_usb_early_disconnect+0x60>
+1000376e:	cmp	r4, r5
+10003770:	bne.n	100037be <pnp_usb_early_disconnect+0x66>
+10003772:	cmp	r3, #2
+10003774:	beq.n	100037c4 <pnp_usb_early_disconnect+0x6c>
+10003776:	mov	r0, r4
+10003778:	ldr.w	r8, [r4, #16]
+1000377c:	bl	100031d4 <early_dequeue_status>
+10003780:	mov	r0, r4
+10003782:	bl	10007a92 <udc_disable>
+10003786:	mov	r5, r0
+10003788:	mov	r0, r4
+1000378a:	bl	10007b30 <udc_shutdown>
+1000378e:	cmp	r5, #0
+10003790:	ite	ne
+10003792:	movne	r7, r5
+10003794:	moveq	r7, r0
+10003796:	mov	r0, r4
+10003798:	bl	100078d2 <udc_purge_queues>
+1000379c:	movs	r3, #0
+1000379e:	cmp	r7, #0
+100037a0:	ite	ne
+100037a2:	movne	r5, r7
+100037a4:	moveq	r5, r0
+100037a6:	strh.w	r3, [r8, #176]	@ 0xb0
+100037aa:	strb	r3, [r6, #4]
+100037ac:	mov	r0, r4
+100037ae:	bl	10008b22 <early_unlock>
+100037b2:	mov	r0, r5
+100037b4:	ldmia.w	sp!, {r4, r5, r6, r7, r8, pc}
+100037b8:	mvn.w	r5, #119	@ 0x77
+100037bc:	b.n	100037ac <pnp_usb_early_disconnect+0x54>
+100037be:	mvn.w	r5, #21
+100037c2:	b.n	100037ac <pnp_usb_early_disconnect+0x54>
+100037c4:	mvn.w	r5, #15
+100037c8:	b.n	100037ac <pnp_usb_early_disconnect+0x54>
+100037ca:	mvn.w	r5, #119	@ 0x77
+100037ce:	b.n	100037b2 <pnp_usb_early_disconnect+0x5a>
+100037d0:	.word	0x20000ea0
+
+10006450 <usbd_enable>:
+10006478:	bl	10003424 <__wrap_udc_enable>
+
+100068ec <usbd_device_shutdown_core>:
+10006906:	b.w	100034d4 <__wrap_udc_shutdown>
+
+1000827c <udc_rpi_pico_thread_0>:
+100082e6:	bl	10003528 <__wrap_udc_setup_received>

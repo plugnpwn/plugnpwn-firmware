@@ -150,7 +150,8 @@ int pnp_drive_lend(k_timeout_t take);
  * A withdraw during a command of the host is accepted. The host then sees:
  * - for a READ(10), the rest of the transfer ends with GOOD status and a
  *   residue, without sense data;
- * - a WRITE(10) fails with MEDIUM ERROR;
+ * - a WRITE(10) fails with MEDIUM ERROR, and the buffers of it that reached
+ *   the card before the withdraw, the one in flight among them, stay written;
  * - a host that asked to keep the medium (PREVENT ALLOW MEDIUM REMOVAL, which
  *   the front disk does not see) may lose writes that it had cached.
  *
@@ -169,15 +170,30 @@ int pnp_drive_withdraw(void);
  * @brief Wait until the host has made no read or write call for a while.
  *
  * The quiet time counts from this call at the earliest and starts again at
- * the end of each read or write call of the host; a read or write in progress
- * keeps it from ending. @p quiet must be longer than the longest gap between
- * two disk calls of one command of the host: a shorter one can end inside a
- * command.
+ * the end of each read or write call of the host and at the sync call or
+ * status call that closes a write command; a read or write in progress keeps
+ * it from ending. A write command of several buffers keeps it from ending as
+ * well, from the end of its first write call that reaches the card until the
+ * host's next sync call or status call: the mass-storage class makes one
+ * write call per buffer and waits for the host between two of them, syncs
+ * after the last buffer of a write command and after a failed write, and
+ * begins every command that reaches the disk with a status call. @p limit
+ * covers a host that stops in the middle of a write command.
+ *
+ * The class makes no call at the end of a read command, so a read command of
+ * several buffers is not covered this way: @p quiet must be longer than the
+ * longest gap between two read calls of one command of the host, or the wait
+ * can end inside a READ(10).
+ *
+ * A 0 does not prove that the host has nothing left to write: what it still
+ * holds in its cache, and its commands that never reach the disk, such as
+ * START STOP UNIT and PREVENT ALLOW MEDIUM REMOVAL, are not seen here.
  *
  * @param quiet How long the host must have made no read or write call.
  * @param limit How long to wait at most.
  *
- * @retval 0 The host made no read or write call for @p quiet.
+ * @retval 0 The host made no read or write call for @p quiet, and no write
+ *         command of it is open.
  * @retval -EAGAIN @p limit passed first.
  */
 int pnp_drive_wait_quiet(k_timeout_t quiet, k_timeout_t limit);

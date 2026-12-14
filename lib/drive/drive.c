@@ -38,10 +38,12 @@ LOG_MODULE_REGISTER(pnp_drive, CONFIG_PNP_DRIVE_LOG_LEVEL);
 
 #define CARD_DISK CONFIG_PNP_DRIVE_CARD
 
-/* What a call of the host was, for its count. */
+/* What a call of the host was, for its count and for the waits. */
 enum call_kind {
 	CALL_STATUS,
-	CALL_IO,
+	CALL_READ,
+	CALL_WRITE,
+	CALL_SYNC,
 	CALL_CONTROL,
 };
 
@@ -72,8 +74,20 @@ static bool seen = true;
 /* A read or write call is in progress. */
 static bool io_busy;
 
-/* Read and write calls that have ended, so that a wait notices each end. */
+/*
+ * Read and write calls that have ended, and sync or status calls that closed a write command:
+ * each starts the quiet time again, and a wait notices it by the change of this count.
+ */
 static uint32_t io_ends;
+
+/*
+ * A write call that reached the card has ended, and no sync call or status call has come since:
+ * the host may be between two buffers of a write command. The class syncs after the last buffer
+ * of a write command and after a failed write, and begins every command that reaches the disk
+ * with a status call. A withdraw and a lend leave it as it is, since a slow host can go on with
+ * its command after both.
+ */
+static bool write_open;
 
 /* Every call of the host counts once, as answered or as refused. */
 static uint32_t host_calls(void)
@@ -104,10 +118,28 @@ static void call_end(enum call_kind kind, bool answered)
 		}
 	}
 
-	if (kind == CALL_IO) {
+	if ((kind == CALL_READ) || (kind == CALL_WRITE)) {
 		io_busy = false;
 		io_ends++;
 		activity.last_io_ms = k_uptime_get();
+	}
+
+	/* Changed under the lock of the call's end, so that a wait sees both at once. */
+	if ((kind == CALL_WRITE) && answered) {
+		write_open = true;
+	} else if ((kind == CALL_SYNC) || (kind == CALL_STATUS)) {
+		/*
+		 * The call that closes a write command starts the quiet time again: a wait that
+		 * only the command held would otherwise end at the very call with which the host
+		 * begins its next command. A call that finds none open counts nothing, so that the
+		 * host's periodic status calls do not keep the drive from ever being quiet.
+		 */
+		if (write_open) {
+			io_ends++;
+		}
+		write_open = false;
+	} else {
+		/* A read, a refused write and the other control calls leave it as it is. */
 	}
 
 	(void)k_condvar_broadcast(&act_cond);
@@ -149,7 +181,7 @@ static int front_read(struct disk_info *disk, uint8_t *buf, uint32_t sector, uin
 	if (lent) {
 		err = disk_access_read(CARD_DISK, buf, sector, count);
 	}
-	call_end(CALL_IO, lent);
+	call_end(CALL_READ, lent);
 	(void)k_mutex_unlock(&io_lock);
 
 	return err;
@@ -166,7 +198,8 @@ static int front_write(struct disk_info *disk, const uint8_t *buf, uint32_t sect
 	if (lent) {
 		err = disk_access_write(CARD_DISK, buf, sector, count);
 	}
-	call_end(CALL_IO, lent);
+	/* A write that reached the card counts as answered, whatever the card returned. */
+	call_end(CALL_WRITE, lent);
 	(void)k_mutex_unlock(&io_lock);
 
 	return err;
@@ -210,7 +243,7 @@ static int front_ioctl(struct disk_info *disk, uint8_t cmd, void *buf)
 			break;
 		}
 	}
-	call_end(CALL_CONTROL, lent);
+	call_end((cmd == DISK_IOCTL_CTRL_SYNC) ? CALL_SYNC : CALL_CONTROL, lent);
 	(void)k_mutex_unlock(&io_lock);
 
 	return err;
@@ -396,22 +429,26 @@ int pnp_drive_wait_quiet(k_timeout_t quiet, k_timeout_t limit)
 
 	while (ret == -EINPROGRESS) {
 		if (io_ends != ends) {
-			/* A read or write ended: the quiet time starts again. */
+			/*
+			 * A read or write call ended, or a sync or status call closed a write
+			 * command: the quiet time starts again.
+			 */
 			ends = io_ends;
 			quiet_end = sys_timepoint_calc(quiet);
 		}
 
-		if (!io_busy && sys_timepoint_expired(quiet_end)) {
+		if (!io_busy && !write_open && sys_timepoint_expired(quiet_end)) {
 			ret = 0;
 		} else if (sys_timepoint_expired(end)) {
 			ret = -EAGAIN;
 		} else {
 			/*
-			 * A call in progress wakes the wait as it ends; otherwise the end of the
-			 * quiet time does.
+			 * A call in progress wakes the wait as it ends, an open write command as
+			 * the next sync or status call ends; otherwise the end of the quiet time
+			 * does.
 			 */
 			next = end;
-			if (!io_busy && (sys_timepoint_cmp(quiet_end, end) < 0)) {
+			if (!io_busy && !write_open && (sys_timepoint_cmp(quiet_end, end) < 0)) {
 				next = quiet_end;
 			}
 

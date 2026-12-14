@@ -24,8 +24,9 @@
  * busy; a withdraw gives both back. For the firmware to use the card while the
  * host has the drive, the caller withdraws it, uses the card through the card
  * library, waits until the host has seen the medium go
- * (pnp_drive_wait_seen()) and lends it again: the host then takes the card as
- * a new medium and reads its volume afresh.
+ * (pnp_drive_wait_seen()) and lends it again. A host is then expected to take
+ * the card as a new medium and read its volume afresh; this is not yet
+ * verified on hosts.
  *
  * Rules for the caller:
  * - Withdraw the drive before the USB device whose mass-storage class uses it
@@ -225,8 +226,9 @@ int pnp_drive_wait_quiet(k_timeout_t quiet, k_timeout_t limit);
  * withdrawn.
  *
  * The mass-storage class reports no UNIT ATTENTION when a medium changes.
- * Called before the next lend, this wait is how the drive returns as changed:
- * a host that saw the medium go takes its return as a new medium.
+ * Called before the next lend, this wait is meant to make the drive return as
+ * changed: a host that saw the medium go is expected to take its return as a
+ * new medium, which is not yet verified on hosts.
  *
  * A host that ejected the medium itself is another case. The class answers
  * its TEST UNIT READY, READ CAPACITY, READ(10) and WRITE(10) with "no medium"

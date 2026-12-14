@@ -187,8 +187,8 @@ static void early_reset_address(const struct device *dev)
 	}
 
 	/*
-	 * -EPERM: the controller is disabled. The device is off the bus, and a
-	 * connect writes address 0 after its enable.
+	 * -EPERM: the controller is disabled, and a connect writes address 0
+	 * after its enable.
 	 */
 	ret = udc_set_address(dev, 0U);
 	if ((ret != 0) && (ret != -EPERM)) {
@@ -487,10 +487,12 @@ static void early_handover(const struct device *dev)
 }
 
 /*
- * Takes the device off the bus and forgets the kept request. Called under the
- * controller's lock, in EARLY. Returns the first error; the state becomes OFF
- * in every case, because the controller layer marks the controller disabled
- * and shut down even when its driver fails.
+ * Disables and shuts down the controller and forgets the kept request. The
+ * device leaves the bus only where the driver drops its pull-up when it
+ * disables the controller. Called under the controller's lock, in EARLY.
+ * Returns the first error; the state becomes OFF in every case, because the
+ * controller layer marks the controller disabled and shut down even when its
+ * driver fails.
  */
 static int early_release(const struct device *dev)
 {
@@ -519,7 +521,12 @@ static int early_release(const struct device *dev)
 	 * would reach a session of the stack that starts without a new connect as
 	 * soon as it queues its SETUP buffer. A SETUP that the driver's thread
 	 * passes on after this point is cached again; a later connect discards it
-	 * once the driver's thread has passed it on.
+	 * once the driver's thread has passed it on. A stack that starts without
+	 * a new connect answers it instead, which is harmless when the device has
+	 * left the bus: the host resets the new connection and sends a SETUP
+	 * before it collects any answer. The SETUP cancels the old answer, and the
+	 * reset returns the stack to its default state, also after an old Set
+	 * Address.
 	 */
 	data->setup_pending = false;
 	data->setup_valid = false;

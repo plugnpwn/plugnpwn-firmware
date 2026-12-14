@@ -1297,6 +1297,78 @@ ZTEST(card, test_8_3_names_are_written)
 	assert_disk_released(1U);
 }
 
+ZTEST(card, test_device_names_are_refused)
+{
+	static const char *const paths[] = {
+		MOUNT_POINT "/CON",
+		MOUNT_POINT "/PRN.TXT",
+		MOUNT_POINT "/aux.bin",
+		MOUNT_POINT "/Nul.C",
+		MOUNT_POINT "/COM1",
+		MOUNT_POINT "/com9.log",
+		MOUNT_POINT "/LPT1.BIN",
+		MOUNT_POINT "/Lpt9",
+		/* The name of a directory of the path. */
+		MOUNT_POINT "/CON/FILE.BIN",
+	};
+	static const char *const others[] = {
+		/* A longer body, a number past 9, a body without its number. */
+		MOUNT_POINT "/CONS.TXT",
+		MOUNT_POINT "/COM10.BIN",
+		MOUNT_POINT "/LPT.TXT",
+		MOUNT_POINT "/NULL",
+		/* A number where none belongs, and the name of a device as the extension. */
+		MOUNT_POINT "/PRN1",
+		MOUNT_POINT "/FILE.AUX",
+	};
+	struct pnp_card_result res;
+	struct fs_file_t file;
+
+	/* FatFs itself takes such a name: the test's own mount creates a file CON. */
+	prepare(false, 0U);
+	test_mount();
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, MOUNT_POINT "/CON", FS_O_CREATE | FS_O_WRITE));
+	zassert_ok(fs_close(&file));
+	test_unmount();
+	reset_counts();
+
+	for (size_t i = 0U; i < ARRAY_SIZE(paths); i++) {
+		pnp_card_read(DISK_NAME, MOUNT_POINT, paths[i], &res);
+		zassert_equal(res.status, PNP_CARD_FAILED, "read %s: status %d", paths[i],
+			      res.status);
+		assert_result(&res, PNP_CARD_FAILED, -EINVAL, 0U);
+
+		write_card(paths[i], 16U, PNP_CARD_APPEND, &res);
+		zassert_equal(res.status, PNP_CARD_FAILED, "write %s: status %d", paths[i],
+			      res.status);
+		assert_result(&res, PNP_CARD_FAILED, -EINVAL, 0U);
+
+		remove_card(paths[i], &res);
+		zassert_equal(res.status, PNP_CARD_FAILED, "remove %s: status %d", paths[i],
+			      res.status);
+		assert_result(&res, PNP_CARD_FAILED, -EINVAL, 0U);
+	}
+
+	/* Refused before the token and the disk: the file CON is still there. */
+	zassert_equal(disk_state.inits, 0U, "the disk was initialised");
+	assert_disk_released(0U);
+	assert_stat(MOUNT_POINT "/CON", 0, FS_DIR_ENTRY_FILE);
+
+	/* Names that only resemble those of devices are written and read. */
+	for (size_t i = 0U; i < ARRAY_SIZE(others); i++) {
+		reset_counts();
+		write_card(others[i], 100U, PNP_CARD_REPLACE, &res);
+		zassert_equal(res.status, PNP_CARD_OK, "%s: status %d, err %d", others[i],
+			      res.status, res.err);
+		assert_written(&res, 100U);
+
+		pnp_card_read(DISK_NAME, MOUNT_POINT, others[i], &res);
+		assert_result(&res, PNP_CARD_OK, 0, 100U);
+		zassert_mem_equal(pnp_card_data(), write_data, 100U, "%s differs", others[i]);
+	}
+}
+
 ZTEST(card, test_token_held_makes_calls_busy)
 {
 	struct pnp_card_result res;

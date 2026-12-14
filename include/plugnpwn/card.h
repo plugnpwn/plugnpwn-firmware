@@ -184,8 +184,11 @@ const uint8_t *pnp_card_data(void);
  * characters and, optionally, a dot and an extension of one to three. Their
  * characters are printable ASCII other than the space, the quotation mark, the
  * backslash and * + , . / : ; < = > ? [ ] |, which FAT does not take in such a
- * name. Letters may be of either case: FAT stores such a name in upper case. A
- * path of another form is refused before the card is touched.
+ * name. Letters may be of either case: FAT stores such a name in upper case.
+ * The body may not be CON, PRN, AUX, NUL, COM1 to COM9 or LPT1 to LPT9, in any
+ * case and whatever the extension: DOS and Windows take such a name for a
+ * device and cannot open a file that has it. A path of another form is refused
+ * before the card is touched.
  *
  * Then takes the card's token, waiting for it at most @p timeout, initialises
  * @p disk and mounts its FAT volume at @p mount_point for writing, without

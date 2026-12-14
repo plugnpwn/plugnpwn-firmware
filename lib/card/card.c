@@ -14,6 +14,7 @@
  * owner outside the library ends its own before it gives the token back.
  */
 
+#include <ctype.h>
 #include <errno.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -65,8 +66,34 @@ static bool is_name_char(char c)
 }
 
 /*
- * Whether the len characters at name form a short name: a body of one to eight characters and,
- * optionally, a dot and an extension of one to three.
+ * Whether the len characters at body name a device of DOS and Windows: CON, PRN, AUX, NUL, COM1
+ * to COM9 or LPT1 to LPT9, in any case. Such a host takes a name with that body for the device,
+ * whatever its extension, and cannot open the file. FatFs takes these names as any other.
+ */
+static bool is_device_name(const char *body, size_t len)
+{
+	char name[4];
+
+	if ((len != 3U) && (len != 4U)) {
+		return false;
+	}
+
+	for (size_t i = 0U; i < len; i++) {
+		name[i] = (char)toupper((unsigned char)body[i]);
+	}
+
+	if (len == 3U) {
+		return (memcmp(name, "CON", 3) == 0) || (memcmp(name, "PRN", 3) == 0) ||
+		       (memcmp(name, "AUX", 3) == 0) || (memcmp(name, "NUL", 3) == 0);
+	}
+
+	return ((memcmp(name, "COM", 3) == 0) || (memcmp(name, "LPT", 3) == 0)) &&
+	       (name[3] >= '1') && (name[3] <= '9');
+}
+
+/*
+ * Whether the len characters at name form a short name: a body of one to eight characters that
+ * names no device and, optionally, a dot and an extension of one to three.
  */
 static bool is_short_name(const char *name, size_t len)
 {
@@ -87,7 +114,7 @@ static bool is_short_name(const char *name, size_t len)
 		valid = (&name[i] == dot) || is_name_char(name[i]);
 	}
 
-	return valid;
+	return valid && !is_device_name(name, body);
 }
 
 /*

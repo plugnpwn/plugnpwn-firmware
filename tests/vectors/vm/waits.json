@@ -218,6 +218,106 @@
     "reports": ["0 0000040000000000", "5 0000000000000000"],
     "waits": []
    }
+  },
+  {
+   "name": "wait/handler-marks-the-wait",
+   "what": "An event of the wait that the handler interrupted, delivered while the handler runs, ends that wait: the payload goes on after it at the handler's close.",
+   "ruling": "R35",
+   "image": "eaee 0001 0032 ebf4 0001 01ea 0400",
+   "events": ["10 handler", "30 caps_on"],
+   "expect": {
+    "end": "done none",
+    "time": 65,
+    "delay_ms": 50,
+    "reports": ["60 0000040000000000", "65 0000000000000000"],
+    "waits": ["0 caps_on"],
+    "handlers": [true]
+   }
+  },
+  {
+   "name": "wait/handler-returns-to-the-wait",
+   "what": "When no event of the wait comes while the handler runs, the payload is blocked in the wait again after the close, without a second call of wait.",
+   "ruling": "R35",
+   "image": "eaee 0001 0032 ebf4 0001 01ea 0400",
+   "events": ["10 handler", "100 caps_on"],
+   "expect": {
+    "end": "done none",
+    "time": 105,
+    "reports": ["100 0000040000000000", "105 0000000000000000"],
+    "waits": ["0 caps_on"],
+    "handlers": [true]
+   }
+  },
+  {
+   "name": "wait/button-wait-refuses-the-handler",
+   "what": "A request while the payload waits for the button is dropped: the press is the event that ends the wait.",
+   "ruling": "R35",
+   "image": "eaee 0001 0500 ebf4 0001 eaea 0400",
+   "events": ["10 handler", "20 button"],
+   "expect": {
+    "end": "done none",
+    "time": 25,
+    "strokes": ["0004"],
+    "reports": ["20 0000040000000000", "25 0000000000000000"],
+    "handlers": [false]
+   }
+  },
+  {
+   "name": "wait/in-the-handler",
+   "what": "A wait in the handler blocks like any other; after the close the delay that the handler interrupted goes on for the time it had left.",
+   "ruling": "R35",
+   "image": "eaee 0001 01ea ebf4 0001 0064 0400",
+   "events": ["10 handler", "30 caps_on"],
+   "expect": {
+    "end": "done none",
+    "time": 125,
+    "reports": ["120 0000040000000000", "125 0000000000000000"],
+    "waits": ["10 caps_on"],
+    "handlers": [true]
+   }
+  },
+  {
+   "name": "wait/handler-waits-inside-a-wait",
+   "what": "The event of a wait in the handler ends that wait alone: after the close the payload is blocked in its own wait again, without a new call of wait, until its event comes.",
+   "ruling": "R35",
+   "image": "eaee 0001 04ea ebf4 0001 01ea 0400",
+   "events": ["10 handler", "20 num_on", "30 caps_on"],
+   "expect": {
+    "end": "done none",
+    "time": 35,
+    "reports": ["30 0000040000000000", "35 0000000000000000"],
+    "waits": ["0 caps_on", "10 num_on"],
+    "handlers": [true]
+   }
+  },
+  {
+   "name": "wait/handler-event-ends-both",
+   "what": "One event ends the wait of the handler and the wait of the payload that the handler interrupted.",
+   "ruling": "R35",
+   "image": "eaee 0001 01ea ebf4 0001 03ea 0400",
+   "events": ["10 handler", "20 caps_on"],
+   "expect": {
+    "end": "done none",
+    "time": 25,
+    "reports": ["20 0000040000000000", "25 0000000000000000"],
+    "waits": ["0 caps_on+caps_off", "10 caps_on"],
+    "handlers": [true]
+   }
+  },
+  {
+   "name": "wait/handler-in-a-later-wait",
+   "what": "Each entry out of a wait starts with that wait not over: an event that ended an earlier wait during the handler does not end a later one.",
+   "ruling": "R35",
+   "image": "eaee 0001 0032 ebf4 0001 01ea 01ea 0400",
+   "events": ["10 handler", "30 caps_on", "100 handler", "200 caps_on"],
+   "expect": {
+    "end": "done none",
+    "time": 205,
+    "delay_ms": 100,
+    "reports": ["200 0000040000000000", "205 0000000000000000"],
+    "waits": ["0 caps_on", "60 caps_on"],
+    "handlers": [true, true]
+   }
   }
  ]
 }

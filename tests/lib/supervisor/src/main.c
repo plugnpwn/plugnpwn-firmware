@@ -22,8 +22,13 @@
 #include <zephyr/kernel.h>
 /* The analyzer's header needs the kernel's first. */
 #include <zephyr/debug/thread_analyzer.h>
+#include <zephyr/logging/log.h>
+#include <zephyr/logging/log_backend.h>
+#include <zephyr/logging/log_ctrl.h>
+#include <zephyr/logging/log_msg.h>
 #include <zephyr/pm/device.h>
 #include <zephyr/pm/device_runtime.h>
+#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/ztest.h>
 
@@ -275,6 +280,68 @@ ZTEST(supervisor_watchdog, test_feeder_stack)
 		 feeder_info.stack_size);
 	zassert_true(feeder_info.stack_used < feeder_info.stack_size);
 }
+
+#if defined(CONFIG_TEST_SUPERVISOR_SETUP_FAILS)
+
+/* The library's log source, and the errors from it that the test's log backend has seen. */
+static int supervisor_source;
+static atomic_t supervisor_errors;
+
+static void count_errors(const struct log_backend *const backend, union log_msg_generic *msg)
+{
+	ARG_UNUSED(backend);
+
+	if ((log_msg_get_source_id(&msg->log) == supervisor_source) &&
+	    (log_msg_get_level(&msg->log) == LOG_LEVEL_ERR)) {
+		(void)atomic_inc(&supervisor_errors);
+	}
+}
+
+static void count_panic(const struct log_backend *const backend)
+{
+	ARG_UNUSED(backend);
+}
+
+static const struct log_backend_api count_api = {
+	.process = count_errors,
+	.panic = count_panic,
+};
+
+/* Enabled by the case, so that it sees only the messages that the case causes. */
+LOG_BACKEND_DEFINE(count_backend, count_api, false);
+
+ZTEST(supervisor_watchdog, test_fed_after_failed_setup)
+{
+	uint32_t before;
+
+	/* The set-up failed after the test's watchdog had started: the feeds go on. */
+	zassert_equal(fake_wdt.setups, 1U);
+	before = fake_wdt.feeds;
+	k_msleep(2 * FEED_PERIOD_MS);
+	zassert_within(fake_wdt.feeds - before, 2, 1);
+	zassert_equal(fake_wdt.feed_channel, FAKE_WDT_CHANNEL);
+
+	/* What was logged so far, the failed set-up included, is processed before counting. */
+	supervisor_source = log_source_id_get("pnp_supervisor");
+	zassert_true(supervisor_source >= 0, "no log source of the library");
+	log_flush();
+	log_backend_enable(&count_backend, NULL, LOG_LEVEL_ERR);
+
+	/* Feeds that fail do not stop the feeder, which logs only the first of them. */
+	before = fake_wdt.failed_feeds;
+	fake_wdt.feed_error = -EIO;
+	k_msleep(3 * FEED_PERIOD_MS);
+	fake_wdt.feed_error = 0;
+	zassert_within(fake_wdt.failed_feeds - before, 3, 1);
+	log_flush();
+	zassert_equal(atomic_get(&supervisor_errors), 1, "%ld errors logged",
+		      atomic_get(&supervisor_errors));
+
+	before = fake_wdt.feeds;
+	k_msleep(2 * FEED_PERIOD_MS);
+	zassert_within(fake_wdt.feeds - before, 2, 1);
+}
+#endif
 
 ZTEST_SUITE(supervisor_watchdog, NULL, NULL, NULL, NULL, NULL);
 

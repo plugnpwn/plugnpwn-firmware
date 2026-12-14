@@ -209,10 +209,13 @@ static void watchdog_arm(void)
 		return;
 	}
 
+	/*
+	 * A driver may start the watchdog before a later step of its set-up fails, so the feeder
+	 * runs on the installed timeout whatever the set-up returns.
+	 */
 	ret = wdt_setup(wdt_dev, WDT_OPT_PAUSE_HALTED_BY_DBG);
 	if (ret < 0) {
-		LOG_ERR("Watchdog not started: %d", ret);
-		return;
+		LOG_ERR("Watchdog set-up failed: %d", ret);
 	}
 
 	wdt_channel = channel;
@@ -220,6 +223,7 @@ static void watchdog_arm(void)
 
 static void supervisor_feed(void *p1, void *p2, void *p3)
 {
+	bool failure_logged = false;
 	int ret;
 
 	ARG_UNUSED(p1);
@@ -238,8 +242,10 @@ static void supervisor_feed(void *p1, void *p2, void *p3)
 		(void)k_timer_status_sync(&feed_timer);
 
 		ret = wdt_feed(wdt_dev, wdt_channel);
-		if (ret < 0) {
+		if ((ret < 0) && !failure_logged) {
+			/* Once: a watchdog that never started fails every feed. */
 			LOG_ERR("Watchdog not fed: %d", ret);
+			failure_logged = true;
 		}
 	}
 }

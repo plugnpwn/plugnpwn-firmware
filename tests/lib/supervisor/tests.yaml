@@ -29,3 +29,11 @@ tests:
   lib.supervisor.button_not_ready:
     extra_configs:
       - CONFIG_TEST_SUPERVISOR_BUTTON_FAILS=y
+  # A watchdog whose set-up fails after it has started. The case counts the library's errors
+  # with a log backend of its own, so the log leaves the minimal mode of tests, and printk's
+  # output, ztest's included, goes to the console as before.
+  lib.supervisor.setup_fails:
+    extra_configs:
+      - CONFIG_TEST_SUPERVISOR_SETUP_FAILS=y
+      - CONFIG_TEST_LOGGING_DEFAULTS=n
+      - CONFIG_LOG_PRINTK=n

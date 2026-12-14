@@ -32,6 +32,9 @@ struct fake_wdt {
 	uint32_t feeds_unarmed;
 	int feed_channel;
 	int64_t first_feed_ms;
+	/* What a feed after the set-up returns when not 0, and the feeds that returned it. */
+	int feed_error;
+	uint32_t failed_feeds;
 };
 
 /* What reached the test's restart step. */

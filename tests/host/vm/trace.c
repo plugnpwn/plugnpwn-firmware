@@ -8,7 +8,8 @@
  * payload, step by step. Jobs come on standard input, one command per line:
  *
  *   job <name>            starts a job: no image, no input, no event, the
- *                         default limits, and a port without wait
+ *                         default limits, and a port without wait and
+ *                         without lock_save
  *   image <hex>           the image: hexadecimal digits without white space
  *   input <id> <value>    a reserved variable that the caller supplies, as the
  *                         inputs of a vector do: the machine takes the value
@@ -23,6 +24,8 @@
  *                         caps_off, num_on, num_off, scroll_on, scroll_off),
  *                         or handler, which asks for the button handler
  *                         instead; implies events
+ *   lock_save             the job's port has the member lock_save, as the
+ *                         port of a vector whose lock_save is true has
  *   steps <n>             the most steps to run, decimal (default 200000)
  *   restarts <n>          the most restarts of the payload to follow, decimal
  *                         (default 0)
@@ -57,6 +60,7 @@
  *                         1 when the machine took it to end a wait. For
  *                         handler, the run asked for the handler: 1 when the
  *                         machine took the request
+ *   K                     the machine called lock_save
  *   G <value>...          the registers at the end
  *   V <id>=<value>...     the values that the machine keeps of the reserved
  *                         variables at the end
@@ -115,6 +119,8 @@ struct job {
 	struct event events[MAX_EVENTS];
 	size_t event_count;
 	size_t delivered;
+	/* The port has lock_save. */
+	bool has_lock_save;
 	uint32_t steps;
 	uint32_t restarts;
 	int64_t now;
@@ -263,6 +269,13 @@ static void port_wait(void *ctx, uint32_t events)
 	printf("\n");
 }
 
+static void port_lock_save(void *ctx)
+{
+	(void)ctx;
+	printf("K\n");
+}
+
+/* The members of the port that every job has; run() adds those of the job. */
 static const struct pnp_vm_port port = {
 	.report = port_report,
 	.led = port_led,
@@ -271,18 +284,6 @@ static const struct pnp_vm_port port = {
 	.reserved_get = port_reserved_get,
 	.reserved_set = port_reserved_set,
 	.trace = port_trace,
-};
-
-/* The port of a job with events. */
-static const struct pnp_vm_port port_with_wait = {
-	.report = port_report,
-	.led = port_led,
-	.exfil = port_exfil,
-	.attackmode = port_attackmode,
-	.reserved_get = port_reserved_get,
-	.reserved_set = port_reserved_set,
-	.trace = port_trace,
-	.wait = port_wait,
 };
 
 static const char *fault_name(enum pnp_vm_fault fault)
@@ -335,6 +336,8 @@ static void deliver(struct pnp_vm *vm, struct job *job)
 static bool run(struct job *job)
 {
 	static struct pnp_vm vm;
+	/* The port of the run: the machine uses it only while the run lasts. */
+	struct pnp_vm_port members = port;
 	const char *end = "running";
 	uint8_t *image = NULL;
 	uint32_t start;
@@ -357,7 +360,15 @@ static bool run(struct job *job)
 
 	printf("# %s\n", job->name);
 
-	if (pnp_vm_init(&vm, job->has_wait ? &port_with_wait : &port, job, image, job->size) != 0) {
+	if (job->has_wait) {
+		members.wait = port_wait;
+	}
+
+	if (job->has_lock_save) {
+		members.lock_save = port_lock_save;
+	}
+
+	if (pnp_vm_init(&vm, &members, job, image, job->size) != 0) {
 		printf("E refused none 0 0\n.\n");
 		free(image);
 		return true;
@@ -686,6 +697,7 @@ int trace_main(void)
 			job.input_count = 0;
 			job.has_wait = false;
 			job.event_count = 0;
+			job.has_lock_save = false;
 			job.steps = DEFAULT_STEPS;
 			job.restarts = 0U;
 		} else if (strcmp(line, "image") == 0) {
@@ -705,6 +717,8 @@ int trace_main(void)
 				fprintf(stderr, "%s: bad event\n", job.name);
 				status = EXIT_FAILURE;
 			}
+		} else if (strcmp(line, "lock_save") == 0 && *argument == '\0') {
+			job.has_lock_save = true;
 		} else if (strcmp(line, "steps") == 0) {
 			if (!read_count(argument, &job.steps)) {
 				fprintf(stderr, "%s: bad steps\n", job.name);

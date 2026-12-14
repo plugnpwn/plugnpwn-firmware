@@ -1801,9 +1801,9 @@ def what_a_trace_says(lines: list[str]) -> dict[str, Any]:
     "instructions" is the I lines, "handler" the H lines, and "delivered" the T lines: the
     time and the name of each event that the run delivered, and whether it ended a wait, or
     for a request for the handler whether the machine took it. "handlers" is the answers to
-    the requests alone.
+    the requests alone, and "lock_saves" counts the K lines.
     """
-    events: dict[str, list[list[str]]] = {kind: [] for kind in "BIHDSRLXAWPTGVE"}
+    events: dict[str, list[list[str]]] = {kind: [] for kind in "BIHDSRLXAWPTKGVE"}
     for line in lines[1:-1]:
         kind, _, rest = line.partition(" ")
         events[kind].append(rest.split())
@@ -1826,6 +1826,7 @@ def what_a_trace_says(lines: list[str]) -> dict[str, Any]:
             (int(time), name, {"0": False, "1": True}[ended]) for time, name, ended in events["T"]
         ),
         "handler": [(int(unit), {"0": 0, "1": 1}[value]) for unit, value in events["H"]],
+        "lock_saves": len(events["K"]),
         "boundaries": None,
         "registers": None,
         "reserved": {},
@@ -1978,11 +1979,13 @@ class TraceTest(unittest.TestCase):
             # Ten times a number that fits, which wraps around to 4 in 64 bits.
             ("event 18446744073709551620 button", "x: bad event", done),
             ("stop", "unknown command: stop", done),
-            # The message gives the line whole; run and events take no argument,
-            # and a line of a space is not empty.
+            # The message gives the line whole; run, events and lock_save take no
+            # argument, and a line of a space is not empty.
             ("stop now", "unknown command: stop now", done),
             ("run now", "unknown command: run now", done),
             ("events now", "unknown command: events now", done),
+            ("lock_save now", "unknown command: lock_save now", done),
+            ("lock_saves", "unknown command: lock_saves", done),
             (" run", "unknown command:  run", done),
             (" ", "unknown command:  ", done),
         ):
@@ -2105,6 +2108,38 @@ class TraceTest(unittest.TestCase):
             ["E blocked none 0 1", "E done unsupported 0 1"],
         )
 
+    def test_lock_state_of_a_run(self) -> None:
+        # The save, then a restore with Caps Lock on: one call of lock_save, then a
+        # keystroke of Caps Lock, traced as a keystroke of the restore.
+        result = self.trace("job one\nimage eaebebeb000000000000\nlock_save\ninput 4290 1\nrun\n")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(
+            [line for line in result.stdout.splitlines() if not line.startswith("V ")],
+            [
+                "# one",
+                "B 0 1 5",
+                "I 0 ebea",
+                "K",
+                "I 1 ebeb",
+                "S 39",
+                "R 0 0000390000000000",
+                "R 5 0000000000000000",
+                "G",
+                "E done none 5 4",
+                ".",
+            ],
+        )
+        self.assertEqual(what_a_trace_says(traces(result.stdout)[0])["lock_saves"], 1)
+
+    def test_lock_save_of_a_job(self) -> None:
+        # A job starts without the lock_save member of the job before it.
+        result = self.trace("job one\nimage eaeb\nlock_save\nrun\njob two\nimage eaeb\nrun\n")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(
+            [run[-2] for run in traces(result.stdout)],
+            ["E done none 0 2", "E done unsupported 0 1"],
+        )
+
     def test_events_out_of_order(self) -> None:
         # An event before the event before it is refused, one at the same time is not.
         result = self.trace(
@@ -2156,6 +2191,8 @@ class TraceTest(unittest.TestCase):
             jobs += [f"input {key:x} {value:x}" for key, value in case.inputs]
             if case.events is not None:
                 jobs += ["events", *(f"event {time} {name}" for time, name in case.events)]
+            if case.lock_save:
+                jobs.append("lock_save")
             jobs += [f"steps {case.steps}", f"restarts {case.restarts}", "run", "run"]
             jobs += ["steps 1", "run"]
         result = self.trace("\n".join(jobs) + "\n")
@@ -2183,6 +2220,7 @@ class TraceTest(unittest.TestCase):
                     "attackmodes",
                     "waits",
                     "handlers",
+                    "lock_saves",
                 ):
                     if getattr(case, member) is not None:
                         self.assertEqual(said[member], getattr(case, member), member)

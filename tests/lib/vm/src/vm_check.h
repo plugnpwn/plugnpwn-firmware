@@ -33,6 +33,7 @@
 #define VM_CHECK_ATTACKMODES (1U << 10)
 #define VM_CHECK_WAITS       (1U << 11)
 #define VM_CHECK_HANDLERS    (1U << 12)
+#define VM_CHECK_LOCK_SAVES  (1U << 13)
 
 /* How a run ends. */
 enum vm_check_end {
@@ -89,6 +90,8 @@ struct vm_check_case {
 	uint16_t input_count;
 	/* The port has the wait member: the case has events, if only an empty list. */
 	bool port_wait;
+	/* The port has the lock_save member. */
+	bool port_lock_save;
 	/* The events that the caller delivers, and its requests, in the order of their times. */
 	const struct vm_check_event *events;
 	uint32_t event_count;
@@ -137,6 +140,8 @@ struct vm_check_case {
 	/* What the requests for the button handler return, in order. */
 	const bool *handlers;
 	uint32_t handler_count;
+	/* The number of calls of the port's lock_save member. */
+	uint32_t lock_saves;
 };
 
 /* The cases, and a buffer of the size of their largest image for the image of a run. */

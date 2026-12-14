@@ -183,8 +183,9 @@ enum pnp_vm_fault {
 	/**
 	 * The machine cannot carry out the instruction: it needs a part of the
 	 * device that is not built, it waits for an event and the port has no
-	 * wait member, or it needs a random value that nobody supplies. The
-	 * machine lets every key go, as for #PNP_VM_FAULT_STACK.
+	 * wait member, it saves or restores the host's lock state and the port
+	 * has no lock_save member, or it needs a random value that nobody
+	 * supplies. The machine lets every key go, as for #PNP_VM_FAULT_STACK.
 	 */
 	PNP_VM_FAULT_UNSUPPORTED,
 };
@@ -261,7 +262,8 @@ enum pnp_vm_trace {
 	PNP_VM_TRACE_DELAY,
 	/**
 	 * A keystroke starts: @p at is the unit of its instruction, @p value the
-	 * usage, with the modifiers in the high byte.
+	 * usage, with the modifiers in the high byte. Each stroke of a restore of
+	 * the lock state is traced as a keystroke, with the unit of the restore.
 	 */
 	PNP_VM_TRACE_STROKE,
 	/**
@@ -278,10 +280,10 @@ enum pnp_vm_trace {
  * @brief The port: what the machine asks of its caller.
  *
  * Every member may be NULL: the effect then does not happen, and a read of a
- * reserved variable takes the value that the machine keeps. Two things end
+ * reserved variable takes the value that the machine keeps. Three things end
  * the payload with #PNP_VM_FAULT_UNSUPPORTED instead: a read of a random
- * value, which the machine does not keep, and a wait for an event while wait
- * is NULL.
+ * value, which the machine does not keep, a wait for an event while wait is
+ * NULL, and a save or a restore of the lock state while lock_save is NULL.
  *
  * The machine calls these functions only from inside pnp_vm_step(). A
  * function of the port must not call pnp_vm_init() or pnp_vm_step() on the
@@ -347,6 +349,28 @@ struct pnp_vm_port {
 	 * gets a payload that waits for ever.
 	 */
 	void (*wait)(void *ctx, uint32_t events);
+	/**
+	 * @brief Copy the host's present lock state to the saved one.
+	 *
+	 * Called once for each save statement of the payload. The lock state is
+	 * the caller's, and the machine never changes it: the present state of
+	 * Caps Lock, Num Lock and Scroll Lock is 0x4290 to 0x4292, the saved
+	 * state 0x4293 to 0x4295, each read as a payload reads it, the value
+	 * from reserved_get first. After this call the saved state is to read
+	 * as the present state does.
+	 *
+	 * A restore statement does not call this function. In its first step,
+	 * before it waits for the gap before a press, it reads the six
+	 * variables once each, and then strikes the key of every lock whose two
+	 * values differ, one of them 0 and the other not: Caps Lock, Num Lock,
+	 * then Scroll Lock, each as a keystroke with no modifier of its own
+	 * that leaves the modifier flag as it is.
+	 *
+	 * Without this function both statements end the payload with
+	 * #PNP_VM_FAULT_UNSUPPORTED: a caller that keeps no lock state cannot
+	 * save or restore it, and the payload must not run on as if it had.
+	 */
+	void (*lock_save)(void *ctx);
 };
 
 /** One call frame. */
@@ -396,6 +420,13 @@ struct pnp_vm {
 	 * release lets them go after the key. 0 when they go together.
 	 */
 	uint8_t stroke_modifiers;
+	/*
+	 * A restore of the lock state: the locks whose keys it has still to
+	 * strike, bit 0 Caps Lock, bit 1 Num Lock and bit 2 Scroll Lock, and the
+	 * unit of the restore.
+	 */
+	uint8_t restore_locks;
+	uint32_t restore_at;
 	/* The call stack. */
 	uint16_t depth;
 	struct pnp_vm_frame frames[PNP_VM_CALL_DEPTH];
@@ -552,6 +583,9 @@ uint32_t pnp_vm_blocked_on(const struct pnp_vm *vm);
  * gap before a press, and when no instruction is left), in a delay, blocked on
  * a wait that does not end at #PNP_VM_EVENT_BUTTON, or ended without a fault.
  * While a keystroke is down, the step lets the key go and the next step
+ * enters. A restore of the lock state is one instruction: from its first step
+ * to the release of its last stroke a request waits, also while the restore
+ * waits for the gap before a stroke, and the first step after that release
  * enters. The entry saves what the handler interrupts: the next instruction,
  * the modifier flag, the depth of the call stack, and the time left of a delay
  * or the events of a wait. It clears the modifier flag, and the same step

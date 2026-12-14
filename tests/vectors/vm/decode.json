@@ -1,5 +1,5 @@
 {
- "about": "How an image is accepted and framed: the pool, the width of every instruction, what is passed over, an image that breaks off, and the instructions that need the device: the payload ends at them as unsupported, at a wait for an event when the port has no wait member, and at the others because they are not built yet.",
+ "about": "How an image is accepted and framed: the pool, the width of every instruction, what is passed over, an image that breaks off, and the instructions that need the device: the payload ends at them as unsupported, at a wait for an event when the port has no wait member, at the save and the restore of the lock state when it has no lock_save member, and at the others because they are not built yet.",
  "cases": [
   {
    "name": "image/odd-length",
@@ -462,7 +462,7 @@
   },
   {
    "name": "device/save-lock-state",
-   "what": "Saving the lock state needs the device and is not built yet: the payload ends at it.",
+   "what": "Saving the lock state ends the payload when the port has no lock_save member.",
    "image": "eaeb",
    "expect": {
     "end": "done unsupported",
@@ -471,7 +471,7 @@
   },
   {
    "name": "device/restore-lock-state",
-   "what": "The restore of the lock state needs the device and is not built yet: the payload ends at it.",
+   "what": "The restore of the lock state ends the payload when the port has no lock_save member.",
    "image": "ebeb 0000 0000 0000",
    "expect": {
     "end": "done unsupported",

@@ -61,6 +61,11 @@ Members of a case, all but ``name``, ``image`` and ``expect`` optional:
     member, even with an empty list, gives the machine a port with the member
     ``wait``; without it the port has none, and a wait for an event ends the
     payload as unsupported.
+``lock_save``
+    ``true`` or ``false``. ``true`` gives the machine a port with the member
+    ``lock_save``, which counts its calls; with ``false``, as without the
+    member, the port has none, and the save and the restore of the lock
+    state end the payload as unsupported.
 
 The clock of a run starts at 0. Before each step every event whose time is
 not after the clock is delivered, in order, and a request for the handler is
@@ -126,6 +131,8 @@ not compared:
 ``handlers``
     What the requests for the button handler return, in order: ``true``
     when the machine takes the request, ``false`` when it drops it.
+``lock_saves``
+    The number of calls of the port's member ``lock_save``.
 
 Usage::
 
@@ -253,6 +260,7 @@ CASE_MEMBERS = frozenset(
         "steps",
         "restarts",
         "events",
+        "lock_save",
         "expect",
     }
 )
@@ -272,6 +280,7 @@ EXPECT_MEMBERS = frozenset(
         "attackmodes",
         "waits",
         "handlers",
+        "lock_saves",
     }
 )
 
@@ -322,6 +331,8 @@ class Case:
     # The events and the requests for the handler as times and names; None gives the
     # machine a port without wait.
     events: tuple[tuple[int, str], ...] | None = None
+    # The port has the member lock_save.
+    lock_save: bool = False
     time: int | None = None
     delay_ms: int | None = None
     strokes: tuple[int, ...] | None = None
@@ -335,6 +346,7 @@ class Case:
     attackmodes: tuple[str, ...] | None = None
     waits: tuple[tuple[int, tuple[str, ...]], ...] | None = None
     handlers: tuple[bool, ...] | None = None
+    lock_saves: int | None = None
 
 
 def _word(text: Any, what: str) -> int:
@@ -459,12 +471,15 @@ def _wait(text: Any) -> tuple[int, tuple[str, ...]]:
     return _time(words[0], "waits"), names
 
 
+def _boolean(value: Any, what: str) -> bool:
+    """A JSON boolean, and nothing that stands for one."""
+    if not isinstance(value, bool):
+        raise VectorError(f"{what}: {value!r} is not true or false")
+    return value
+
+
 def _handlers(value: Any) -> tuple[bool, ...]:
-    answers = _list(value, "handlers")
-    for answer in answers:
-        if not isinstance(answer, bool):
-            raise VectorError(f"handlers: {answer!r} is not true or false")
-    return tuple(answers)
+    return tuple(_boolean(answer, "handlers") for answer in _list(value, "handlers"))
 
 
 def _write(text: Any) -> tuple[int, int]:
@@ -564,6 +579,7 @@ def parse_case(document: Any, file_inputs: Mapping[int, int]) -> Case:
         end=end,
         fault=fault,
         events=_events(document["events"]) if "events" in document else None,
+        lock_save=_boolean(document.get("lock_save", False), "lock_save"),
         time=optional("time", lambda value: _count(value, "time", TIME_MAX)),
         delay_ms=optional("delay_ms", lambda value: _count(value, "delay_ms", 2**64 - 1)),
         strokes=optional("strokes", lambda value: _words(value, "strokes")),
@@ -584,6 +600,7 @@ def parse_case(document: Any, file_inputs: Mapping[int, int]) -> Case:
         attackmodes=optional("attackmodes", _statements),
         waits=optional("waits", lambda value: tuple(_wait(item) for item in _list(value, "waits"))),
         handlers=optional("handlers", _handlers),
+        lock_saves=optional("lock_saves", lambda value: _count(value, "lock_saves", 0xFFFFFFFF)),
     )
 
 
@@ -719,6 +736,8 @@ def _case_members(index: int, case: Case) -> _Members:
     if case.events is not None:
         entry.add("port_wait", "true")
         entry.array("struct vm_check_event", "events", "event_count", _event_items(case.events), 2)
+    if case.lock_save:
+        entry.add("port_lock_save", "true")
     entry.add("end", ENDS[case.end])
     entry.add("fault", FAULTS[case.fault])
     if case.time is not None:
@@ -819,6 +838,9 @@ def _case_members(index: int, case: Case) -> _Members:
         items(case.handlers, lambda answers: ["true" if answer else "false" for answer in answers]),
         8,
     )
+    if case.lock_saves is not None:
+        entry.checks.append("VM_CHECK_LOCK_SAVES")
+        entry.add("lock_saves", f"{case.lock_saves}U")
     entry.add("checks", " | ".join(entry.checks) if entry.checks else "0U")
     return entry
 

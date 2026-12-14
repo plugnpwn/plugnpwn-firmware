@@ -235,11 +235,9 @@ static bool early_apply_address(const struct device *dev)
 		return false;
 	}
 
-	if (udc_caps(dev).addr_before_status == 0U) {
-		if (udc_set_address(dev, address) != 0) {
-			(void)atomic_inc(&early.errors);
-			return false;
-		}
+	if (udc_set_address(dev, address) != 0) {
+		(void)atomic_inc(&early.errors);
+		return false;
 	}
 
 	(void)atomic_set(&early.early_address, (atomic_val_t)address);
@@ -375,8 +373,8 @@ static bool early_kept_set_address(const struct udc_data *const data, uint8_t *c
 }
 
 /*
- * A queue or a write failed: frees the buffers that the controller layer has
- * not taken and forgets the address. Called under the controller's lock.
+ * A queue failed: frees the buffers that the controller layer has not taken
+ * and forgets the address. Called under the controller's lock.
  */
 static void early_cancel_set_address(const struct device *dev)
 {
@@ -430,15 +428,6 @@ static void early_set_address(const struct device *dev, const uint8_t address)
 	k_sem_reset(&early_status_done);
 	early.setup_buf = setup_buf;
 	early.status_buf = status_buf;
-
-	/* Such a controller takes the address before the status stage, as from the stack. */
-	if (udc_caps(dev).addr_before_status != 0U) {
-		if (udc_set_address(dev, address) != 0) {
-			/* Nothing is queued yet: the request stays kept for the stack. */
-			early_cancel_set_address(dev);
-			return;
-		}
-	}
 
 	/*
 	 * A SETUP is kept, so the controller layer completes the SETUP buffer at
@@ -752,10 +741,11 @@ int pnp_usb_early_connect(const struct device *dev)
 	/*
 	 * The stack learns the speed only from a reset, and a controller that
 	 * detects VBUS makes it wait for a VBUS message: the library delivers
-	 * neither.
+	 * neither. The library sets the address only after the status stage, too
+	 * late for a controller that expects it before.
 	 */
 	caps = udc_caps(dev);
-	if ((caps.hs != 0U) || (caps.can_detect_vbus != 0U)) {
+	if ((caps.hs != 0U) || (caps.can_detect_vbus != 0U) || (caps.addr_before_status != 0U)) {
 		return -ENOTSUP;
 	}
 

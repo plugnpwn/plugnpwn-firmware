@@ -23,8 +23,9 @@
  * controller given to pnp_usb_early_connect(). It serves one controller and
  * one context of the device stack, on one core, and its functions are called
  * from thread context. That controller is the RP2350's or Zephyr's virtual
- * controller, and pnp_usb_early_connect() refuses a controller with high speed
- * or VBUS detection.
+ * controller, and pnp_usb_early_connect() refuses a controller with high
+ * speed, with VBUS detection, or that expects its address before the status
+ * stage.
  *
  * Available with CONFIG_PNP_USB_EARLY.
  */
@@ -133,7 +134,8 @@ struct pnp_usb_early_status {
  *
  * @retval 0 The device is connected; the state is EARLY.
  * @retval -ENODEV @p dev is not ready.
- * @retval -ENOTSUP The controller offers high speed or detects VBUS.
+ * @retval -ENOTSUP The controller offers high speed, detects VBUS, or expects its
+ *                  address before the status stage.
  * @retval -EALREADY The library is not OFF, or the controller is initialised already.
  * @retval -errno Another error of the controller; the controller is left uninitialised.
  */

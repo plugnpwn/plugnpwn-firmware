@@ -401,6 +401,7 @@ ZTEST(usb_early_uhc, test_d_refusals)
 	struct udc_data *const udc_data = udc->data;
 	struct pnp_usb_early_status before;
 	struct pnp_usb_early_status status;
+	int ret;
 
 	/* 1. The stack owns the controller after C: the real udc_init() refuses it. */
 	zassert_equal(status_now().state, PNP_USB_EARLY_STATE_OFF, "D does not start from OFF");
@@ -416,6 +417,18 @@ ZTEST(usb_early_uhc, test_d_refusals)
 	/* 3. High speed is refused; nothing is connected to take off the bus. */
 	zassert_equal(pnp_usb_early_connect(udc_hs), -ENOTSUP);
 	zassert_equal(pnp_usb_early_disconnect(udc_hs), -EALREADY);
+
+	/*
+	 * So is a controller that expects its address before the status stage.
+	 * The virtual controller does not: the test sets the capability for one
+	 * call and clears it before it asserts.
+	 */
+	udc_data->caps.addr_before_status = 1U;
+	ret = pnp_usb_early_connect(udc);
+	udc_data->caps.addr_before_status = 0U;
+	zassert_equal(ret, -ENOTSUP);
+	zassert_false(udc_is_initialized(udc), "the refused controller was initialised");
+	zassert_equal(status_now().state, PNP_USB_EARLY_STATE_OFF);
 
 	/*
 	 * 4. Connected early. The test sends nothing. A request that the controller

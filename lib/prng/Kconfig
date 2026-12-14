@@ -1,0 +1,11 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+config PNP_PRNG
+	bool "Seeded pseudo-random numbers"
+	help
+	  A generator of pseudo-random numbers whose sequence a seed of any
+	  length fixes: the same seed gives the same numbers on every device
+	  and every host. It also draws a number below a bound, each result
+	  equally likely. It calls no driver and no kernel service. It is not
+	  for keys or secrets: whoever knows the seed knows every number.

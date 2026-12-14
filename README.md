@@ -69,6 +69,12 @@ drive function with the test as the USB host on Zephyr's virtual USB controllers
 run only in QEMU against a disk in RAM. It builds for the device's board, under the drive
 function as well, but has not run there.
 
+A library under `lib/prng/` gives seeded pseudo-random numbers: a seed of any length fixes
+the whole sequence, the same on every device, and a draw below a bound gives each result
+with the same chance. It is not for keys or secrets. The application does not use it yet.
+It has run only in emulation, in QEMU. It builds for the device's board but has not run
+there.
+
 A library under `lib/status_led/` drives the device's two-colour LED. It shows the colour
 that a payload sets, under ranked indications with blink patterns, and it never lights
 both colours at once. It has run only in emulation, in QEMU. It builds for the device's
@@ -156,7 +162,7 @@ pull request.
 | `bringup/` | Bring-up images: small applications for the first power-up of a board |
 | `boards/` | Board definitions |
 | `drivers/`, `dts/bindings/` | Drivers and their devicetree bindings |
-| `lib/` | Libraries: the PnP Script virtual machine, the card's files, the card's front disk, the status LED, the supervisor (start cause, watchdog and restart), the USB device, its keyboard function and the early connect of the USB device |
+| `lib/` | Libraries: the PnP Script virtual machine, the card's files, the card's front disk, the generator of seeded pseudo-random numbers, the status LED, the supervisor (start cause, watchdog and restart), the USB device, its keyboard function and the early connect of the USB device |
 | `include/plugnpwn/` | Public headers of the board and the libraries |
 | `tests/` | Test suites, the test vectors and the host test program |
 | `scripts/` | Host tools |

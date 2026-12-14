@@ -6,6 +6,7 @@ menu "Libraries"
 
 rsource "card/Kconfig"
 rsource "drive/Kconfig"
+rsource "prng/Kconfig"
 rsource "status_led/Kconfig"
 rsource "supervisor/Kconfig"
 rsource "usb_device/Kconfig"

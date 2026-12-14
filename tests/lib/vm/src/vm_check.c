@@ -77,6 +77,7 @@ struct vm_check {
 	uint32_t exfil;
 	uint32_t attackmodes;
 	uint32_t waits;
+	uint32_t handlers;
 };
 
 /* Keeps the first difference of a run: it is the one worth reading. */
@@ -671,6 +672,8 @@ static void vm_check_end(struct vm_check *check, const struct pnp_vm *vm, uint8_
 	vm_check_count(check, VM_CHECK_ATTACKMODES, "attack mode statements", check->attackmodes,
 		       c->attackmode_count);
 	vm_check_count(check, VM_CHECK_WAITS, "calls of wait", check->waits, c->wait_count);
+	vm_check_count(check, VM_CHECK_HANDLERS, "requests for the handler", check->handlers,
+		       c->handler_count);
 
 	if (end == VM_CHECK_REFUSED) {
 		return;
@@ -744,14 +747,44 @@ static void vm_check_end(struct vm_check *check, const struct pnp_vm *vm, uint8_
  */
 static struct pnp_vm vm_check_machine;
 
-/* Delivers, in order, every event of the case whose time is not after the clock. */
+/* Asks for the button handler, and compares the answer with the case's. */
+static void vm_check_request(struct vm_check *check, struct pnp_vm *vm)
+{
+	const struct vm_check_case *c = check->c;
+	uint32_t n = check->handlers++;
+	bool taken = pnp_vm_request_handler(vm);
+
+	if ((c->checks & VM_CHECK_HANDLERS) == 0U) {
+		return;
+	}
+
+	if (n >= c->handler_count) {
+		vm_check_fail(check, "request %u for the handler: %s, none expected",
+			      (unsigned int)n, taken ? "true" : "false");
+	} else if (c->handlers[n] != taken) {
+		vm_check_fail(check, "request %u for the handler: %s, expected %s", (unsigned int)n,
+			      taken ? "true" : "false", c->handlers[n] ? "true" : "false");
+	}
+}
+
+/*
+ * Delivers, in order, every event of the case whose time is not after the
+ * clock, and makes each request for the handler that comes among them.
+ */
 static void vm_check_deliver(struct vm_check *check, struct pnp_vm *vm)
 {
 	const struct vm_check_case *c = check->c;
 
 	while (check->delivered < c->event_count &&
 	       c->events[check->delivered].time <= check->now) {
-		(void)pnp_vm_event(vm, c->events[check->delivered].event);
+		uint8_t event = c->events[check->delivered].event;
+
+		if (event == VM_CHECK_HANDLER) {
+			vm_check_request(check, vm);
+		} else {
+			(void)pnp_vm_event(vm, (enum pnp_vm_event)event);
+		}
+
 		check->delivered++;
 	}
 }

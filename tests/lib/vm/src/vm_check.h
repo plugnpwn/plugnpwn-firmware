@@ -32,6 +32,7 @@
 #define VM_CHECK_EXFIL       (1U << 9)
 #define VM_CHECK_ATTACKMODES (1U << 10)
 #define VM_CHECK_WAITS       (1U << 11)
+#define VM_CHECK_HANDLERS    (1U << 12)
 
 /* How a run ends. */
 enum vm_check_end {
@@ -59,10 +60,14 @@ struct vm_check_report {
 	uint8_t report[PNP_VM_REPORT_SIZE];
 };
 
-/* An event that the caller delivers, with its time in milliseconds. */
+/* The event of a vector that asks for the button handler instead of delivering an event. */
+#define VM_CHECK_HANDLER 0xFFU
+
+/* What the caller delivers, an event or a request for the handler, and its time in milliseconds. */
 struct vm_check_event {
 	int64_t time;
-	enum pnp_vm_event event;
+	/* An enum pnp_vm_event, or VM_CHECK_HANDLER. */
+	uint8_t event;
 };
 
 /* A call of the port's wait member: its time, and the events that end the wait. */
@@ -84,7 +89,7 @@ struct vm_check_case {
 	uint16_t input_count;
 	/* The port has the wait member: the case has events, if only an empty list. */
 	bool port_wait;
-	/* The events that the caller delivers, in the order of their times. */
+	/* The events that the caller delivers, and its requests, in the order of their times. */
 	const struct vm_check_event *events;
 	uint32_t event_count;
 	/* Which of the expectations below the case has. */
@@ -129,6 +134,9 @@ struct vm_check_case {
 	/* The calls of the port's wait member. */
 	const struct vm_check_wait *waits;
 	uint32_t wait_count;
+	/* What the requests for the button handler return, in order. */
+	const bool *handlers;
+	uint32_t handler_count;
 };
 
 /* The cases, and a buffer of the size of their largest image for the image of a run. */

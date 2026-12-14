@@ -111,10 +111,10 @@ struct pnp_start_records {
  *
  * @retval PNP_START_CAUSE_UPDATE The boot type is a boot after a firmware update.
  * @retval PNP_START_CAUSE_RESTART Otherwise, SCRATCH0 holds the restart marker.
+ * @retval PNP_START_CAUSE_WATCHDOG Otherwise, the watchdog's REASON is not 0.
  * @retval PNP_START_CAUSE_DEBUG Otherwise, the chip reset record holds a debugger's reset: a
  *         reset request from the Arm debugger, a rescue reset or a system reset request from the
  *         RISC-V debugger.
- * @retval PNP_START_CAUSE_WATCHDOG Otherwise, the watchdog's REASON is not 0.
  * @retval PNP_START_CAUSE_POWER Otherwise, the chip reset record holds a power-on, a brown-out
  *         or the RUN pin, and SCRATCH1 lacks the run marker.
  * @retval PNP_START_CAUSE_OTHER No row matches.

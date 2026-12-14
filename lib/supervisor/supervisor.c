@@ -83,13 +83,15 @@ static bool after_power_on(const struct pnp_start_records *records)
 
 /*
  * The first row that matches gives the cause. A restart or an update resets the chip through
- * the watchdog, so their rows come before the watchdog's.
+ * the watchdog, so their rows come before the watchdog's. The watchdog's row comes before the
+ * debugger's: REASON is the fresh record of the reset that just happened, while the power
+ * manager keeps its record of a debugger's reset across a reset by the watchdog.
  */
 static const struct start_row start_table[] = {
 	{after_update, PNP_START_CAUSE_UPDATE},
 	{after_restart, PNP_START_CAUSE_RESTART},
-	{after_debug_reset, PNP_START_CAUSE_DEBUG},
 	{after_watchdog_reset, PNP_START_CAUSE_WATCHDOG},
+	{after_debug_reset, PNP_START_CAUSE_DEBUG},
 	{after_power_on, PNP_START_CAUSE_POWER},
 };
 

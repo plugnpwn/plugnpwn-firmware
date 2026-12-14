@@ -65,7 +65,7 @@ static const struct table_case table_cases[] = {
 	{"update after a run",
 	 {0U, 0U, PNP_START_BOOT_TYPE_FLASH_UPDATE, 0U, PNP_START_RAN_MARKER},
 	 PNP_START_CAUSE_UPDATE},
-	/* Row 2: the restart marker, over a debugger's reset, REASON and power. */
+	/* Row 2: the restart marker, over REASON, a debugger's reset and power. */
 	{"restart, rows 3 to 5 set",
 	 {PNP_START_CHIP_RESET_RESCUE | PNP_START_CHIP_RESET_BOR, 2U, 0, PNP_START_RESTART_MARKER,
 	  0U},
@@ -73,25 +73,29 @@ static const struct table_case table_cases[] = {
 	{"restart through the watchdog",
 	 {CHIP_RESET_UNREAD, 2U, 0, PNP_START_RESTART_MARKER, PNP_START_RAN_MARKER},
 	 PNP_START_CAUSE_RESTART},
-	/* Row 3: each debugger's reset, over REASON and power. */
-	{"Arm debugger",
-	 {PNP_START_CHIP_RESET_DP_RESET_REQ | PNP_START_CHIP_RESET_POR, 1U, 0, 0U, 0U},
-	 PNP_START_CAUSE_DEBUG},
-	{"rescue",
-	 {PNP_START_CHIP_RESET_RESCUE, 0U, 0, 0U, PNP_START_RAN_MARKER},
-	 PNP_START_CAUSE_DEBUG},
-	{"RISC-V debugger",
-	 {PNP_START_CHIP_RESET_HZD_SYS_RESET_REQ | PNP_START_CHIP_RESET_RUN_LOW, 1U, 0, 0U, 0U},
-	 PNP_START_CAUSE_DEBUG},
-	/* Row 4: REASON, over power. */
+	/* Row 3: REASON, over a debugger's reset and power. */
 	{"watchdog, power-on set",
 	 {PNP_START_CHIP_RESET_POR, 1U, 0, 0U, 0U},
 	 PNP_START_CAUSE_WATCHDOG},
 	{"watchdog after a run",
 	 {CHIP_RESET_UNREAD, 1U, 0, 0U, PNP_START_RAN_MARKER},
 	 PNP_START_CAUSE_WATCHDOG},
+	/* A timeout after a debugger's reset, whose record the power manager keeps. */
+	{"watchdog after a debugger's reset",
+	 {PNP_START_CHIP_RESET_DP_RESET_REQ, 1U, 0, 0U, PNP_START_RAN_MARKER},
+	 PNP_START_CAUSE_WATCHDOG},
 	/* REASON with only its bit of a forced reset. */
 	{"watchdog forced", {0U, 2U, 0, 0U, PNP_START_RAN_MARKER}, PNP_START_CAUSE_WATCHDOG},
+	/* Row 4: each debugger's reset, over power. */
+	{"Arm debugger",
+	 {PNP_START_CHIP_RESET_DP_RESET_REQ | PNP_START_CHIP_RESET_POR, 0U, 0, 0U, 0U},
+	 PNP_START_CAUSE_DEBUG},
+	{"rescue",
+	 {PNP_START_CHIP_RESET_RESCUE, 0U, 0, 0U, PNP_START_RAN_MARKER},
+	 PNP_START_CAUSE_DEBUG},
+	{"RISC-V debugger",
+	 {PNP_START_CHIP_RESET_HZD_SYS_RESET_REQ | PNP_START_CHIP_RESET_RUN_LOW, 0U, 0, 0U, 0U},
+	 PNP_START_CAUSE_DEBUG},
 	/* Row 5: each reset that comes with power, without the run marker. */
 	{"power-on", {PNP_START_CHIP_RESET_POR, 0U, 0, 0U, 0U}, PNP_START_CAUSE_POWER},
 	{"brown-out", {PNP_START_CHIP_RESET_BOR, 0U, 0, 0U, 0U}, PNP_START_CAUSE_POWER},
@@ -160,10 +164,10 @@ static void check_combination(uint32_t set, uint32_t reason)
 		expected = PNP_START_CAUSE_UPDATE;
 	} else if ((set & SET_RESTART) != 0U) {
 		expected = PNP_START_CAUSE_RESTART;
-	} else if ((set & SET_DEBUG) != 0U) {
-		expected = PNP_START_CAUSE_DEBUG;
 	} else if ((set & SET_REASON) != 0U) {
 		expected = PNP_START_CAUSE_WATCHDOG;
+	} else if ((set & SET_DEBUG) != 0U) {
+		expected = PNP_START_CAUSE_DEBUG;
 	} else if (((set & SET_POWER) != 0U) && ((set & SET_RAN) == 0U)) {
 		expected = PNP_START_CAUSE_POWER;
 	} else {

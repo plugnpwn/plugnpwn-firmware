@@ -31,6 +31,7 @@
 #define VM_CHECK_LEDS        (1U << 8)
 #define VM_CHECK_EXFIL       (1U << 9)
 #define VM_CHECK_ATTACKMODES (1U << 10)
+#define VM_CHECK_WAITS       (1U << 11)
 
 /* How a run ends. */
 enum vm_check_end {
@@ -42,6 +43,8 @@ enum vm_check_end {
 	VM_CHECK_RESTART,
 	/* The machine refused the image. */
 	VM_CHECK_REFUSED,
+	/* The machine was blocked, and no event of the case was left. */
+	VM_CHECK_BLOCKED,
 };
 
 /* A reserved variable with a value. */
@@ -56,6 +59,18 @@ struct vm_check_report {
 	uint8_t report[PNP_VM_REPORT_SIZE];
 };
 
+/* An event that the caller delivers, with its time in milliseconds. */
+struct vm_check_event {
+	int64_t time;
+	enum pnp_vm_event event;
+};
+
+/* A call of the port's wait member: its time, and the events that end the wait. */
+struct vm_check_wait {
+	int64_t time;
+	uint32_t events;
+};
+
 struct vm_check_case {
 	const char *name;
 	/* The image; NULL when it has no byte. */
@@ -67,6 +82,11 @@ struct vm_check_case {
 	/* The reserved variables that the caller supplies. */
 	const struct vm_check_pair *inputs;
 	uint16_t input_count;
+	/* The port has the wait member: the case has events, if only an empty list. */
+	bool port_wait;
+	/* The events that the caller delivers, in the order of their times. */
+	const struct vm_check_event *events;
+	uint32_t event_count;
 	/* Which of the expectations below the case has. */
 	uint16_t checks;
 	/* How the run ends: an enum vm_check_end and an enum pnp_vm_fault. */
@@ -106,6 +126,9 @@ struct vm_check_case {
 	/* The attack mode statements, each as text; see vm_check.c for the form. */
 	const char *const *attackmodes;
 	uint32_t attackmode_count;
+	/* The calls of the port's wait member. */
+	const struct vm_check_wait *waits;
+	uint32_t wait_count;
 };
 
 /* The cases, and a buffer of the size of their largest image for the image of a run. */

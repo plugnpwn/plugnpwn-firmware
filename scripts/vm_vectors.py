@@ -27,8 +27,8 @@ Numbers that an image can hold (the words of keystrokes, register values,
 exfiltrated values, ids and values of reserved variables) are strings of
 hexadecimal digits. Times, counts, unit indices and LED commands are JSON
 numbers written as integers, without a fraction or an exponent; the time of a
-report is decimal digits inside its string. White space in an image is
-ignored. An object that gives a member twice is refused.
+report, of an event and of a wait is decimal digits inside its string. White
+space in an image is ignored. An object that gives a member twice is refused.
 
 Members of a case, all but ``name``, ``image`` and ``expect`` optional:
 
@@ -51,6 +51,22 @@ Members of a case, all but ``name``, ``image`` and ``expect`` optional:
     The most steps to run; 200000 when absent.
 ``restarts``
     How many restarts of the payload to follow; 0 when absent.
+``events``
+    The events that the caller delivers, in order, each ``"<time> <name>"``:
+    the time in milliseconds in decimal digits, never before the time of the
+    event before it, and one of the names ``button``, ``storage_active``,
+    ``storage_idle``, ``caps_on``, ``caps_off``, ``num_on``, ``num_off``,
+    ``scroll_on`` and ``scroll_off``. A case with this member, even with an
+    empty list, gives the machine a port with the member ``wait``; without
+    it the port has none, and a wait for an event ends the payload as
+    unsupported.
+
+The clock of a run starts at 0. Before each step every event whose time is
+not after the clock is delivered, in order. After the step, a wait for a time
+takes the clock to its end, or to the time of the next event when that comes
+first. A wait for an event, and the end of the payload, take the clock to the
+time of the next event; with no event left they end the run, as ``blocked``
+and as ``done``. The step limit ends a run as ``running``.
 
 Members of ``expect``, all but ``end`` optional; a member that is absent is
 not compared:
@@ -58,15 +74,16 @@ not compared:
 ``end``
     How the run ends and the fault of the machine, ``"<end> <fault>"``. The
     end is ``done``, ``running`` (the step limit was reached), ``restart``
-    (one restart more than the case follows) or ``refused`` (the machine did
-    not accept the image). The fault is ``none``, ``truncated``, ``pool``,
-    ``block``, ``target``, ``stack`` or ``unsupported``. A machine that
-    refused its image has no fault, and no registers, boundaries or reserved
+    (one restart more than the case follows), ``refused`` (the machine did
+    not accept the image) or ``blocked`` (the machine waits for an event,
+    and no event is left). The fault is ``none``, ``truncated``, ``pool``,
+    ``block``, ``target``, ``stack`` or ``unsupported``. A blocked machine
+    has no fault: its end is ``blocked none``. A machine that refused its
+    image has no fault either, and no registers, boundaries or reserved
     variables to compare: its end is ``refused none``, and beside it these
     three members are refused.
 ``time``
-    The time at the end, in milliseconds from the start. Every wait ends at
-    once, so the time is the sum of the waits.
+    The clock when the run ends, in milliseconds from the start.
 ``delay_ms``
     The sum of the delays.
 ``strokes``
@@ -98,6 +115,12 @@ not compared:
 ``attackmodes``
     The attack mode statements in order, each as the text that
     ``tests/lib/vm/src/vm_check.c`` gives it, of at most 559 characters.
+``waits``
+    The calls of the port's member ``wait`` in order, each
+    ``"<time> <names>"``: the time in milliseconds in decimal digits, then
+    the names of the events that end the wait, joined by ``+``: each name
+    once, in the order in which ``events`` above names them, ``button``
+    first.
 
 Usage::
 
@@ -185,6 +208,7 @@ ENDS = {
     "running": "VM_CHECK_RUNNING",
     "restart": "VM_CHECK_RESTART",
     "refused": "VM_CHECK_REFUSED",
+    "blocked": "VM_CHECK_BLOCKED",
 }
 FAULTS = {
     "none": "PNP_VM_FAULT_NONE",
@@ -194,6 +218,18 @@ FAULTS = {
     "target": "PNP_VM_FAULT_TARGET",
     "stack": "PNP_VM_FAULT_STACK",
     "unsupported": "PNP_VM_FAULT_UNSUPPORTED",
+}
+# The events, by the names of a vector and in C, in the order of their bits in a wait.
+EVENTS = {
+    "button": "PNP_VM_EVENT_BUTTON",
+    "storage_active": "PNP_VM_EVENT_STORAGE_ACTIVE",
+    "storage_idle": "PNP_VM_EVENT_STORAGE_IDLE",
+    "caps_on": "PNP_VM_EVENT_CAPS_ON",
+    "caps_off": "PNP_VM_EVENT_CAPS_OFF",
+    "num_on": "PNP_VM_EVENT_NUM_ON",
+    "num_off": "PNP_VM_EVENT_NUM_OFF",
+    "scroll_on": "PNP_VM_EVENT_SCROLL_ON",
+    "scroll_off": "PNP_VM_EVENT_SCROLL_OFF",
 }
 
 FILE_MEMBERS = frozenset({"about", "inputs", "cases"})
@@ -208,6 +244,7 @@ CASE_MEMBERS = frozenset(
         "inputs",
         "steps",
         "restarts",
+        "events",
         "expect",
     }
 )
@@ -225,6 +262,7 @@ EXPECT_MEMBERS = frozenset(
         "leds",
         "exfil",
         "attackmodes",
+        "waits",
     }
 )
 
@@ -263,7 +301,7 @@ def _once(members: Mapping[str, Any], what: str) -> None:
 
 @dataclasses.dataclass(frozen=True)
 class Case:
-    """One case, with its numbers as numbers. ``None`` is an absent expectation."""
+    """One case, with its numbers as numbers. ``None`` is an absent member."""
 
     name: str
     image: bytes
@@ -272,6 +310,8 @@ class Case:
     restarts: int
     end: str
     fault: str
+    # The events as times and names; None gives the machine a port without wait.
+    events: tuple[tuple[int, str], ...] | None = None
     time: int | None = None
     delay_ms: int | None = None
     strokes: tuple[int, ...] | None = None
@@ -283,6 +323,7 @@ class Case:
     leds: tuple[int, ...] | None = None
     exfil: tuple[int, ...] | None = None
     attackmodes: tuple[str, ...] | None = None
+    waits: tuple[tuple[int, tuple[str, ...]], ...] | None = None
 
 
 def _word(text: Any, what: str) -> int:
@@ -347,21 +388,64 @@ def _end(text: Any) -> tuple[str, str]:
     return words[0], words[1]
 
 
+def _digits(word: str) -> bool:
+    """Whether a word is decimal digits, of the ten that ASCII has."""
+    return word.isascii() and word.isdigit()
+
+
+def _time(digits: str, what: str) -> int:
+    """A time in milliseconds from decimal digits, up to the last time."""
+    # int() refuses more than 4,300 digits; the last time has 19.
+    digits = digits.lstrip("0") or "0"
+    if len(digits) > len(str(TIME_MAX)):
+        raise VectorError(f"{what}: a time of {len(digits)} digits is too large")
+    return _count(int(digits), what, TIME_MAX)
+
+
 def _report(text: Any) -> tuple[int, bytes]:
     words = text.split() if isinstance(text, str) else []
     if (
         len(words) != 2
-        or not words[0].isascii()
-        or not words[0].isdigit()
+        or not _digits(words[0])
         or len(words[1]) != 2 * REPORT_SIZE
         or _HEX.fullmatch(words[1]) is None
     ):
         raise VectorError(f"reports: {text!r} is not '<time> <sixteen digits>'")
-    # int() refuses more than 4,300 digits; the last time has 19.
-    digits = words[0].lstrip("0") or "0"
-    if len(digits) > len(str(TIME_MAX)):
-        raise VectorError(f"reports: a time of {len(digits)} digits is too large")
-    return _count(int(digits), "reports", TIME_MAX), bytes.fromhex(words[1])
+    return _time(words[0], "reports"), bytes.fromhex(words[1])
+
+
+def _event(text: Any) -> tuple[int, str]:
+    words = text.split() if isinstance(text, str) else []
+    if len(words) != 2 or not _digits(words[0]):
+        raise VectorError(f"events: {text!r} is not '<time> <name>'")
+    if words[1] not in EVENTS:
+        raise VectorError(f"events: {words[1]!r} is not the name of an event")
+    return _time(words[0], "events"), words[1]
+
+
+def _events(value: Any) -> tuple[tuple[int, str], ...]:
+    entries = _list(value, "events")
+    events = tuple(_event(entry) for entry in entries)
+    for index, (earlier, later) in enumerate(itertools.pairwise(events)):
+        if later[0] < earlier[0]:
+            raise VectorError(f"events: {entries[index + 1]!r} comes before the event before it")
+    return events
+
+
+def _wait(text: Any) -> tuple[int, tuple[str, ...]]:
+    words = text.split() if isinstance(text, str) else []
+    if len(words) != 2 or not _digits(words[0]):
+        raise VectorError(f"waits: {text!r} is not '<time> <names>'")
+    names = tuple(words[1].split("+"))
+    for name in names:
+        if name not in EVENTS:
+            raise VectorError(f"waits: {name!r} is not the name of an event")
+    order = list(EVENTS)
+    if any(
+        order.index(later) <= order.index(earlier) for earlier, later in itertools.pairwise(names)
+    ):
+        raise VectorError(f"waits: {text!r} does not name its events once each, in their order")
+    return _time(words[0], "waits"), names
 
 
 def _write(text: Any) -> tuple[int, int]:
@@ -442,6 +526,8 @@ def parse_case(document: Any, file_inputs: Mapping[int, int]) -> Case:
         for member in ("registers", "boundaries", "reserved"):
             if member in expect:
                 raise VectorError(f"expect: {member!r} beside the end 'refused'")
+    if end == "blocked" and fault != "none":
+        raise VectorError(f"end: {expect['end']!r}: a blocked machine has no fault")
     inputs = dict(file_inputs)
     inputs.update(_pairs(document.get("inputs", {}), "inputs"))
     if len(inputs) > INPUT_MAX:
@@ -458,6 +544,7 @@ def parse_case(document: Any, file_inputs: Mapping[int, int]) -> Case:
         restarts=_count(document.get("restarts", 0), "restarts", 0xFFFFFFFF),
         end=end,
         fault=fault,
+        events=_events(document["events"]) if "events" in document else None,
         time=optional("time", lambda value: _count(value, "time", TIME_MAX)),
         delay_ms=optional("delay_ms", lambda value: _count(value, "delay_ms", 2**64 - 1)),
         strokes=optional("strokes", lambda value: _words(value, "strokes")),
@@ -476,6 +563,7 @@ def parse_case(document: Any, file_inputs: Mapping[int, int]) -> Case:
         ),
         exfil=optional("exfil", lambda value: _words(value, "exfil")),
         attackmodes=optional("attackmodes", _statements),
+        waits=optional("waits", lambda value: tuple(_wait(item) for item in _list(value, "waits"))),
     )
 
 
@@ -548,6 +636,18 @@ def _pair_items(pairs: Iterable[tuple[int, int]]) -> list[str]:
     return [f"{{0x{key:04x}, 0x{value:04x}}}" for key, value in pairs]
 
 
+def _event_items(events: Iterable[tuple[int, str]]) -> list[str]:
+    return [f"{{{time}LL, {EVENTS[name]}}}" for time, name in events]
+
+
+def _wait_items(waits: Iterable[tuple[int, tuple[str, ...]]]) -> list[str]:
+    """Each wait with its events as the bits of the enum that C gives them."""
+    return [
+        f"{{{time}LL, {' | '.join(f'(1U << {EVENTS[name]})' for name in names)}}}"
+        for time, names in waits
+    ]
+
+
 class _Members:
     """The members of one case in the table, and the arrays that they point to."""
 
@@ -596,6 +696,9 @@ def _case_members(index: int, case: Case) -> _Members:
     entry.add("restarts", f"{case.restarts}U")
     if case.inputs:
         entry.array("struct vm_check_pair", "inputs", "input_count", _pair_items(case.inputs), 4)
+    if case.events is not None:
+        entry.add("port_wait", "true")
+        entry.array("struct vm_check_event", "events", "event_count", _event_items(case.events), 2)
     entry.add("end", ENDS[case.end])
     entry.add("fault", FAULTS[case.fault])
     if case.time is not None:
@@ -678,6 +781,14 @@ def _case_members(index: int, case: Case) -> _Members:
         "attackmodes",
         "attackmode_count",
         items(case.attackmodes, lambda statements: [f'"{text}"' for text in statements]),
+        1,
+    )
+    entry.expectation(
+        "VM_CHECK_WAITS",
+        "struct vm_check_wait",
+        "waits",
+        "wait_count",
+        items(case.waits, _wait_items),
         1,
     )
     entry.add("checks", " | ".join(entry.checks) if entry.checks else "0U")

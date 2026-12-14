@@ -47,6 +47,7 @@ FULL = {
     "inputs": {"42f3": "7"},
     "steps": 50,
     "restarts": 2,
+    "events": ["7 caps_on", "9 button"],
     "expect": {
         "end": "restart none",
         "time": 5,
@@ -60,6 +61,7 @@ FULL = {
         "leds": [1, 2, 0],
         "exfil": ["ffff"],
         "attackmodes": ["1 vid=3412 pid=7856"],
+        "waits": ["5 button+num_off"],
     },
 }
 
@@ -120,6 +122,7 @@ class ParseTest(unittest.TestCase):
                     restarts=2,
                     end="restart",
                     fault="none",
+                    events=((7, "caps_on"), (9, "button")),
                     time=5,
                     delay_ms=0,
                     strokes=(0x0204,),
@@ -134,6 +137,7 @@ class ParseTest(unittest.TestCase):
                     leds=(1, 2, 0),
                     exfil=(0xFFFF,),
                     attackmodes=("1 vid=3412 pid=7856",),
+                    waits=((5, ("button", "num_off")),),
                 )
             ],
         )
@@ -141,8 +145,8 @@ class ParseTest(unittest.TestCase):
     def test_every_end_and_fault(self) -> None:
         for end in vm_vectors.ENDS:
             for fault in vm_vectors.FAULTS:
-                # A machine that refused its image has no fault.
-                if end == "refused" and fault != "none":
+                # A machine that refused its image, or that is blocked, has no fault.
+                if end in ("refused", "blocked") and fault != "none":
                     continue
                 with self.subTest(end=end, fault=fault):
                     (parsed,) = parse(expecting(end=f"{end} {fault}"))
@@ -220,6 +224,37 @@ class ParseTest(unittest.TestCase):
         document = case(what="A rule.", source="STRING a", ruling="R12", compilers=["studio"])
         self.assertEqual(parse(document), parse(case()))
 
+    def test_events(self) -> None:
+        # Two events at one time, a time with leading zeros, and every name.
+        (parsed,) = parse(
+            case(events=["0 button", "0 caps_on", "007 num_off", f"{2**63 - 1} scroll_off"])
+        )
+        self.assertEqual(
+            parsed.events,
+            ((0, "button"), (0, "caps_on"), (7, "num_off"), (2**63 - 1, "scroll_off")),
+        )
+        (parsed,) = parse(
+            case(events=[f"{index} {name}" for index, name in enumerate(vm_vectors.EVENTS)])
+        )
+        self.assertEqual([name for _, name in parsed.events], list(vm_vectors.EVENTS))
+
+    def test_events_that_are_empty_are_not_absent(self) -> None:
+        # The member gives the port its wait member, also without an event.
+        with_none, without = parse(case(name="group/none", events=[]), case())
+        self.assertEqual(with_none.events, ())
+        self.assertIsNone(without.events)
+
+    def test_waits(self) -> None:
+        (parsed,) = parse(
+            expecting(waits=["0 button", "05 caps_on+caps_off", "7 " + "+".join(vm_vectors.EVENTS)])
+        )
+        self.assertEqual(
+            parsed.waits,
+            ((0, ("button",)), (5, ("caps_on", "caps_off")), (7, tuple(vm_vectors.EVENTS))),
+        )
+        (parsed,) = parse(expecting(waits=[]))
+        self.assertEqual(parsed.waits, ())
+
 
 class MalformedTest(unittest.TestCase):
     """A vector file that is not well formed is refused, and the message says where."""
@@ -268,8 +303,10 @@ class MalformedTest(unittest.TestCase):
             (case(expect=[]), "expect: not an object"),
             (case(expect={}), "expect: no member 'end'"),
             (case(note="A member that no case has."), "case: unknown member 'note'"),
-            # A member of the case that is put among the expectations.
+            # A member of the case that is put among the expectations, and the reverse.
             (expecting(ruling="R1"), "expect: unknown member 'ruling'"),
+            (expecting(events=[]), "expect: unknown member 'events'"),
+            (case(waits=[]), "case: unknown member 'waits'"),
             (case(inputs=[]), "inputs: not an object"),
         ):
             with self.subTest(document=document):
@@ -346,6 +383,18 @@ class MalformedTest(unittest.TestCase):
                     self.refused(vector_file(document)),
                     f"file.json: group/case: end: 'refused {fault}': "
                     "a machine that refused its image has no fault",
+                )
+
+    def test_fault_beside_blocked(self) -> None:
+        for fault in vm_vectors.FAULTS:
+            if fault == "none":
+                continue
+            with self.subTest(fault=fault):
+                document = case(events=[], expect={"end": f"blocked {fault}"})
+                self.assertEqual(
+                    self.refused(vector_file(document)),
+                    f"file.json: group/case: end: 'blocked {fault}': "
+                    "a blocked machine has no fault",
                 )
 
     def test_names(self) -> None:
@@ -529,13 +578,102 @@ class MalformedTest(unittest.TestCase):
         )
 
     def test_lists(self) -> None:
-        for member in ("reports", "writes", "leds", "attackmodes"):
+        for member in ("reports", "writes", "leds", "attackmodes", "waits"):
             for value in ("1", 1):
                 with self.subTest(member=member, value=value):
                     self.assertEqual(
                         self.refused(vector_file(expecting(**{member: value}))),
                         f"file.json: group/case: {member}: not a list",
                     )
+        for value in ("0 button", {"0": "button"}, None):
+            with self.subTest(member="events", value=value):
+                self.assertEqual(
+                    self.refused(vector_file(case(events=value))),
+                    "file.json: group/case: events: not a list",
+                )
+
+    def test_events(self) -> None:
+        for event in (
+            "button",
+            "0",
+            "0 button now",
+            "button 0",
+            "-1 button",
+            "+1 button",
+            "0x5 button",
+            "1.5 button",
+            # A digit that is not one of the ten.
+            "٥ button",
+            ["0", "button"],
+            5,
+            None,
+        ):
+            with self.subTest(event=event):
+                self.assertEqual(
+                    self.refused(vector_file(case(events=[event]))),
+                    f"file.json: group/case: events: {event!r} is not '<time> <name>'",
+                )
+        # The names are those of the events, in lower case and with an underline.
+        for name in ("Button", "caps-on", "capslock", "caps", "num_on+num_off", "?"):
+            with self.subTest(name=name):
+                self.assertEqual(
+                    self.refused(vector_file(case(events=[f"5 {name}"]))),
+                    f"file.json: group/case: events: {name!r} is not the name of an event",
+                )
+        self.assertEqual(
+            self.refused(vector_file(case(events=[f"{2**63} button"]))),
+            f"file.json: group/case: events: {2**63} is not a whole number from 0 to {2**63 - 1}",
+        )
+        # More digits than int() reads.
+        self.assertEqual(
+            self.refused(vector_file(case(events=["1" + "0" * 5000 + " button"]))),
+            "file.json: group/case: events: a time of 5001 digits is too large",
+        )
+
+    def test_events_whose_times_decrease(self) -> None:
+        for events, entry in (
+            (["10 button", "9 button"], "9 button"),
+            (["0 button", "5 caps_on", "5 caps_off", "4 num_on"], "4 num_on"),
+            # The first that comes too early is named.
+            (["5 button", "3 button", "1 button"], "3 button"),
+        ):
+            with self.subTest(events=events):
+                self.assertEqual(
+                    self.refused(vector_file(case(events=events))),
+                    f"file.json: group/case: events: {entry!r} comes before the event before it",
+                )
+
+    def test_waits(self) -> None:
+        for wait in ("button", "0", "0 button now", "x button", "-1 button", "٥ button", 5):
+            with self.subTest(wait=wait):
+                self.assertEqual(
+                    self.refused(vector_file(expecting(waits=[wait]))),
+                    f"file.json: group/case: waits: {wait!r} is not '<time> <names>'",
+                )
+        for wait, name in (
+            ("0 bogus", "bogus"),
+            ("0 button+", ""),
+            ("0 +button", ""),
+            ("0 button++caps_on", ""),
+            ("0 button+Caps_on", "Caps_on"),
+        ):
+            with self.subTest(wait=wait):
+                self.assertEqual(
+                    self.refused(vector_file(expecting(waits=[wait]))),
+                    f"file.json: group/case: waits: {name!r} is not the name of an event",
+                )
+        # One spelling for the events of a wait: in their order, each once.
+        for wait in ("0 caps_off+caps_on", "0 button+button", "0 num_on+caps_on+caps_off"):
+            with self.subTest(wait=wait):
+                self.assertEqual(
+                    self.refused(vector_file(expecting(waits=[wait]))),
+                    f"file.json: group/case: waits: {wait!r} "
+                    "does not name its events once each, in their order",
+                )
+        self.assertEqual(
+            self.refused(vector_file(expecting(waits=[f"{2**63} button"]))),
+            f"file.json: group/case: waits: {2**63} is not a whole number from 0 to {2**63 - 1}",
+        )
 
     def test_inputs(self) -> None:
         # The tables count the inputs of a case in 16 bits.
@@ -656,6 +794,10 @@ class GenerateTest(ScratchTestCase):
             "static const uint8_t leds_1[] = {\n\t1U, 2U, 0U,\n};",
             "static const uint16_t exfil_1[] = {\n\t0xffff,\n};",
             'static const char *const attackmodes_1[] = {\n\t"1 vid=3412 pid=7856",\n};',
+            "static const struct vm_check_event events_1[] = {\n"
+            "\t{7LL, PNP_VM_EVENT_CAPS_ON}, {9LL, PNP_VM_EVENT_BUTTON},\n};",
+            "static const struct vm_check_wait waits_1[] = {\n"
+            "\t{5LL, (1U << PNP_VM_EVENT_BUTTON) | (1U << PNP_VM_EVENT_NUM_OFF)},\n};",
         ):
             with self.subTest(text=text):
                 self.assertIn(text, source)
@@ -667,6 +809,9 @@ class GenerateTest(ScratchTestCase):
             ".restarts = 2U,",
             ".inputs = inputs_1,",
             ".input_count = 1U,",
+            ".port_wait = true,",
+            ".events = events_1,",
+            ".event_count = 2U,",
             ".end = VM_CHECK_RESTART,",
             ".fault = PNP_VM_FAULT_NONE,",
             ".time = 5LL,",
@@ -689,13 +834,25 @@ class GenerateTest(ScratchTestCase):
             ".exfil_count = 1U,",
             ".attackmodes = attackmodes_1,",
             ".attackmode_count = 1U,",
+            ".waits = waits_1,",
+            ".wait_count = 1U,",
             ".checks = VM_CHECK_TIME | VM_CHECK_DELAY | VM_CHECK_STROKES | VM_CHECK_REPORTS | "
             "VM_CHECK_REGISTERS | VM_CHECK_BOUNDARIES | VM_CHECK_RESERVED | VM_CHECK_WRITES | "
-            "VM_CHECK_LEDS | VM_CHECK_EXFIL | VM_CHECK_ATTACKMODES,",
+            "VM_CHECK_LEDS | VM_CHECK_EXFIL | VM_CHECK_ATTACKMODES | VM_CHECK_WAITS,",
         ):
             with self.subTest(member=member):
                 self.assertIn(f"\t\t{member}\n", source)
         self.assertIn("const size_t vm_check_case_count = 2U;", source)
+        # The smallest case has no events: its port has no wait member.
+        self.assertEqual(source.count(".port_wait = true,"), 1)
+
+    def test_events_without_an_item(self) -> None:
+        source = vm_vectors.generate(parse(case(events=[])))
+        self.assertIn("\t\t.port_wait = true,\n", source)
+        self.assertIn("\t\t.event_count = 0U,\n", source)
+        # A list without an item has no array, and events are not an expectation.
+        self.assertNotIn("events_0", source)
+        self.assertIn("\t\t.checks = 0U,\n", source)
 
     def test_an_expectation_that_is_empty_is_compared(self) -> None:
         source = vm_vectors.generate(parse(expecting(strokes=[], writes=[])))
@@ -747,6 +904,7 @@ class GenerateTest(ScratchTestCase):
             FULL,
             case(name="group/empty", image="", expect={"end": "refused none"}),
             case(name="group/none", expect={"end": "done truncated", "strokes": [], "leds": []}),
+            case(name="group/no-event", events=[], expect={"end": "blocked none", "waits": []}),
             # Every end and every fault, by its name in C.
             *(case(name=f"end/{end}", expect={"end": f"{end} none"}) for end in vm_vectors.ENDS),
             *(
@@ -876,9 +1034,14 @@ WRONG_FRAME = {
 }
 
 
-def wrong(name: str, image: str, **expect: Any) -> dict[str, Any]:
-    """A case that expects a clean end, with expectations added or changed."""
-    return {"name": f"wrong/{name}", "image": image, "expect": {"end": "done none", **expect}}
+def wrong(
+    name: str, image: str, *, events: list[str] | None = None, **expect: Any
+) -> dict[str, Any]:
+    """A case that expects a clean end, with expectations added or changed, and events if given."""
+    document = {"name": f"wrong/{name}", "image": image, "expect": {"end": "done none", **expect}}
+    if events is not None:
+        document["events"] = events
+    return document
 
 
 # Vectors that are wrong, each with the difference that the comparison must find. A
@@ -1060,6 +1223,57 @@ WRONG = (
     (
         wrong("statement-unexpected", "f1f1 f1f1", attackmodes=[]),
         'attack mode statement 0: "1", none expected',
+    ),
+    # Waits for an event, the end blocked, and the clock that events move.
+    (wrong("wait-missing", "ffff", waits=["0 button"]), "0 calls of wait, expected 1"),
+    (
+        wrong("wait-without-member", "eaea", end="blocked none"),
+        "ended as done with fault unsupported, expected blocked with fault none",
+    ),
+    (
+        wrong("blocked-missing", "eaea", events=[]),
+        "ended as blocked with fault none, expected done with fault none",
+    ),
+    (
+        wrong("blocked-unexpected", "ffff", events=[], end="blocked none"),
+        "ended as done with fault none, expected blocked with fault none",
+    ),
+    (
+        wrong("wait-late", "eaea", events=[], end="blocked none", waits=["1 button"]),
+        "wait 0: button at 0 ms, expected button at 1 ms",
+    ),
+    (
+        wrong("wait-early", "0400 eaea", events=[], end="blocked none", waits=["4 button"]),
+        "wait 0: button at 5 ms, expected button at 4 ms",
+    ),
+    (
+        wrong("wait-events-other", "eaea", events=[], end="blocked none", waits=["0 caps_on"]),
+        "wait 0: button at 0 ms, expected caps_on at 0 ms",
+    ),
+    (
+        wrong("wait-events-fewer", "03ea", events=[], end="blocked none", waits=["0 caps_on"]),
+        "wait 0: caps_on+caps_off at 0 ms, expected caps_on at 0 ms",
+    ),
+    (
+        wrong("wait-unexpected", "eaea", events=[], end="blocked none", waits=[]),
+        "wait 0: button at 0 ms, none expected",
+    ),
+    (
+        wrong("wait-count", "eaea", events=[], end="blocked none", waits=["0 button", "0 button"]),
+        "1 calls of wait, expected 2",
+    ),
+    (
+        wrong("time-of-the-event", "eaea 0400", events=["10 button"], time=10),
+        "ended at 15 ms, expected 10 ms",
+    ),
+    (
+        wrong(
+            "report-after-the-event",
+            "eaea 0400",
+            events=["10 button"],
+            reports=["0 0000040000000000", "5 0000000000000000"],
+        ),
+        "report 0: 0000040000000000 at 10 ms, expected 0000040000000000 at 0 ms",
     ),
 )
 

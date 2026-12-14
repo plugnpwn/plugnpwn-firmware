@@ -51,6 +51,26 @@ BUILD_ASSERT(IS_ENABLED(CONFIG_CLOCK_CONTROL_RPI_PICO) &&
 	     "The BOOTSEL button needs the clock driver to take TIMER0 out of reset and start its "
 	     "ticks");
 
+/*
+ * The guard and the settle wait read TIMER0 in microseconds. The clock driver gives each tick
+ * generator, which counts cycles of the reference clock, the crystal's frequency in whole
+ * megahertz as the cycles of a tick, so a tick lasts a microsecond only while the reference
+ * clock runs from the crystal, undivided, and the crystal runs at a whole number of megahertz.
+ */
+#define CLK_REF_NODE DT_NODELABEL(clk_ref)
+#define XOSC_NODE    DT_NODELABEL(xosc)
+#define CLK_REF_IS_XOSC                                                                            \
+	(DT_SAME_NODE(DT_CLOCKS_CTLR_BY_IDX(CLK_REF_NODE, 0), XOSC_NODE) &&                        \
+	 (DT_PROP(CLK_REF_NODE, clock_frequency) == DT_PROP(XOSC_NODE, clock_frequency)))
+
+BUILD_ASSERT(CLK_REF_IS_XOSC && ((DT_PROP(XOSC_NODE, clock_frequency) % 1000000U) == 0U),
+	     "The BOOTSEL button needs the reference clock to run from the crystal, undivided, at "
+	     "a whole number of megahertz");
+
+/* There is one chip-select pad: a second node would sample the same button and report it twice */
+BUILD_ASSERT(DT_NUM_INST_STATUS_OKAY(raspberrypi_pico_bootsel) == 1,
+	     "The BOOTSEL button takes one enabled node only");
+
 #define SS_STATUS (IO_QSPI_BASE + IO_QSPI_GPIO_QSPI_SS_STATUS_OFFSET)
 #define SS_CTRL   (IO_QSPI_BASE + IO_QSPI_GPIO_QSPI_SS_CTRL_OFFSET)
 #define SS_PAD    (PADS_QSPI_BASE + PADS_QSPI_GPIO_QSPI_SS_OFFSET)

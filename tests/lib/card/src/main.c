@@ -6,8 +6,9 @@
 /*
  * The card library against a disk of the test: 1 MiB of RAM registered as "SD". On demand its
  * initialisation finds no card, fails or waits, its reads and its writes fail from a chosen
- * sector on, and its status reports it not initialised from a chosen status call on. It counts
- * the initialisations, status calls, reads, writes, syncs and DEINITs that reach it, and keeps
+ * sector on, it loses every write after a chosen number of them, as a power cut would, and its
+ * status reports it not initialised from a chosen status call on. It counts the
+ * initialisations, status calls, reads, writes, syncs and DEINITs that reach it, and keeps
  * the highest reference count that its reads saw. While a test watches the card's token, it also
  * counts the initialisations, reads, writes and DEINITs that found the token free. Each test
  * prepares its volume with the file system of the tree before the call under test, and checks
@@ -91,6 +92,7 @@ struct disk_state {
 	int32_t init_delay_ms;
 	uint32_t fail_from;
 	uint32_t write_fail_from;
+	uint32_t cut_after;
 	uint32_t uninit_from;
 	bool initialised;
 	uint32_t inits;
@@ -173,6 +175,10 @@ static int test_disk_write(struct disk_info *disk, const uint8_t *buf, uint32_t 
 	disk_state.writes++;
 	if (!in_disk(sector, count) || ((sector + count) > disk_state.write_fail_from)) {
 		return -EIO;
+	}
+	/* A write after the cut is lost without an error, as if the power had gone. */
+	if (disk_state.writes > disk_state.cut_after) {
+		return 0;
 	}
 	memcpy(&disk_image[sector * SECTOR_SIZE], buf, count * SECTOR_SIZE);
 
@@ -675,6 +681,7 @@ static void card_suite_before(void *fixture)
 	disk_state = (struct disk_state){
 		.fail_from = NO_FAILURE,
 		.write_fail_from = NO_FAILURE,
+		.cut_after = NO_FAILURE,
 		.uninit_from = NO_FAILURE,
 	};
 }
@@ -1168,6 +1175,245 @@ ZTEST(card, test_uninit_status_during_write_releases_disk)
 	zassert_true(disk_state.peak_refs > CALL_REFS, "references: at most %u",
 		     disk_state.peak_refs);
 	assert_released(1U);
+}
+
+/* What a write that a power cut stopped left at FILE_PATH, as the test's own mount reads it. */
+enum cut_outcome {
+	CUT_NO_FILE,
+	CUT_EMPTY,
+	CUT_OLD,
+	CUT_OLD_OVER_NEW,
+	CUT_OLD_OVER_OTHER,
+	CUT_UNREADABLE,
+	CUT_NEW,
+	CUT_OTHER,
+	CUT_OUTCOMES,
+};
+
+static const char *const cut_outcome_names[CUT_OUTCOMES] = {
+	[CUT_NO_FILE] = "no file",
+	[CUT_EMPTY] = "an empty file",
+	[CUT_OLD] = "the old file",
+	[CUT_OLD_OVER_NEW] = "the old entry over new data",
+	[CUT_OLD_OVER_OTHER] = "the old entry over another file's data",
+	[CUT_UNREADABLE] = "a file whose read fails",
+	[CUT_NEW] = "the new file",
+	[CUT_OTHER] = "something else",
+};
+
+/* Where the data of the write of another file start in write_data: past those of every cut. */
+#define OTHER_DATA_AT 8192U
+
+/*
+ * A write that the test cuts after each of its disk writes in turn: the length of the file
+ * before it, 0 for none, the write, whether a cluster that a removal freed lies before the file,
+ * and the outcomes that the library's header states for it.
+ */
+struct cut_case {
+	const char *name;
+	size_t old_len;
+	size_t len;
+	enum pnp_card_write_mode mode;
+	bool hole;
+	uint32_t outcomes;
+};
+
+/*
+ * The file that the append finds ends inside a sector, which the append writes again. The file
+ * of the last case lies within one cluster, behind a free cluster. After a mount, FAT12
+ * looks for a free cluster from the start of the volume: the replace puts its data in that one,
+ * and the FAT that frees the file's own cluster reaches the card before the entry. A write of
+ * another file follows each of its cuts and takes the first free cluster.
+ */
+static const struct cut_case cut_cases[] = {
+	{"a replace of a file", 4096U, 1001U, PNP_CARD_REPLACE, false,
+	 BIT(CUT_OLD) | BIT(CUT_OLD_OVER_NEW) | BIT(CUT_UNREADABLE) | BIT(CUT_NEW)},
+	{"an append to a file", 4000U, 1001U, PNP_CARD_APPEND, false, BIT(CUT_OLD) | BIT(CUT_NEW)},
+	{"a replace that creates the file", 0U, 1001U, PNP_CARD_REPLACE, false,
+	 BIT(CUT_NO_FILE) | BIT(CUT_EMPTY) | BIT(CUT_NEW)},
+	{"an append that creates the file", 0U, 1001U, PNP_CARD_APPEND, false,
+	 BIT(CUT_NO_FILE) | BIT(CUT_EMPTY) | BIT(CUT_NEW)},
+	{"a replace of a file within one cluster", 300U, 100U, PNP_CARD_REPLACE, true,
+	 BIT(CUT_OLD) | BIT(CUT_OLD_OVER_OTHER) | BIT(CUT_NEW)},
+};
+
+/*
+ * Prepares FILE_PATH of len bytes, at most a sector, behind the volume's first cluster, which a
+ * directory takes and its removal frees again.
+ */
+static void prepare_hole(size_t len)
+{
+	static uint8_t data[SECTOR_SIZE];
+	struct fs_file_t file;
+
+	zassert_true(len <= sizeof(data));
+	for (size_t i = 0U; i < len; i++) {
+		data[i] = pattern_byte(i);
+	}
+
+	prepare(false, 0U);
+	test_mount();
+	zassert_ok(fs_mkdir(DIR_PATH));
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, FILE_PATH, FS_O_CREATE | FS_O_WRITE));
+	zassert_equal(fs_write(&file, data, len), (ssize_t)len);
+	zassert_ok(fs_close(&file));
+	zassert_ok(fs_unlink(DIR_PATH));
+	test_unmount();
+
+	reset_counts();
+}
+
+/*
+ * Reads FILE_PATH with the test's own mount, which allows writes, and says what it holds. Each
+ * byte is compared at its offset: with the old file's, with the write's, and with the data of
+ * the write of another file.
+ */
+static enum cut_outcome classify_file(const struct cut_case *c)
+{
+	static uint8_t chunk[SECTOR_SIZE];
+	const size_t head = (c->mode == PNP_CARD_APPEND) ? c->old_len : 0U;
+	struct fs_dirent entry;
+	struct fs_file_t file;
+	bool is_old = true;
+	bool is_new = true;
+	bool is_old_or_data = true;
+	bool is_other = true;
+	size_t done = 0U;
+	ssize_t rc;
+	int err;
+
+	test_mount();
+	err = fs_stat(FILE_PATH, &entry);
+	if (err != 0) {
+		zassert_equal(err, -ENOENT, "stat: %d", err);
+		test_unmount();
+		return CUT_NO_FILE;
+	}
+
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, FILE_PATH, FS_O_READ));
+	do {
+		rc = fs_read(&file, chunk, MIN(sizeof(chunk), entry.size - done));
+		for (ssize_t i = 0; i < rc; i++) {
+			const size_t at = done + (size_t)i;
+			const bool old = (at < c->old_len) && (chunk[i] == pattern_byte(at));
+			const bool data = (at >= head) && (at < (head + c->len)) &&
+					  (chunk[i] == data_byte(at - head));
+
+			is_old = is_old && old;
+			is_new = is_new && ((at < head) ? old : data);
+			is_old_or_data = is_old_or_data && (old || data);
+			is_other = is_other && (chunk[i] == data_byte(OTHER_DATA_AT + at));
+		}
+		if (rc > 0) {
+			done += (size_t)rc;
+		}
+	} while ((rc > 0) && (done < entry.size));
+	zassert_ok(fs_close(&file));
+	test_unmount();
+
+	if (rc < 0) {
+		return CUT_UNREADABLE;
+	}
+	if (done < entry.size) {
+		return CUT_OTHER;
+	}
+	if (entry.size == 0U) {
+		return CUT_EMPTY;
+	}
+	if ((entry.size == c->old_len) && is_old) {
+		return CUT_OLD;
+	}
+	if ((entry.size == (head + c->len)) && is_new) {
+		return CUT_NEW;
+	}
+	if (entry.size != c->old_len) {
+		return CUT_OTHER;
+	}
+	/* Not the old file, but every byte the old file's or the write's: some are the write's. */
+	if (is_old_or_data) {
+		return CUT_OLD_OVER_NEW;
+	}
+
+	return is_other ? CUT_OLD_OVER_OTHER : CUT_OTHER;
+}
+
+/* Prepares the file of c, then makes its write with every disk write after cut_after lost. */
+static void cut_write(const struct cut_case *c, uint32_t cut_after)
+{
+	struct pnp_card_result res;
+
+	if (c->hole) {
+		prepare_hole(c->old_len);
+	} else {
+		prepare(c->old_len > 0U, c->old_len);
+	}
+	disk_state.cut_after = cut_after;
+	write_card(FILE_PATH, c->len, c->mode, &res);
+	disk_state.cut_after = NO_FAILURE;
+
+	/* The disk reported no lost write: the call itself saw no cut. */
+	assert_result(&res, PNP_CARD_OK, 0, c->len);
+}
+
+/* A write of another file, of one cluster with data of its own, after a cut. */
+static void write_other_file(void)
+{
+	struct pnp_card_result res;
+
+	pnp_card_write(DISK_NAME, MOUNT_POINT, NEW_PATH, &write_data[OTHER_DATA_AT], SECTOR_SIZE,
+		       PNP_CARD_REPLACE, K_NO_WAIT, &res);
+	assert_result(&res, PNP_CARD_OK, 0, SECTOR_SIZE);
+}
+
+ZTEST(card, test_power_cut_leaves_stated_outcome)
+{
+	uint32_t replaced = 0U;
+	uint32_t taken = 0U;
+
+	for (size_t i = 0U; i < ARRAY_SIZE(cut_cases); i++) {
+		const struct cut_case *c = &cut_cases[i];
+		uint32_t writes;
+
+		/* Uncut, the write leaves the new file: count the disk writes that it takes. */
+		cut_write(c, NO_FAILURE);
+		writes = disk_state.writes;
+		zassert_true(writes > 0U, "%s wrote nothing", c->name);
+		zassert_equal(classify_file(c), CUT_NEW, "%s did not write the file", c->name);
+
+		for (uint32_t n = 0U; n <= writes; n++) {
+			enum cut_outcome found;
+
+			cut_write(c, n);
+			found = classify_file(c);
+			TC_PRINT("%s, cut after %u of %u writes: %s\n", c->name, n, writes,
+				 cut_outcome_names[found]);
+			zassert_true((c->outcomes & BIT(found)) != 0U, "%s, cut after %u: %s",
+				     c->name, n, cut_outcome_names[found]);
+			if ((c->mode == PNP_CARD_REPLACE) && (c->old_len > 0U)) {
+				replaced |= BIT(found);
+			}
+
+			if (c->hole) {
+				write_other_file();
+				found = classify_file(c);
+				TC_PRINT("%s, cut after %u, then a write of another file: %s\n",
+					 c->name, n, cut_outcome_names[found]);
+				zassert_true((c->outcomes & BIT(found)) != 0U,
+					     "%s, cut after %u, then another write: %s", c->name, n,
+					     cut_outcome_names[found]);
+				taken |= BIT(found);
+			}
+		}
+	}
+
+	/* The outcome that reads back whole, as neither the old file nor the new one. */
+	zassert_true((replaced & BIT(CUT_OLD_OVER_NEW)) != 0U,
+		     "no cut left the old entry over new data");
+	/* A file that read back as it was, over a cluster that the FAT had already freed. */
+	zassert_true((taken & BIT(CUT_OLD_OVER_OTHER)) != 0U,
+		     "no write of another file took the cluster of a cut file");
 }
 
 ZTEST(card, test_calls_keep_boot_sector_and_label)

@@ -33,14 +33,21 @@
 #define CSW_STATUS    12U
 
 /* Operation codes, and the length of each command block. */
-#define OP_TEST_UNIT_READY 0x00U
-#define OP_REQUEST_SENSE   0x03U
-#define OP_INQUIRY         0x12U
-#define OP_READ_CAPACITY   0x25U
-#define OP_READ            0x28U
-#define OP_WRITE           0x2AU
-#define CB6_LEN            6U
-#define CB10_LEN           10U
+#define OP_TEST_UNIT_READY        0x00U
+#define OP_REQUEST_SENSE          0x03U
+#define OP_INQUIRY                0x12U
+#define OP_START_STOP_UNIT        0x1BU
+#define OP_PREVENT_ALLOW          0x1EU
+#define OP_READ_FORMAT_CAPACITIES 0x23U
+#define OP_READ_CAPACITY          0x25U
+#define OP_READ                   0x28U
+#define OP_WRITE                  0x2AU
+#define CB6_LEN                   6U
+#define CB10_LEN                  10U
+
+/* Byte 4 of START STOP UNIT, with the power condition 0: LOEJ and START. */
+#define SSU_LOAD_EJECT 0x02U
+#define SSU_START      0x01U
 
 int bot_send_cbw(struct bot_lun *lun, const uint8_t *cb, size_t cb_len, enum bot_dir dir,
 		 uint32_t length)
@@ -197,6 +204,33 @@ size_t bot_cb_inquiry(uint8_t cb[BOT_CB_MAX], uint16_t length)
 	sys_put_be16(length, &cb[3]);
 
 	return CB6_LEN;
+}
+
+size_t bot_cb_start_stop_unit(uint8_t cb[BOT_CB_MAX], bool load)
+{
+	memset(cb, 0, BOT_CB_MAX);
+	cb[0] = OP_START_STOP_UNIT;
+	cb[4] = load ? (SSU_LOAD_EJECT | SSU_START) : SSU_LOAD_EJECT;
+
+	return CB6_LEN;
+}
+
+size_t bot_cb_prevent_allow(uint8_t cb[BOT_CB_MAX], bool prevent)
+{
+	memset(cb, 0, BOT_CB_MAX);
+	cb[0] = OP_PREVENT_ALLOW;
+	cb[4] = prevent ? 1U : 0U;
+
+	return CB6_LEN;
+}
+
+size_t bot_cb_read_format_capacities(uint8_t cb[BOT_CB_MAX], uint16_t length)
+{
+	memset(cb, 0, BOT_CB_MAX);
+	cb[0] = OP_READ_FORMAT_CAPACITIES;
+	sys_put_be16(length, &cb[7]);
+
+	return CB10_LEN;
 }
 
 size_t bot_cb_read_capacity(uint8_t cb[BOT_CB_MAX])

@@ -47,6 +47,20 @@
 /* READ CAPACITY (10) data: the last logical block address, then the block length. */
 #define BOT_CAPACITY_LEN 8U
 
+/*
+ * READ FORMAT CAPACITIES data: a header whose last byte is the length of the
+ * capacity list, then the current capacity descriptor, with the number of
+ * blocks, the descriptor type in bits 0 and 1 of the next byte, and the block
+ * length in the last three bytes.
+ */
+#define BOT_FORMAT_CAPACITIES_LEN 12U
+#define BOT_FORMAT_LIST_LEN       3U
+#define BOT_FORMAT_BLOCKS         4U
+#define BOT_FORMAT_TYPE           8U
+#define BOT_FORMAT_TYPE_MASK      0x03U
+#define BOT_FORMAT_FORMATTED      0x02U
+#define BOT_FORMAT_NO_MEDIUM      0x03U
+
 /* The direction of a command's data stage. */
 enum bot_dir {
 	BOT_DIR_NONE,
@@ -144,6 +158,11 @@ int bot_command(struct bot_lun *lun, const uint8_t *cb, size_t cb_len, enum bot_
 size_t bot_cb_test_unit_ready(uint8_t cb[BOT_CB_MAX]);
 size_t bot_cb_request_sense(uint8_t cb[BOT_CB_MAX], uint8_t length);
 size_t bot_cb_inquiry(uint8_t cb[BOT_CB_MAX], uint16_t length);
+/* START STOP UNIT that loads the medium, or with @p load false ejects it. */
+size_t bot_cb_start_stop_unit(uint8_t cb[BOT_CB_MAX], bool load);
+/* PREVENT ALLOW MEDIUM REMOVAL that prevents the removal, or with @p prevent false allows it. */
+size_t bot_cb_prevent_allow(uint8_t cb[BOT_CB_MAX], bool prevent);
+size_t bot_cb_read_format_capacities(uint8_t cb[BOT_CB_MAX], uint16_t length);
 size_t bot_cb_read_capacity(uint8_t cb[BOT_CB_MAX]);
 size_t bot_cb_read(uint8_t cb[BOT_CB_MAX], uint32_t lba, uint16_t blocks);
 size_t bot_cb_write(uint8_t cb[BOT_CB_MAX], uint32_t lba, uint16_t blocks);

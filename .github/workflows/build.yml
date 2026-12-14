@@ -38,6 +38,7 @@ jobs:
         run: python3 scripts/vm_vectors.py run --sanitize
 
       - name: Setup Zephyr project
+        # yamllint disable-line rule:line-length
         uses: zephyrproject-rtos/action-zephyr-setup@be8136a8bba01580485d98b7ad2d32477c36a49a # v1.0.15
         with:
           app-path: plugnpwn-firmware
@@ -54,7 +55,8 @@ jobs:
             $1 == r || $2 == r || $2 == "refs/tags/" r { sub(/\^\{\}$/, "", $2); print $2 }
           ' | sort -u)"
           if [ -z "$names" ]; then
-            echo "::error file=west.yml::no tag of ${url} names the pinned Zephyr revision ${revision}"
+            echo "::error file=west.yml::no tag of ${url} names the pinned Zephyr revision" \
+              "${revision}"
             exit 1
           fi
           echo "${revision} of ${url} is named by:"

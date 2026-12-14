@@ -1,0 +1,307 @@
+{
+ "about": "Saving and restoring the host's lock state: the call of the save, what the restore reads and when, which lock keys it strikes and in which order, what it leaves as it was, and where a request for the button handler waits during it. The inputs give the lock variables, which the caller supplies.",
+ "cases": [
+  {
+   "name": "lock/save",
+   "what": "The save calls the port's lock_save once, and the next instruction runs in the same millisecond.",
+   "ruling": "R36",
+   "image": "eaeb 0400",
+   "lock_save": true,
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "reports": ["0 0000040000000000", "5 0000000000000000"],
+    "lock_saves": 1
+   }
+  },
+  {
+   "name": "lock/restore-nothing-differs",
+   "what": "A restore whose saved state is the present state strikes nothing and is over in its one step.",
+   "ruling": "R36",
+   "image": "ebeb 0000 0000 0000 0400",
+   "lock_save": true,
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "strokes": ["0004"],
+    "reports": ["0 0000040000000000", "5 0000000000000000"],
+    "boundaries": [0, 4, 5]
+   }
+  },
+  {
+   "name": "lock/restore-what-differs",
+   "what": "The restore strikes the key of each lock whose state differs from the saved one, Caps Lock before Num Lock, each after the gap, and leaves Scroll Lock, whose two values match.",
+   "ruling": "R36",
+   "image": "ebeb 0000 0000 0000 0400",
+   "inputs": {
+    "4290": "1",
+    "4292": "1",
+    "4294": "1",
+    "4295": "1"
+   },
+   "lock_save": true,
+   "expect": {
+    "end": "done none",
+    "time": 25,
+    "strokes": ["0039", "0053", "0004"],
+    "reports": [
+     "0 0000390000000000", "5 0000000000000000", "10 0000530000000000", "15 0000000000000000",
+     "20 0000040000000000", "25 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "lock/restore-all-three",
+   "what": "When all three locks differ, the restore strikes their keys in the order Caps Lock, Num Lock, Scroll Lock.",
+   "ruling": "R36",
+   "image": "ebeb 0000 0000 0000",
+   "inputs": {
+    "4290": "1",
+    "4291": "1",
+    "4292": "1"
+   },
+   "lock_save": true,
+   "expect": {
+    "end": "done none",
+    "time": 25,
+    "strokes": ["0039", "0053", "0047"],
+    "reports": [
+     "0 0000390000000000", "5 0000000000000000", "10 0000530000000000", "15 0000000000000000",
+     "20 0000470000000000", "25 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "lock/restore-truth-values",
+   "what": "A lock differs when one of its two values is 0 and the other is not: 2 and 1 match, ffff and 0 differ.",
+   "ruling": "R36",
+   "image": "ebeb 0000 0000 0000",
+   "inputs": {
+    "4290": "2",
+    "4292": "ffff",
+    "4293": "1"
+   },
+   "lock_save": true,
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "strokes": ["0047"],
+    "reports": ["0 0000470000000000", "5 0000000000000000"]
+   }
+  },
+  {
+   "name": "lock/restore-ignores-its-units",
+   "what": "The restore does not look at its three units, whatever they hold.",
+   "ruling": "R36",
+   "image": "ebeb ffff 1234 abcd 0400",
+   "inputs": {
+    "4292": "1"
+   },
+   "lock_save": true,
+   "expect": {
+    "end": "done none",
+    "time": 15,
+    "strokes": ["0047", "0004"],
+    "reports": [
+     "0 0000470000000000", "5 0000000000000000", "10 0000040000000000", "15 0000000000000000"
+    ],
+    "boundaries": [0, 4, 5]
+   }
+  },
+  {
+   "name": "lock/restore-on-held-keys",
+   "what": "A stroke of the restore goes down on top of the held keys, which stay down after its release.",
+   "ruling": "R36",
+   "image": "fff8 0500 ebeb 0000 0000 0000",
+   "inputs": {
+    "4290": "1"
+   },
+   "lock_save": true,
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "reports": ["0 0000050000000000", "0 0000053900000000", "5 0000050000000000"]
+   }
+  },
+  {
+   "name": "lock/restore-on-six-held-keys",
+   "what": "Beside six held keys a stroke of the restore sends the held keys alone, as a keystroke without modifiers does, and the restore does not call lock_save.",
+   "ruling": "R24",
+   "image": "fff8 0400 fff8 0500 fff8 0600 fff8 0700 fff8 0800 fff8 0900 ebeb 0000 0000 0000",
+   "inputs": {
+    "4290": "1"
+   },
+   "lock_save": true,
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "strokes": ["0039"],
+    "reports": [
+     "0 0000040000000000", "0 0000040500000000", "0 0000040506000000", "0 0000040506070000",
+     "0 0000040506070800", "0 0000040506070809", "0 0000040506070809", "5 0000040506070809"
+    ],
+    "lock_saves": 0
+   }
+  },
+  {
+   "name": "lock/restore-keeps-the-flag",
+   "what": "The restore leaves the modifier flag set: the unit 00 02 after it is a keystroke of the modifier 02, not a delay.",
+   "ruling": "R1",
+   "image": "e6e9 ebeb 0000 0000 0000 0002",
+   "inputs": {
+    "4291": "1"
+   },
+   "lock_save": true,
+   "expect": {
+    "end": "done none",
+    "time": 15,
+    "strokes": ["0053", "0200"],
+    "reports": [
+     "0 0000530000000000", "5 0000000000000000", "10 0200000000000000", "15 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "lock/restore-keeps-the-flag-when-nothing-differs",
+   "what": "A restore that strikes nothing leaves the modifier flag set as well.",
+   "ruling": "R1",
+   "image": "e6e9 ebeb 0000 0000 0000 0002",
+   "lock_save": true,
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "strokes": ["0200"],
+    "reports": ["0 0200000000000000", "5 0000000000000000"],
+    "lock_saves": 0
+   }
+  },
+  {
+   "name": "lock/save-keeps-the-flag",
+   "what": "The save leaves the modifier flag set.",
+   "ruling": "R1",
+   "image": "e6e9 eaeb 0002",
+   "lock_save": true,
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "strokes": ["0200"],
+    "reports": ["0 0200000000000000", "5 0000000000000000"],
+    "lock_saves": 1
+   }
+  },
+  {
+   "name": "lock/restore-waits-for-the-gap",
+   "what": "The first stroke of a restore waits for the gap that the release of the keystroke before it started.",
+   "ruling": "R26",
+   "image": "0400 ebeb 0000 0000 0000",
+   "inputs": {
+    "4290": "1"
+   },
+   "lock_save": true,
+   "expect": {
+    "end": "done none",
+    "time": 15,
+    "reports": [
+     "0 0000040000000000", "5 0000000000000000", "10 0000390000000000", "15 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "lock/restore-before-the-handler",
+   "what": "A request in the gap between two strokes of a restore waits for the release of its last stroke: the handler types its key after the second stroke.",
+   "ruling": "R40",
+   "image": "eaee 0001 0500 ebf4 0001 ebeb 0000 0000 0000 0400",
+   "inputs": {
+    "4290": "1",
+    "4291": "1"
+   },
+   "events": ["7 handler"],
+   "lock_save": true,
+   "expect": {
+    "end": "done none",
+    "time": 35,
+    "strokes": ["0039", "0053", "0005", "0004"],
+    "reports": [
+     "0 0000390000000000", "5 0000000000000000", "10 0000530000000000", "15 0000000000000000",
+     "20 0000050000000000", "25 0000000000000000", "30 0000040000000000", "35 0000000000000000"
+    ],
+    "handlers": [true]
+   }
+  },
+  {
+   "name": "lock/restore-stroke-before-the-handler",
+   "what": "A request while the first stroke of a restore is down waits for the release of its last stroke as well.",
+   "ruling": "R40",
+   "image": "eaee 0001 0500 ebf4 0001 ebeb 0000 0000 0000 0400",
+   "inputs": {
+    "4290": "1",
+    "4291": "1"
+   },
+   "events": ["2 handler"],
+   "lock_save": true,
+   "expect": {
+    "end": "done none",
+    "time": 35,
+    "strokes": ["0039", "0053", "0005", "0004"],
+    "reports": [
+     "0 0000390000000000", "5 0000000000000000", "10 0000530000000000", "15 0000000000000000",
+     "20 0000050000000000", "25 0000000000000000", "30 0000040000000000", "35 0000000000000000"
+    ],
+    "handlers": [true]
+   }
+  },
+  {
+   "name": "lock/restore-first-gap-before-the-handler",
+   "what": "A request while a restore waits for the gap before its first stroke waits as well: the restore has read its variables, and the handler starts after the release of that stroke.",
+   "ruling": "R40",
+   "image": "eaee 0001 0500 ebf4 0001 0400 ebeb 0000 0000 0000 0600",
+   "inputs": {
+    "4290": "1"
+   },
+   "events": ["7 handler"],
+   "lock_save": true,
+   "expect": {
+    "end": "done none",
+    "time": 35,
+    "strokes": ["0004", "0039", "0005", "0006"],
+    "reports": [
+     "0 0000040000000000", "5 0000000000000000", "10 0000390000000000", "15 0000000000000000",
+     "20 0000050000000000", "25 0000000000000000", "30 0000060000000000", "35 0000000000000000"
+    ],
+    "handlers": [true],
+    "lock_saves": 0
+   }
+  },
+  {
+   "name": "lock/restore-breaks-off",
+   "what": "A restore without its three units runs past the end before it strikes a key.",
+   "ruling": "R12",
+   "image": "ebeb 0000",
+   "inputs": {
+    "4290": "1"
+   },
+   "lock_save": true,
+   "expect": {
+    "end": "done truncated",
+    "time": 0,
+    "strokes": [],
+    "reports": []
+   }
+  },
+  {
+   "name": "lock/without-the-member",
+   "what": "Without the port's lock_save member the restore ends the payload as unsupported: it strikes nothing and lets the held key go.",
+   "ruling": "R36",
+   "image": "fff8 0500 ebeb 0000 0000 0000",
+   "inputs": {
+    "4290": "1"
+   },
+   "expect": {
+    "end": "done unsupported",
+    "time": 0,
+    "strokes": [],
+    "reports": ["0 0000050000000000", "0 0000000000000000"]
+   }
+  }
+ ]
+}

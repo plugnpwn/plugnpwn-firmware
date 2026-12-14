@@ -1,0 +1,223 @@
+{
+ "about": "The waits for an event: which events end them, when the run delivers them, and what a wait leaves as it was.",
+ "cases": [
+  {
+   "name": "wait/button",
+   "what": "A wait for the button blocks the machine until the button is pressed, and the next instruction runs at that time.",
+   "ruling": "R32",
+   "image": "0400 eaea 0500",
+   "events": ["100 button"],
+   "expect": {
+    "end": "done none",
+    "time": 105,
+    "reports": [
+     "0 0000040000000000", "5 0000000000000000", "100 0000050000000000", "105 0000000000000000"
+    ],
+    "waits": ["5 button"]
+   }
+  },
+  {
+   "name": "wait/event-before-the-wait",
+   "what": "An event that comes before the wait begins, here during a delay, is dropped: only the one after it ends the wait.",
+   "ruling": "R32",
+   "image": "0064 01ea 0400",
+   "events": ["50 caps_on", "200 caps_on"],
+   "expect": {
+    "end": "done none",
+    "time": 205,
+    "delay_ms": 100,
+    "reports": ["200 0000040000000000", "205 0000000000000000"],
+    "waits": ["100 caps_on"]
+   }
+  },
+  {
+   "name": "wait/change-takes-either",
+   "what": "A wait for a change of Caps Lock ends when it goes off and when it goes on.",
+   "ruling": "R33",
+   "image": "03ea 03ea 0400",
+   "events": ["10 caps_off", "20 caps_on"],
+   "expect": {
+    "end": "done none",
+    "time": 25,
+    "reports": ["20 0000040000000000", "25 0000000000000000"],
+    "waits": ["0 caps_on+caps_off", "10 caps_on+caps_off"]
+   }
+  },
+  {
+   "name": "wait/on-ignores-the-rest",
+   "what": "A wait for Caps Lock to go on ends at that change alone, not when it goes off or another lock key changes.",
+   "ruling": "R33",
+   "image": "01ea 0400",
+   "events": ["10 caps_off", "20 num_on", "30 caps_on"],
+   "expect": {
+    "end": "done none",
+    "time": 35,
+    "reports": ["30 0000040000000000", "35 0000000000000000"],
+    "waits": ["0 caps_on"]
+   }
+  },
+  {
+   "name": "wait/each-lock",
+   "what": "Each wait for Num Lock, for Scroll Lock and for Caps Lock to go off waits for its own events, and on and off are changes.",
+   "ruling": "R33",
+   "image": "04ea 05ea 06ea 07ea 08ea 09ea 02ea",
+   "events": [
+    "1 num_on", "2 num_off", "3 num_on", "4 scroll_on", "5 scroll_off", "6 scroll_off", "7 caps_off"
+   ],
+   "expect": {
+    "end": "done none",
+    "time": 7,
+    "waits": [
+     "0 num_on", "1 num_off", "2 num_on+num_off", "3 scroll_on", "4 scroll_off",
+     "5 scroll_on+scroll_off", "6 caps_off"
+    ]
+   }
+  },
+  {
+   "name": "wait/blocked-at-the-end",
+   "what": "A wait that no event ends leaves the machine blocked, with no fault.",
+   "ruling": "R32",
+   "image": "eaea",
+   "events": [],
+   "expect": {
+    "end": "blocked none",
+    "time": 0,
+    "waits": ["0 button"]
+   }
+  },
+  {
+   "name": "wait/button-ignores-the-rest",
+   "what": "A wait for the button does not end at a lock key or at the drive.",
+   "ruling": "R33",
+   "image": "eaea",
+   "events": ["5 caps_on", "6 storage_active", "7 storage_idle"],
+   "expect": {
+    "end": "blocked none",
+    "time": 7
+   }
+  },
+  {
+   "name": "wait/storage-idle-passes",
+   "what": "A wait for an inactive drive is over at once while the storage flag reads 0, and wait is not called.",
+   "ruling": "R34",
+   "image": "efea 0400",
+   "events": [],
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "reports": ["0 0000040000000000", "5 0000000000000000"],
+    "waits": []
+   }
+  },
+  {
+   "name": "wait/storage-idle-blocks",
+   "what": "While the storage flag reads 1, a wait for an inactive drive blocks until the drive becomes inactive.",
+   "ruling": "R34",
+   "image": "efea 0400",
+   "inputs": {
+    "42a4": "1"
+   },
+   "events": ["40 storage_idle"],
+   "expect": {
+    "end": "done none",
+    "time": 45,
+    "reports": ["40 0000040000000000", "45 0000000000000000"],
+    "waits": ["0 storage_idle"]
+   }
+  },
+  {
+   "name": "wait/storage-active",
+   "what": "A wait for activity of the drive ends at a command of the host, not when the drive becomes inactive.",
+   "ruling": "R33",
+   "image": "eeea 0400",
+   "events": ["15 storage_idle", "30 storage_active"],
+   "expect": {
+    "end": "done none",
+    "time": 35,
+    "reports": ["30 0000040000000000", "35 0000000000000000"],
+    "waits": ["0 storage_active"]
+   }
+  },
+  {
+   "name": "wait/keeps-the-flag",
+   "what": "A wait between the modifier flag and the unit 00 nn leaves the flag set: the unit is a keystroke of the modifiers alone.",
+   "ruling": "R1",
+   "image": "e6e9 eaea 0002",
+   "events": ["10 button"],
+   "expect": {
+    "end": "done none",
+    "time": 15,
+    "strokes": ["0200"],
+    "reports": ["10 0200000000000000", "15 0000000000000000"]
+   }
+  },
+  {
+   "name": "wait/gap-goes-on",
+   "what": "A wait does not wait for the gap after a release and leaves it running: a key pressed when the wait ends inside the gap waits for its end.",
+   "ruling": "R32",
+   "image": "0400 eaea 0500",
+   "events": ["7 button"],
+   "expect": {
+    "end": "done none",
+    "time": 15,
+    "reports": [
+     "0 0000040000000000", "5 0000000000000000", "10 0000050000000000", "15 0000000000000000"
+    ],
+    "waits": ["5 button"]
+   }
+  },
+  {
+   "name": "wait/keeps-the-holds",
+   "what": "A wait leaves the hold table as it is: the held key stays down through the wait and under the keystroke after it.",
+   "ruling": "R32",
+   "image": "fff8 0400 eaea 0500",
+   "events": ["20 button"],
+   "expect": {
+    "end": "done none",
+    "time": 25,
+    "reports": ["0 0000040000000000", "20 0000040500000000", "25 0000040000000000"],
+    "waits": ["0 button"]
+   }
+  },
+  {
+   "name": "wait/storage-idle-reads-zero",
+   "what": "The storage flag is read as a payload reads it: a 0 that the caller supplies ends the wait for an inactive drive at once.",
+   "ruling": "R34",
+   "image": "efea 0400",
+   "inputs": {
+    "42a4": "0"
+   },
+   "events": [],
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "reports": ["0 0000040000000000", "5 0000000000000000"],
+    "waits": []
+   }
+  },
+  {
+   "name": "wait/event-as-the-wait-begins",
+   "what": "An event at the time of the step that starts the wait is delivered before that step, and does not end the wait.",
+   "ruling": "R32",
+   "image": "eaea",
+   "events": ["0 button"],
+   "expect": {
+    "end": "blocked none",
+    "time": 0,
+    "waits": ["0 button"]
+   }
+  },
+  {
+   "name": "wait/events-after-the-end",
+   "what": "Events that are left when the payload ends are still delivered, each at its time: the run ends at the last one.",
+   "image": "0400",
+   "events": ["100 button"],
+   "expect": {
+    "end": "done none",
+    "time": 100,
+    "reports": ["0 0000040000000000", "5 0000000000000000"],
+    "waits": []
+   }
+  }
+ ]
+}

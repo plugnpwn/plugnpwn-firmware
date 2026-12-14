@@ -67,3 +67,16 @@ jobs:
       - name: Twister Tests
         working-directory: plugnpwn-firmware
         run: west twister -T tests -v --inline-logs --integration
+
+      - name: Check the code of the board images
+        working-directory: plugnpwn-firmware
+        timeout-minutes: 10
+        run: |
+          # Each twister run moves the output of the run before it to twister-out.<n>. Only the
+          # board targets count: the button's tests on QEMU replace the sample with a stand-in.
+          mapfile -t images < <(find twister-out* -path '*/zephyr/zephyr.elf' \
+            \( -path '*/plugnpwn_rp2350a_m33_0/*' -o -path '*/rpi_pico2_rp2350a_m33_0/*' \) | sort)
+          status=0
+          python3 scripts/check_bootsel_sample.py "${images[@]}" || status=1
+          python3 scripts/check_usb_early_wraps.py "${images[@]}" || status=1
+          exit "$status"

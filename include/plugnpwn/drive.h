@@ -141,11 +141,26 @@ int pnp_drive_lend(k_timeout_t take);
  * release return, the call ends with the drive withdrawn and the token given
  * back.
  *
- * When no lend runs in another thread, its wait is bounded by the card's own
- * limits: the host's call in flight, then the sync and the release, each
- * within the SD stack's data timeout. A withdraw that comes while a lend of
- * another thread waits for the card's token waits as long, then withdraws the
- * drive that the lend lent, or finds it withdrawn if the lend failed.
+ * When no lend runs in another thread, the call waits only for the card, in
+ * three parts, in this order. On a card of the SD stack:
+ * - the host's call in flight, if one runs: a read or a write takes up to
+ *   1 + CONFIG_SD_DATA_RETRIES tries of the SD host, each within that host's
+ *   own limits, then at most one wait of the SD stack for the card to be
+ *   ready, and after a failed write a query of the blocks written; a sync
+ *   takes one such wait;
+ * - the sync: one more such wait;
+ * - the release: one more such wait, then the SD host's power-off.
+ *
+ * A read or a write takes that time once only if its buffer meets
+ * CONFIG_SDHC_BUFFER_ALIGNMENT, as every buffer does at an alignment of 1:
+ * the SD stack moves any other buffer in pieces, through a buffer of its
+ * own, and each piece can take as long.
+ *
+ * Each wait of the SD stack for the card lasts up to CONFIG_SD_DATA_TIMEOUT,
+ * plus the time of the status queries that it makes. A withdraw that comes
+ * while a lend of another thread waits for the card's token waits as long,
+ * then withdraws the drive that the lend lent, or finds it withdrawn if the
+ * lend failed.
  *
  * A withdraw during a command of the host is accepted. The host then sees:
  * - for a READ(10), the rest of the transfer ends with GOOD status and a
@@ -155,8 +170,9 @@ int pnp_drive_lend(k_timeout_t take);
  * - a host that asked to keep the medium (PREVENT ALLOW MEDIUM REMOVAL, which
  *   the front disk does not see) may lose writes that it had cached.
  *
- * A caller that wants to avoid the first two waits with pnp_drive_wait_quiet()
- * first. Whether to take the third risk is the caller's decision.
+ * A caller that wants to avoid the first two outcomes calls
+ * pnp_drive_wait_quiet() first. Whether to take the third risk is the
+ * caller's decision.
  *
  * @retval 0 The drive is withdrawn.
  * @retval -EALREADY The drive was withdrawn already; nothing changed.

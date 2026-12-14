@@ -231,6 +231,137 @@ static struct disk_info test_disk = {
 	.ops = &test_disk_ops,
 };
 
+/*
+ * The disk of the FAT32 cases, which they give the same name: more sectors than the smallest
+ * FAT32 volume takes, of which only those written with data are kept in RAM. FAT32 needs more
+ * than 65525 clusters, which with clusters of one sector and two FATs takes at least 66600
+ * sectors. A sector never written, or last written with zeros, reads as zeros. It counts the
+ * reads and writes that reach it, and keeps the most sectors that it held at once.
+ */
+#define FAT32_SECTOR_COUNT 66700U
+#define FAT32_KEPT_MAX     64U
+
+static struct {
+	uint32_t sector;
+	uint8_t data[SECTOR_SIZE];
+} fat32_kept[FAT32_KEPT_MAX];
+static size_t fat32_kept_count;
+static size_t fat32_kept_peak;
+
+/* The index of the kept sector, or fat32_kept_count when the sector is not kept. */
+static size_t fat32_find(uint32_t sector)
+{
+	size_t i = 0U;
+
+	while ((i < fat32_kept_count) && (fat32_kept[i].sector != sector)) {
+		i++;
+	}
+
+	return i;
+}
+
+static bool fat32_in_disk(uint32_t sector, uint32_t count)
+{
+	return (sector < FAT32_SECTOR_COUNT) && (count <= (FAT32_SECTOR_COUNT - sector));
+}
+
+static bool sector_is_zero(const uint8_t *data)
+{
+	size_t i = 0U;
+
+	while ((i < SECTOR_SIZE) && (data[i] == 0U)) {
+		i++;
+	}
+
+	return i == SECTOR_SIZE;
+}
+
+static int fat32_disk_read(struct disk_info *disk, uint8_t *buf, uint32_t sector, uint32_t count)
+{
+	ARG_UNUSED(disk);
+
+	disk_state.reads++;
+	if (!fat32_in_disk(sector, count)) {
+		return -EIO;
+	}
+	for (uint32_t i = 0U; i < count; i++) {
+		const size_t at = fat32_find(sector + i);
+
+		if (at < fat32_kept_count) {
+			memcpy(&buf[i * SECTOR_SIZE], fat32_kept[at].data, SECTOR_SIZE);
+		} else {
+			memset(&buf[i * SECTOR_SIZE], 0, SECTOR_SIZE);
+		}
+	}
+
+	return 0;
+}
+
+static int fat32_disk_write(struct disk_info *disk, const uint8_t *buf, uint32_t sector,
+			    uint32_t count)
+{
+	ARG_UNUSED(disk);
+
+	disk_state.writes++;
+	if (!fat32_in_disk(sector, count)) {
+		return -EIO;
+	}
+	for (uint32_t i = 0U; i < count; i++) {
+		const uint8_t *data = &buf[i * SECTOR_SIZE];
+		const size_t at = fat32_find(sector + i);
+
+		if (sector_is_zero(data)) {
+			/* A sector of zeros is not kept: the last kept sector takes its place. */
+			if (at < fat32_kept_count) {
+				fat32_kept_count--;
+				fat32_kept[at] = fat32_kept[fat32_kept_count];
+			}
+			continue;
+		}
+		if (at == fat32_kept_count) {
+			if (fat32_kept_count == FAT32_KEPT_MAX) {
+				printk("the FAT32 disk keeps at most %u sectors\n", FAT32_KEPT_MAX);
+				return -ENOSPC;
+			}
+			fat32_kept[at].sector = sector + i;
+			fat32_kept_count++;
+			fat32_kept_peak = MAX(fat32_kept_peak, fat32_kept_count);
+		}
+		memcpy(fat32_kept[at].data, data, SECTOR_SIZE);
+	}
+
+	return 0;
+}
+
+/* The disk's control operations, with the size of the FAT32 disk. */
+static int fat32_disk_ioctl(struct disk_info *disk, uint8_t cmd, void *buf)
+{
+	if (cmd == DISK_IOCTL_GET_SECTOR_COUNT) {
+		*(uint32_t *)buf = FAT32_SECTOR_COUNT;
+		return 0;
+	}
+
+	return test_disk_ioctl(disk, cmd, buf);
+}
+
+static const struct disk_operations fat32_disk_ops = {
+	.init = test_disk_init,
+	.status = test_disk_status,
+	.read = fat32_disk_read,
+	.write = fat32_disk_write,
+	.ioctl = fat32_disk_ioctl,
+};
+
+/* FAT32 with clusters of one sector and two FATs, without a partition table. */
+static MKFS_PARM fat32_format = {
+	.fmt = FM_FAT32 | FM_SFD,
+	.n_fat = 2U,
+	.au_size = SECTOR_SIZE,
+};
+
+/* The format that prepare() gives the volume: NULL for the file system's default, FAT12 here. */
+static MKFS_PARM *volume_format;
+
 /* The test's own mount, with which it prepares each volume and checks what a call left. */
 static FATFS prep_fat;
 static struct fs_mount_t prep_mnt = {
@@ -275,7 +406,7 @@ static void prepare(bool with_file, size_t len)
 	size_t done = 0U;
 	size_t n;
 
-	zassert_ok(fs_mkfs(FS_FATFS, (uintptr_t)DISK_NAME ":", NULL, 0));
+	zassert_ok(fs_mkfs(FS_FATFS, (uintptr_t)DISK_NAME ":", volume_format, 0));
 	zassert_ok(fs_mount(&prep_mnt));
 	prep_mounted = true;
 
@@ -665,6 +796,10 @@ static void card_suite_before(void *fixture)
 	(void)k_work_cancel_delayable(&give_work);
 	(void)pnp_card_take(K_NO_WAIT);
 	pnp_card_give();
+
+	/* A FAT32 case leaves its disk and its format behind. */
+	test_disk.ops = &test_disk_ops;
+	volume_format = NULL;
 
 	/* A test that stopped half-way leaves no mount and no reference to the next one. */
 	if (prep_mounted) {
@@ -1830,4 +1965,138 @@ ZTEST(card, test_stack_use_is_measured)
 
 	TC_PRINT("stack used: read %zu, write %zu, remove %zu of %zu bytes\n", read_used,
 		 write_used, remove_used, (size_t)measure_thread.stack_info.size);
+}
+
+/* Where the boot sector of FAT32 names the sector of its free count, and where that keeps it. */
+#define BPB_FS_INFO32  48
+#define FSI_FREE_COUNT 488
+
+/* Gives the disk the FAT32 disk's operations, empty, and prepares it as prepare() does. */
+static void prepare_fat32(bool with_file, size_t len)
+{
+	test_disk.ops = &fat32_disk_ops;
+	volume_format = &fat32_format;
+	fat32_kept_count = 0U;
+
+	prepare(with_file, len);
+
+	test_mount();
+	zassert_equal(prep_fat.fs_type, FS_FAT32, "volume of type %u", prep_fat.fs_type);
+	test_unmount();
+	reset_counts();
+}
+
+/*
+ * The volume's free count on the FAT32 disk. A write can move the kept sectors: the pointer holds
+ * until the next call.
+ */
+static uint8_t *fat32_free_count(void)
+{
+	size_t at = fat32_find(0U);
+	uint32_t sector;
+
+	zassert_true(at < fat32_kept_count, "no boot sector");
+	sector = sys_get_le16(&fat32_kept[at].data[BPB_FS_INFO32]);
+	at = fat32_find(sector);
+	zassert_true(at < fat32_kept_count, "no sector %u with the free count", sector);
+
+	return &fat32_kept[at].data[FSI_FREE_COUNT];
+}
+
+ZTEST(card, test_fat32_file_is_read)
+{
+	struct pnp_card_result res;
+
+	prepare_fat32(true, 4096U);
+	read_card(&res);
+
+	assert_file_read(&res, 4096U);
+	assert_disk_released(1U);
+}
+
+ZTEST(card, test_fat32_replace_creates_file)
+{
+	struct pnp_card_result res;
+
+	prepare_fat32(false, 0U);
+	write_card(FILE_PATH, 1001U, PNP_CARD_REPLACE, &res);
+
+	assert_written(&res, 1001U);
+	assert_file_holds(FILE_PATH, 0U, 1001U);
+}
+
+ZTEST(card, test_fat32_replace_empties_existing_file)
+{
+	struct pnp_card_result res;
+
+	prepare_fat32(true, 4096U);
+	write_card(FILE_PATH, 1001U, PNP_CARD_REPLACE, &res);
+
+	assert_written(&res, 1001U);
+	assert_file_holds(FILE_PATH, 0U, 1001U);
+}
+
+ZTEST(card, test_fat32_append_creates_file)
+{
+	struct pnp_card_result res;
+
+	prepare_fat32(false, 0U);
+	write_card(LOG_PATH, 100U, PNP_CARD_APPEND, &res);
+
+	assert_written(&res, 100U);
+	assert_file_holds(LOG_PATH, 0U, 100U);
+}
+
+ZTEST(card, test_fat32_append_adds_to_existing_file)
+{
+	struct pnp_card_result res;
+
+	prepare_fat32(true, 4096U);
+	write_card(FILE_PATH, 1000U, PNP_CARD_APPEND, &res);
+
+	assert_written(&res, 1000U);
+	assert_file_holds(FILE_PATH, 4096U, 5096U);
+}
+
+ZTEST(card, test_fat32_remove_deletes_file)
+{
+	struct pnp_card_result res;
+
+	prepare_fat32(true, 4096U);
+	remove_card(FILE_PATH, &res);
+
+	assert_result(&res, PNP_CARD_OK, 0, 0U);
+	zassert_true(disk_state.writes > 0U, "nothing was written");
+	assert_released(1U);
+	assert_stat(FILE_PATH, -ENOENT, FS_DIR_ENTRY_FILE);
+}
+
+ZTEST(card, test_fat32_stale_free_count_is_full)
+{
+	struct pnp_card_result res;
+	uint32_t count;
+
+	prepare_fat32(false, 0U);
+	count = sys_get_le32(fat32_free_count());
+	zassert_true(count > 0U, "no free cluster");
+
+	/* The volume is empty, but its count says that no cluster is free, and FatFs trusts it. */
+	sys_put_le32(0U, fat32_free_count());
+	write_card(NEW_PATH, 1001U, PNP_CARD_REPLACE, &res);
+
+	/* The file was created, but no cluster was found for its data. */
+	assert_result(&res, PNP_CARD_FULL, -ENOSPC, 0U);
+	assert_released(1U);
+	assert_file_holds(NEW_PATH, 0U, 0U);
+
+	/* A host's check of the volume would write the true count back: then the write fits. */
+	sys_put_le32(count, fat32_free_count());
+	reset_counts();
+	write_card(NEW_PATH, 1001U, PNP_CARD_REPLACE, &res);
+
+	assert_written(&res, 1001U);
+	assert_file_holds(NEW_PATH, 0U, 1001U);
+
+	TC_PRINT("FAT32 disk: at most %zu of %u sectors kept so far\n", fat32_kept_peak,
+		 FAT32_KEPT_MAX);
 }

@@ -1,5 +1,5 @@
 {
- "about": "How an image is accepted and framed: the pool, the width of every instruction, what is passed over, an image that breaks off, and the instructions that need the device, which are not built yet: the payload ends at them as unsupported.",
+ "about": "How an image is accepted and framed: the pool, the width of every instruction, what is passed over, an image that breaks off, and the instructions that need the device: the payload ends at them as unsupported, at a wait for an event when the port has no wait member, and at the others because they are not built yet.",
  "cases": [
   {
    "name": "image/odd-length",
@@ -353,7 +353,7 @@
   },
   {
    "name": "device/wait-eaea",
-   "what": "An instruction that needs the device, here the wait EA EA, is not built yet: the payload ends at it.",
+   "what": "An instruction that needs the device, here the wait EA EA, ends the payload when the port has no wait member.",
    "image": "ffff eaea ffff",
    "expect": {
     "end": "done unsupported",
@@ -363,7 +363,7 @@
   },
   {
    "name": "device/wait-eeea",
-   "what": "The wait EE EA needs the device and is not built yet: the payload ends at it.",
+   "what": "The wait EE EA ends the payload when the port has no wait member.",
    "image": "eeea",
    "expect": {
     "end": "done unsupported",
@@ -372,7 +372,7 @@
   },
   {
    "name": "device/wait-efea",
-   "what": "The wait EF EA needs the device and is not built yet: the payload ends at it.",
+   "what": "The wait EF EA ends the payload when the port has no wait member.",
    "image": "efea",
    "expect": {
     "end": "done unsupported",
@@ -381,7 +381,7 @@
   },
   {
    "name": "device/wait-01ea",
-   "what": "The wait 01 EA needs the device and is not built yet: the payload ends at it.",
+   "what": "The wait 01 EA ends the payload when the port has no wait member.",
    "image": "01ea",
    "expect": {
     "end": "done unsupported",
@@ -390,7 +390,7 @@
   },
   {
    "name": "device/wait-02ea",
-   "what": "The wait 02 EA needs the device and is not built yet: the payload ends at it.",
+   "what": "The wait 02 EA ends the payload when the port has no wait member.",
    "image": "02ea",
    "expect": {
     "end": "done unsupported",
@@ -399,7 +399,7 @@
   },
   {
    "name": "device/wait-03ea",
-   "what": "The wait 03 EA needs the device and is not built yet: the payload ends at it.",
+   "what": "The wait 03 EA ends the payload when the port has no wait member.",
    "image": "03ea",
    "expect": {
     "end": "done unsupported",
@@ -408,7 +408,7 @@
   },
   {
    "name": "device/wait-04ea",
-   "what": "The wait 04 EA needs the device and is not built yet: the payload ends at it.",
+   "what": "The wait 04 EA ends the payload when the port has no wait member.",
    "image": "04ea",
    "expect": {
     "end": "done unsupported",
@@ -417,7 +417,7 @@
   },
   {
    "name": "device/wait-05ea",
-   "what": "The wait 05 EA needs the device and is not built yet: the payload ends at it.",
+   "what": "The wait 05 EA ends the payload when the port has no wait member.",
    "image": "05ea",
    "expect": {
     "end": "done unsupported",
@@ -426,7 +426,7 @@
   },
   {
    "name": "device/wait-06ea",
-   "what": "The wait 06 EA needs the device and is not built yet: the payload ends at it.",
+   "what": "The wait 06 EA ends the payload when the port has no wait member.",
    "image": "06ea",
    "expect": {
     "end": "done unsupported",
@@ -435,7 +435,7 @@
   },
   {
    "name": "device/wait-07ea",
-   "what": "The wait 07 EA needs the device and is not built yet: the payload ends at it.",
+   "what": "The wait 07 EA ends the payload when the port has no wait member.",
    "image": "07ea",
    "expect": {
     "end": "done unsupported",
@@ -444,7 +444,7 @@
   },
   {
    "name": "device/wait-08ea",
-   "what": "The wait 08 EA needs the device and is not built yet: the payload ends at it.",
+   "what": "The wait 08 EA ends the payload when the port has no wait member.",
    "image": "08ea",
    "expect": {
     "end": "done unsupported",
@@ -453,7 +453,7 @@
   },
   {
    "name": "device/wait-09ea",
-   "what": "The wait 09 EA needs the device and is not built yet: the payload ends at it.",
+   "what": "The wait 09 EA ends the payload when the port has no wait member.",
    "image": "09ea",
    "expect": {
     "end": "done unsupported",

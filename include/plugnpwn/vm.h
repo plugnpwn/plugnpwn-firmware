@@ -9,8 +9,9 @@
  *
  * The machine runs one PnP Script image. It is plain C: it allocates nothing,
  * keeps no global state, never waits and never reads a clock. The caller owns
- * the image and the machine's state, gives the time to every step and carries
- * out the effects through a table of functions, the port.
+ * the image and the machine's state, gives the time to every step, delivers
+ * the events that end a wait of the payload and carries out the effects
+ * through a table of functions, the port.
  *
  * The values of a payload are 16-bit numbers without a sign, from 0 to
  * 65,535: in its registers, in the reserved variables, in what it exfiltrates
@@ -107,6 +108,14 @@ enum pnp_vm_status {
 	/** Call pnp_vm_step() again at the time pnp_vm_deadline() gives. */
 	PNP_VM_WAITING,
 	/**
+	 * The payload waits for an event: the machine is blocked until
+	 * pnp_vm_event() delivers one of those that pnp_vm_blocked_on() gives.
+	 * A step returns this exactly when the machine is blocked as the step
+	 * returns, and a step while it is blocked changes nothing. The wait has
+	 * no time-out, and pnp_vm_deadline() has no meaning while it lasts.
+	 */
+	PNP_VM_BLOCKED,
+	/**
 	 * The payload restarted itself. Do what a start of the payload needs:
 	 * when pnp_vm_mode_first() returns false, present the keyboard again,
 	 * as before the first step. Then call pnp_vm_step() again.
@@ -114,6 +123,33 @@ enum pnp_vm_status {
 	PNP_VM_RESTART,
 	/** The payload has ended. Further steps do nothing. */
 	PNP_VM_DONE,
+};
+
+/**
+ * @brief What can end a wait of the payload.
+ *
+ * A wait for "on" or "off" waits for the change into that state: a lock key
+ * that is on already does not end a wait for "on".
+ */
+enum pnp_vm_event {
+	/** The button was pressed. */
+	PNP_VM_EVENT_BUTTON,
+	/** The host sent a command to the drive. */
+	PNP_VM_EVENT_STORAGE_ACTIVE,
+	/** The drive became inactive. */
+	PNP_VM_EVENT_STORAGE_IDLE,
+	/** Caps Lock went on. */
+	PNP_VM_EVENT_CAPS_ON,
+	/** Caps Lock went off. */
+	PNP_VM_EVENT_CAPS_OFF,
+	/** Num Lock went on. */
+	PNP_VM_EVENT_NUM_ON,
+	/** Num Lock went off. */
+	PNP_VM_EVENT_NUM_OFF,
+	/** Scroll Lock went on. */
+	PNP_VM_EVENT_SCROLL_ON,
+	/** Scroll Lock went off. */
+	PNP_VM_EVENT_SCROLL_OFF,
 };
 
 /**
@@ -140,7 +176,8 @@ enum pnp_vm_fault {
 	PNP_VM_FAULT_STACK,
 	/**
 	 * The machine cannot carry out the instruction: it needs a part of the
-	 * device that is not built, or a random value that nobody supplies. The
+	 * device that is not built, it waits for an event and the port has no
+	 * wait member, or it needs a random value that nobody supplies. The
 	 * machine lets every key go, as for #PNP_VM_FAULT_STACK.
 	 */
 	PNP_VM_FAULT_UNSUPPORTED,
@@ -226,13 +263,15 @@ enum pnp_vm_trace {
  * @brief The port: what the machine asks of its caller.
  *
  * Every member may be NULL: the effect then does not happen, and a read of a
- * reserved variable takes the value that the machine keeps; a read of a
- * random value, which the machine does not keep, ends the payload with
- * #PNP_VM_FAULT_UNSUPPORTED.
+ * reserved variable takes the value that the machine keeps. Two things end
+ * the payload with #PNP_VM_FAULT_UNSUPPORTED instead: a read of a random
+ * value, which the machine does not keep, and a wait for an event while wait
+ * is NULL.
  *
  * The machine calls these functions only from inside pnp_vm_step(). A
  * function of the port must not call pnp_vm_init() or pnp_vm_step() on the
- * machine that called it. A pointer that a function receives is valid only
+ * machine that called it; it may call pnp_vm_event() and
+ * pnp_vm_blocked_on(). A pointer that a function receives is valid only
  * during the call: a caller that needs the report or the statement later
  * copies it.
  */
@@ -279,6 +318,20 @@ struct pnp_vm_port {
 	void (*reserved_set)(void *ctx, uint16_t id, uint16_t value);
 	/** @brief Follow the execution, for tests and diagnosis. */
 	void (*trace)(void *ctx, enum pnp_vm_trace what, uint32_t at, uint32_t value);
+	/**
+	 * @brief Learn that a wait for an event began.
+	 *
+	 * Called once for each wait instruction that blocks the machine, and
+	 * for nothing else. @p events has the bit (1U << event) of every enum
+	 * pnp_vm_event that ends the wait. The machine is blocked before the
+	 * call: inside it pnp_vm_blocked_on() gives @p events, and an event
+	 * that the call delivers with pnp_vm_event() ends the wait at once.
+	 *
+	 * Without this function a wait instruction ends the payload with
+	 * #PNP_VM_FAULT_UNSUPPORTED: a caller that delivers no events never
+	 * gets a payload that waits for ever.
+	 */
+	void (*wait)(void *ctx, uint32_t events);
 };
 
 /** One call frame. */
@@ -308,6 +361,8 @@ struct pnp_vm {
 	uint32_t start;
 	/* The next instruction. */
 	uint32_t pc;
+	/* While the machine is blocked: the events that end its wait. */
+	uint32_t events;
 	/* When the present wait ends. */
 	int64_t deadline;
 	/* The earliest time of the next report that presses a key. */
@@ -361,8 +416,9 @@ int pnp_vm_init(struct pnp_vm *vm, const struct pnp_vm_port *port, void *ctx, ui
  * @brief Do the next piece of work.
  *
  * One step executes one instruction, or one half of a keystroke. A step
- * before the end of a wait changes nothing. A late step counts from its own
- * time: the machine does not catch up.
+ * before the end of a wait changes nothing, and so does a step while the
+ * machine waits for an event. A late step counts from its own time: the
+ * machine does not catch up.
  *
  * A step sends at most two keyboard reports, one after the other. An
  * instruction that presses a key together with modifiers that are not held
@@ -400,6 +456,41 @@ enum pnp_vm_status pnp_vm_step(struct pnp_vm *vm, int64_t now_ms);
  * @return The time, on the scale of the times that the steps are given.
  */
 int64_t pnp_vm_deadline(const struct pnp_vm *vm);
+
+/**
+ * @brief Deliver an event to a machine.
+ *
+ * Call it from the thread that steps the machine: between two steps, or from
+ * inside a call of the port. When the machine is blocked on a wait that
+ * @p event ends, the wait is over, and the next step executes the
+ * instruction after it. In every other case the call changes nothing: an
+ * event is never kept for a later wait, so only an event that is delivered
+ * after a wait began ends it. Inside a call of the port other than wait the
+ * machine is in the middle of an instruction, and so not blocked.
+ *
+ * @param vm The machine; may be NULL.
+ * @param event The event.
+ *
+ * @retval true The event ended the wait that blocked the machine.
+ * @retval false It did not: the machine is not blocked, its wait does not
+ *               end at @p event, @p vm is NULL or @p event is not one of
+ *               enum pnp_vm_event. A machine that has ended, or that holds
+ *               no payload, is not blocked.
+ */
+bool pnp_vm_event(struct pnp_vm *vm, enum pnp_vm_event event);
+
+/**
+ * @brief The events that end the wait that blocks a machine.
+ *
+ * A caller that needs them reads them after a step that returned
+ * #PNP_VM_BLOCKED. The function may be called wherever pnp_vm_event() may.
+ *
+ * @param vm The machine; may be NULL.
+ *
+ * @return The bit (1U << event) of every enum pnp_vm_event that ends the
+ *         wait; 0 when the machine is not blocked or @p vm is NULL.
+ */
+uint32_t pnp_vm_blocked_on(const struct pnp_vm *vm);
 
 /**
  * @brief The reason why the payload ended early.

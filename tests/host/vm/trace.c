@@ -7,12 +7,21 @@
  * Prints what the virtual machine does with an image: the tool to look at one
  * payload, step by step. Jobs come on standard input, one command per line:
  *
- *   job <name>            starts a job: no image, no input, the default limits
+ *   job <name>            starts a job: no image, no input, no event, the
+ *                         default limits, and a port without wait
  *   image <hex>           the image: hexadecimal digits without white space
  *   input <id> <value>    a reserved variable that the caller supplies, as the
  *                         inputs of a vector do: the machine takes the value
  *                         at every read (both numbers in hexadecimal, of 16
  *                         bits); a later input of the same id replaces it
+ *   events                the job's port has the member wait, as the port of
+ *                         a vector with events has
+ *   event <time> <name>   an event that the run delivers, as the events of a
+ *                         vector: the time in decimal, not before the time of
+ *                         the event before it, and the name of the event
+ *                         (button, storage_active, storage_idle, caps_on,
+ *                         caps_off, num_on, num_off, scroll_on, scroll_off);
+ *                         implies events
  *   steps <n>             the most steps to run, decimal (default 200000)
  *   restarts <n>          the most restarts of the payload to follow, decimal
  *                         (default 0)
@@ -37,17 +46,28 @@
  *   X <value>             an exfiltrated value
  *   A <mode> ...          an attack mode statement
  *   W <id> <value>        the payload wrote a reserved variable
+ *   P <time> <names>      the machine called wait, with the time (decimal) and
+ *                         the names of the events that end the wait, joined
+ *                         by +: an entry of the waits of a vector
+ *   T <time> <name> <0|1> the run delivered an event at that time (decimal);
+ *                         1 when the machine took it to end a wait
  *   G <value>...          the registers at the end
  *   V <id>=<value>...     the values that the machine keeps of the reserved
  *                         variables at the end
  *   E <end> <fault> <time> <steps>
  *                         how the run ended, in the words of the end of a
  *                         vector: done, running (the step limit came first),
- *                         restart (one restart more than the job follows) or
- *                         refused (the machine refused the image); then the
- *                         fault, the time and the number of steps (decimal)
+ *                         restart (one restart more than the job follows),
+ *                         refused (the machine refused the image) or blocked
+ *                         (the machine waits for an event, and no event is
+ *                         left); then the fault, the time and the number of
+ *                         steps (decimal)
  *
- * The time is virtual: every wait ends at once.
+ * The time is virtual and starts at 0. Before each step the run delivers, in
+ * order, every event whose time is not after the clock. After the step, a wait
+ * for a time takes the clock to its end, or to the time of the next event when
+ * that comes first. A wait for an event, and the end of the payload, take the
+ * clock to the time of the next event; with no event left they end the run.
  */
 
 #include <inttypes.h>
@@ -62,6 +82,7 @@
 #include "trace.h"
 
 #define MAX_INPUTS    64
+#define MAX_EVENTS    64
 #define DEFAULT_STEPS 200000U
 #define LINE_MAX_SIZE (2 * PNP_VM_IMAGE_MAX + 64)
 
@@ -70,15 +91,38 @@ struct input {
 	uint16_t value;
 };
 
+struct event {
+	int64_t time;
+	enum pnp_vm_event event;
+};
+
 struct job {
 	char name[128];
 	uint8_t *image;
 	size_t size;
 	struct input inputs[MAX_INPUTS];
 	size_t input_count;
+	/* The port has wait; the events, and how many of them a run has delivered. */
+	bool has_wait;
+	struct event events[MAX_EVENTS];
+	size_t event_count;
+	size_t delivered;
 	uint32_t steps;
 	uint32_t restarts;
 	int64_t now;
+};
+
+/* The names of the events, as jobs and traces write them. */
+static const char *const event_names[] = {
+	[PNP_VM_EVENT_BUTTON] = "button",
+	[PNP_VM_EVENT_STORAGE_ACTIVE] = "storage_active",
+	[PNP_VM_EVENT_STORAGE_IDLE] = "storage_idle",
+	[PNP_VM_EVENT_CAPS_ON] = "caps_on",
+	[PNP_VM_EVENT_CAPS_OFF] = "caps_off",
+	[PNP_VM_EVENT_NUM_ON] = "num_on",
+	[PNP_VM_EVENT_NUM_OFF] = "num_off",
+	[PNP_VM_EVENT_SCROLL_ON] = "scroll_on",
+	[PNP_VM_EVENT_SCROLL_OFF] = "scroll_off",
 };
 
 static const uint16_t reserved_ids[PNP_VM_RESERVED_COUNT] = {
@@ -188,6 +232,26 @@ static void port_trace(void *ctx, enum pnp_vm_trace what, uint32_t at, uint32_t 
 	}
 }
 
+static void port_wait(void *ctx, uint32_t events)
+{
+	const struct job *job = ctx;
+	const char *join = "";
+
+	printf("P %" PRId64 " ", job->now);
+	for (int event = PNP_VM_EVENT_BUTTON; event <= PNP_VM_EVENT_SCROLL_OFF; event++) {
+		if ((events & (1U << event)) != 0U) {
+			printf("%s%s", join, event_names[event]);
+			join = "+";
+		}
+	}
+
+	/* Bits that name no event. */
+	if (events == 0U || (events >> (PNP_VM_EVENT_SCROLL_OFF + 1)) != 0U) {
+		printf("%s?", join);
+	}
+	printf("\n");
+}
+
 static const struct pnp_vm_port port = {
 	.report = port_report,
 	.led = port_led,
@@ -196,6 +260,18 @@ static const struct pnp_vm_port port = {
 	.reserved_get = port_reserved_get,
 	.reserved_set = port_reserved_set,
 	.trace = port_trace,
+};
+
+/* The port of a job with events. */
+static const struct pnp_vm_port port_with_wait = {
+	.report = port_report,
+	.led = port_led,
+	.exfil = port_exfil,
+	.attackmode = port_attackmode,
+	.reserved_get = port_reserved_get,
+	.reserved_set = port_reserved_set,
+	.trace = port_trace,
+	.wait = port_wait,
 };
 
 static const char *fault_name(enum pnp_vm_fault fault)
@@ -217,6 +293,18 @@ static const char *fault_name(enum pnp_vm_fault fault)
 		return "unsupported";
 	default:
 		return "?";
+	}
+}
+
+/* Delivers, in order, every event of the job whose time is not after the clock. */
+static void deliver(struct pnp_vm *vm, struct job *job)
+{
+	while (job->delivered < job->event_count && job->events[job->delivered].time <= job->now) {
+		enum pnp_vm_event event = job->events[job->delivered].event;
+		bool ended = pnp_vm_event(vm, event);
+
+		printf("T %" PRId64 " %s %d\n", job->now, event_names[event], ended ? 1 : 0);
+		job->delivered++;
 	}
 }
 
@@ -246,7 +334,7 @@ static bool run(struct job *job)
 
 	printf("# %s\n", job->name);
 
-	if (pnp_vm_init(&vm, &port, job, image, job->size) != 0) {
+	if (pnp_vm_init(&vm, job->has_wait ? &port_with_wait : &port, job, image, job->size) != 0) {
 		printf("E refused none 0 0\n.\n");
 		free(image);
 		return true;
@@ -271,18 +359,29 @@ static bool run(struct job *job)
 	printf("\n");
 
 	job->now = 0;
+	job->delivered = 0;
 	while (steps < job->steps) {
-		enum pnp_vm_status status = pnp_vm_step(&vm, job->now);
+		enum pnp_vm_status status;
+		bool pending;
 
+		deliver(&vm, job);
+		status = pnp_vm_step(&vm, job->now);
 		steps++;
+		pending = job->delivered < job->event_count;
 
-		if (status == PNP_VM_DONE) {
-			end = "done";
-			break;
-		}
+		if (status == PNP_VM_DONE || status == PNP_VM_BLOCKED) {
+			/* Events that are left are delivered at their times before the end. */
+			if (!pending) {
+				end = (status == PNP_VM_DONE) ? "done" : "blocked";
+				break;
+			}
 
-		if (status == PNP_VM_WAITING) {
+			job->now = job->events[job->delivered].time;
+		} else if (status == PNP_VM_WAITING) {
 			job->now = pnp_vm_deadline(&vm);
+			if (pending && job->events[job->delivered].time < job->now) {
+				job->now = job->events[job->delivered].time;
+			}
 		} else if (status == PNP_VM_RESTART) {
 			if (restarts == job->restarts) {
 				end = "restart";
@@ -424,6 +523,67 @@ static bool read_input(struct job *job, char *argument)
 	return true;
 }
 
+/* Reads a time from decimal digits, and nothing else: from 0 to INT64_MAX. */
+static bool read_time(const char *text, int64_t *time)
+{
+	uint64_t value = 0U;
+
+	if (*text == '\0') {
+		return false;
+	}
+
+	for (const char *c = text; *c != '\0'; c++) {
+		uint64_t digit;
+
+		if (*c < '0' || *c > '9') {
+			return false;
+		}
+
+		digit = (uint64_t)(*c - '0');
+		if (value > ((uint64_t)INT64_MAX - digit) / 10U) {
+			return false;
+		}
+
+		value = value * 10U + digit;
+	}
+
+	*time = (int64_t)value;
+
+	return true;
+}
+
+/*
+ * Reads "<time> <name>" into the events of a job: an event at that time, not
+ * before the event before it. The job's port then has wait.
+ */
+static bool read_event(struct job *job, char *argument)
+{
+	char *space = strchr(argument, ' ');
+	int64_t time;
+
+	if (space == NULL || job->event_count == MAX_EVENTS) {
+		return false;
+	}
+
+	*space = '\0';
+	if (!read_time(argument, &time) ||
+	    (job->event_count > 0 && time < job->events[job->event_count - 1].time)) {
+		return false;
+	}
+
+	for (int event = PNP_VM_EVENT_BUTTON; event <= PNP_VM_EVENT_SCROLL_OFF; event++) {
+		if (strcmp(space + 1, event_names[event]) == 0) {
+			job->events[job->event_count].time = time;
+			job->events[job->event_count].event = (enum pnp_vm_event)event;
+			job->event_count++;
+			job->has_wait = true;
+			return true;
+		}
+	}
+
+	return false;
+}
+
 /* Reads a count from decimal digits, and nothing else: from 0 to UINT32_MAX. */
 static bool read_count(const char *text, uint32_t *count)
 {
@@ -484,6 +644,8 @@ int trace_main(void)
 			job.image = NULL;
 			job.size = 0;
 			job.input_count = 0;
+			job.has_wait = false;
+			job.event_count = 0;
 			job.steps = DEFAULT_STEPS;
 			job.restarts = 0U;
 		} else if (strcmp(line, "image") == 0) {
@@ -494,6 +656,13 @@ int trace_main(void)
 		} else if (strcmp(line, "input") == 0) {
 			if (!read_input(&job, argument)) {
 				fprintf(stderr, "%s: bad input\n", job.name);
+				status = EXIT_FAILURE;
+			}
+		} else if (strcmp(line, "events") == 0 && *argument == '\0') {
+			job.has_wait = true;
+		} else if (strcmp(line, "event") == 0) {
+			if (!read_event(&job, argument)) {
+				fprintf(stderr, "%s: bad event\n", job.name);
 				status = EXIT_FAILURE;
 			}
 		} else if (strcmp(line, "steps") == 0) {

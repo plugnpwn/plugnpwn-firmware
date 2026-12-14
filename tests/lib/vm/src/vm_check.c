@@ -19,6 +19,9 @@
 #define VM_CHECK_DECIMAL_SIZE 21
 #define VM_CHECK_REPORT_TEXT  (2 * PNP_VM_REPORT_SIZE + 1)
 
+/* Room for the names of all events, joined by +, and a ? for bits that name no event. */
+#define VM_CHECK_EVENTS_TEXT 96
+
 /*
  * Room for an attack mode statement as text: three strings of 32 characters.
  * scripts/vm_vectors.py refuses an expected statement that does not fit, so
@@ -44,6 +47,12 @@ static const uint16_t vm_check_ids[PNP_VM_RESERVED_COUNT] = {
 	0x42F5, 0x42F6, 0x42F7, 0x42F8, 0x42F9, 0x42FA, 0x42FB, 0x42FC, 0x42FD, 0x42FE, 0x42FF,
 };
 
+/* The names of the events, in the order of enum pnp_vm_event, as a vector writes them. */
+static const char *const vm_check_event_names[] = {
+	"button", "storage_active", "storage_idle", "caps_on",    "caps_off",
+	"num_on", "num_off",        "scroll_on",    "scroll_off",
+};
+
 /* One run of a case. */
 struct vm_check {
 	const struct vm_check_case *c;
@@ -53,8 +62,10 @@ struct vm_check {
 	const struct pnp_vm *vm;
 	const uint8_t *image;
 	uint32_t registers;
-	/* The time: the run starts at 0, and every wait ends at once. */
+	/* The clock of the run, which starts at 0: vm_check_run() moves it. */
 	int64_t now;
+	/* The number of events of the case that have been delivered. */
+	uint32_t delivered;
 	/* An instruction has started. */
 	bool started;
 	/* What the machine has done so far. */
@@ -65,6 +76,7 @@ struct vm_check {
 	uint32_t leds;
 	uint32_t exfil;
 	uint32_t attackmodes;
+	uint32_t waits;
 };
 
 /* Keeps the first difference of a run: it is the one worth reading. */
@@ -202,6 +214,27 @@ static size_t vm_check_append(char *text, size_t size, size_t used, const char *
 	va_end(args);
 
 	return (added > 0) ? used + (size_t)added : used;
+}
+
+/* The events of a wait as a vector writes them: their names, joined by +. */
+static const char *vm_check_events_text(uint32_t events, char text[VM_CHECK_EVENTS_TEXT])
+{
+	size_t used = 0U;
+
+	text[0] = '\0';
+	for (size_t i = 0U; i < VM_CHECK_ARRAY_SIZE(vm_check_event_names); i++) {
+		if ((events & (1U << i)) != 0U) {
+			used = vm_check_append(text, VM_CHECK_EVENTS_TEXT, used, "%s%s",
+					       (used == 0U) ? "" : "+", vm_check_event_names[i]);
+		}
+	}
+
+	if (events == 0U || (events >> VM_CHECK_ARRAY_SIZE(vm_check_event_names)) != 0U) {
+		(void)vm_check_append(text, VM_CHECK_EVENTS_TEXT, used, "%s?",
+				      (used == 0U) ? "" : "+");
+	}
+
+	return text;
 }
 
 static size_t vm_check_append_string(char *text, size_t size, size_t used, const char *name,
@@ -407,6 +440,44 @@ static void vm_check_port_trace(void *ctx, enum pnp_vm_trace what, uint32_t at, 
 	}
 }
 
+static void vm_check_port_wait(void *ctx, uint32_t events)
+{
+	struct vm_check *check = ctx;
+	const struct vm_check_case *c = check->c;
+	uint32_t n = check->waits++;
+	char got[VM_CHECK_EVENTS_TEXT];
+	char want[VM_CHECK_EVENTS_TEXT];
+	char at[VM_CHECK_DECIMAL_SIZE];
+	char due[VM_CHECK_DECIMAL_SIZE];
+
+	/* The machine is blocked before it calls, so that the call can end the wait. */
+	if (pnp_vm_blocked_on(check->vm) != events) {
+		vm_check_fail(check, "wait %u: %s, while the machine is blocked on %s",
+			      (unsigned int)n, vm_check_events_text(events, got),
+			      vm_check_events_text(pnp_vm_blocked_on(check->vm), want));
+		return;
+	}
+
+	if ((c->checks & VM_CHECK_WAITS) == 0U) {
+		return;
+	}
+
+	if (n >= c->wait_count) {
+		vm_check_fail(check, "wait %u: %s at %s ms, none expected", (unsigned int)n,
+			      vm_check_events_text(events, got),
+			      vm_check_decimal((uint64_t)check->now, at));
+		return;
+	}
+
+	if (c->waits[n].time != check->now || c->waits[n].events != events) {
+		vm_check_fail(check, "wait %u: %s at %s ms, expected %s at %s ms", (unsigned int)n,
+			      vm_check_events_text(events, got),
+			      vm_check_decimal((uint64_t)check->now, at),
+			      vm_check_events_text(c->waits[n].events, want),
+			      vm_check_decimal((uint64_t)c->waits[n].time, due));
+	}
+}
+
 static const struct pnp_vm_port vm_check_port = {
 	.report = vm_check_port_report,
 	.led = vm_check_port_led,
@@ -415,6 +486,18 @@ static const struct pnp_vm_port vm_check_port = {
 	.reserved_get = vm_check_port_reserved_get,
 	.reserved_set = vm_check_port_reserved_set,
 	.trace = vm_check_port_trace,
+};
+
+/* The port of a case with events: the same, with the wait member. */
+static const struct pnp_vm_port vm_check_wait_port = {
+	.report = vm_check_port_report,
+	.led = vm_check_port_led,
+	.exfil = vm_check_port_exfil,
+	.attackmode = vm_check_port_attackmode,
+	.reserved_get = vm_check_port_reserved_get,
+	.reserved_set = vm_check_port_reserved_set,
+	.trace = vm_check_port_trace,
+	.wait = vm_check_port_wait,
 };
 
 /*
@@ -492,6 +575,8 @@ static const char *vm_check_end_name(uint8_t end)
 		return "restart";
 	case VM_CHECK_REFUSED:
 		return "refused";
+	case VM_CHECK_BLOCKED:
+		return "blocked";
 	default:
 		return "?";
 	}
@@ -585,6 +670,7 @@ static void vm_check_end(struct vm_check *check, const struct pnp_vm *vm, uint8_
 	vm_check_count(check, VM_CHECK_EXFIL, "exfiltrated values", check->exfil, c->exfil_count);
 	vm_check_count(check, VM_CHECK_ATTACKMODES, "attack mode statements", check->attackmodes,
 		       c->attackmode_count);
+	vm_check_count(check, VM_CHECK_WAITS, "calls of wait", check->waits, c->wait_count);
 
 	if (end == VM_CHECK_REFUSED) {
 		return;
@@ -658,6 +744,57 @@ static void vm_check_end(struct vm_check *check, const struct pnp_vm *vm, uint8_
  */
 static struct pnp_vm vm_check_machine;
 
+/* Delivers, in order, every event of the case whose time is not after the clock. */
+static void vm_check_deliver(struct vm_check *check, struct pnp_vm *vm)
+{
+	const struct vm_check_case *c = check->c;
+
+	while (check->delivered < c->event_count &&
+	       c->events[check->delivered].time <= check->now) {
+		(void)pnp_vm_event(vm, c->events[check->delivered].event);
+		check->delivered++;
+	}
+}
+
+/*
+ * Moves the clock after a step that did not restart the payload. A wait for a
+ * time takes the clock to its deadline, or to the next event when that comes
+ * first; a wait for an event, and the end of the payload, take it to the next
+ * event. Returns the end of the run when it is over, VM_CHECK_RUNNING while it
+ * goes on.
+ */
+static uint8_t vm_check_move_clock(struct vm_check *check, const struct pnp_vm *vm,
+				   enum pnp_vm_status status)
+{
+	const struct vm_check_case *c = check->c;
+	bool pending = check->delivered < c->event_count;
+	int64_t next = pending ? c->events[check->delivered].time : 0;
+
+	/* A step says that the machine is blocked exactly when it is. */
+	if (status == PNP_VM_BLOCKED && pnp_vm_blocked_on(vm) == 0U) {
+		vm_check_fail(check, "a step returned blocked, and the machine is not blocked");
+	} else if (status != PNP_VM_BLOCKED && pnp_vm_blocked_on(vm) != 0U) {
+		vm_check_fail(check, "a step returned %u, and the machine is blocked",
+			      (unsigned int)status);
+	}
+
+	switch (status) {
+	case PNP_VM_WAITING:
+		check->now = (pending && next < pnp_vm_deadline(vm)) ? next : pnp_vm_deadline(vm);
+		return VM_CHECK_RUNNING;
+	case PNP_VM_BLOCKED:
+	case PNP_VM_DONE:
+		if (!pending) {
+			return (status == PNP_VM_DONE) ? VM_CHECK_DONE : VM_CHECK_BLOCKED;
+		}
+
+		check->now = next;
+		return VM_CHECK_RUNNING;
+	default:
+		return VM_CHECK_RUNNING;
+	}
+}
+
 bool vm_check_run(const struct vm_check_case *c, char message[VM_CHECK_MESSAGE_SIZE])
 {
 	struct pnp_vm *vm = &vm_check_machine;
@@ -687,7 +824,8 @@ bool vm_check_run(const struct vm_check_case *c, char message[VM_CHECK_MESSAGE_S
 	check.vm = vm;
 	check.image = image;
 
-	if (pnp_vm_init(vm, &vm_check_port, &check, image, c->size) != 0) {
+	if (pnp_vm_init(vm, c->port_wait ? &vm_check_wait_port : &vm_check_port, &check, image,
+			c->size) != 0) {
 		end = VM_CHECK_REFUSED;
 
 		/* A machine that refused its image holds a payload that has ended. */
@@ -712,23 +850,24 @@ bool vm_check_run(const struct vm_check_case *c, char message[VM_CHECK_MESSAGE_S
 	}
 
 	for (uint32_t step = 0U; end == VM_CHECK_RUNNING && step < c->steps; step++) {
-		enum pnp_vm_status status = pnp_vm_step(vm, check.now);
+		enum pnp_vm_status status;
 
-		if (status == PNP_VM_DONE) {
-			end = VM_CHECK_DONE;
-		} else if (status == PNP_VM_RESTART) {
+		vm_check_deliver(&check, vm);
+		status = pnp_vm_step(vm, check.now);
+
+		if (status == PNP_VM_WAITING && pnp_vm_deadline(vm) <= check.now) {
+			vm_check_fail(&check, "a wait that does not end in the future");
+			break;
+		}
+
+		if (status == PNP_VM_RESTART) {
 			if (restarts == c->restarts) {
 				end = VM_CHECK_RESTART;
 			}
 
 			restarts++;
-		} else if (status == PNP_VM_WAITING) {
-			if (pnp_vm_deadline(vm) <= check.now) {
-				vm_check_fail(&check, "a wait that does not end in the future");
-				break;
-			}
-
-			check.now = pnp_vm_deadline(vm);
+		} else {
+			end = vm_check_move_clock(&check, vm, status);
 		}
 	}
 
@@ -1534,6 +1673,331 @@ static bool vm_check_mode_kept(char message[VM_CHECK_MESSAGE_SIZE])
 	       vm_check_mode_step(message, vm, PNP_VM_KEY_DOWN_MS, PNP_VM_DONE, false);
 }
 
+/* What the port below saw of the waits of a machine, and what its wait member does. */
+struct vm_check_waiter {
+	struct pnp_vm *vm;
+	/* When deliver is set, wait delivers this event in its call; ended is the answer. */
+	bool deliver;
+	enum pnp_vm_event event;
+	bool ended;
+	/* The calls of wait, the events of the last one, and what pnp_vm_blocked_on() gave then. */
+	uint32_t waits;
+	uint32_t events;
+	uint32_t blocked_on;
+	/* The calls of the other members, and whether the machine looked blocked in one. */
+	uint32_t others;
+	bool strayed;
+};
+
+/* Whether no event ends a wait of the machine: each one is delivered in turn. */
+static bool vm_check_no_event_counts(struct pnp_vm *vm)
+{
+	for (uint32_t event = 0U; event <= (uint32_t)PNP_VM_EVENT_SCROLL_OFF; event++) {
+		if (pnp_vm_event(vm, (enum pnp_vm_event)event)) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+/*
+ * Whether no value outside enum pnp_vm_event ends a wait: the one after the
+ * last event, the bit beyond a mask of 32, and values that a cast from a
+ * byte or from -1 gives.
+ */
+static bool vm_check_no_stray(struct pnp_vm *vm)
+{
+	static const int strays[] = {PNP_VM_EVENT_SCROLL_OFF + 1, 32, 255, -1};
+
+	for (size_t i = 0U; i < VM_CHECK_ARRAY_SIZE(strays); i++) {
+		if (pnp_vm_event(vm, (enum pnp_vm_event)strays[i])) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+/* Inside a call of the port other than wait the machine is in the middle of an instruction. */
+static void vm_check_waiter_other(struct vm_check_waiter *waiter)
+{
+	waiter->others++;
+	if (pnp_vm_blocked_on(waiter->vm) != 0U || !vm_check_no_event_counts(waiter->vm)) {
+		waiter->strayed = true;
+	}
+}
+
+static void vm_check_waiter_report(void *ctx, const uint8_t report[PNP_VM_REPORT_SIZE])
+{
+	(void)report;
+	vm_check_waiter_other(ctx);
+}
+
+static void vm_check_waiter_trace(void *ctx, enum pnp_vm_trace what, uint32_t at, uint32_t value)
+{
+	(void)what;
+	(void)at;
+	(void)value;
+	vm_check_waiter_other(ctx);
+}
+
+static void vm_check_waiter_wait(void *ctx, uint32_t events)
+{
+	struct vm_check_waiter *waiter = ctx;
+
+	waiter->waits++;
+	waiter->events = events;
+	waiter->blocked_on = pnp_vm_blocked_on(waiter->vm);
+	if (waiter->deliver) {
+		waiter->ended = pnp_vm_event(waiter->vm, waiter->event);
+	}
+}
+
+/* No reserved_get: the machine reads the values that it keeps. */
+static const struct pnp_vm_port vm_check_waiting_port = {
+	.report = vm_check_waiter_report,
+	.trace = vm_check_waiter_trace,
+	.wait = vm_check_waiter_wait,
+};
+
+/*
+ * A digest of the bytes of a machine and of its image, to see that a call
+ * changed neither. A copy of the machine would double its memory, which the
+ * most call frames that the options allow make large.
+ */
+static uint32_t vm_check_digest(const struct pnp_vm *vm, const uint8_t *image, size_t size)
+{
+	const uint8_t *bytes = (const uint8_t *)vm;
+	uint32_t digest = 2166136261U;
+
+	for (size_t i = 0U; i < sizeof(*vm); i++) {
+		digest = (digest ^ bytes[i]) * 16777619U;
+	}
+
+	for (size_t i = 0U; i < size; i++) {
+		digest = (digest ^ image[i]) * 16777619U;
+	}
+
+	return digest;
+}
+
+/*
+ * pnp_vm_event() ends a wait only while the machine is blocked on it: not for
+ * a NULL machine or a machine without a payload, not before the payload runs,
+ * during a keystroke or a delay, inside a call of the port other than wait or
+ * after the end, and never for an event that is not one of the enum. An event
+ * is not kept for a later wait, and a step while the machine is blocked
+ * changes nothing.
+ */
+static bool vm_check_events(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_waiter waiter = {.vm = vm};
+	/*
+	 * A keystroke, a delay of 20 ms, a wait for the button, a wait for either
+	 * change of Caps Lock, a keystroke.
+	 */
+	uint8_t image[10] = {0x04, 0x00, 0x00, 0x14, 0xEA, 0xEA, 0x03, 0xEA, 0x05, 0x00};
+	const uint32_t button = 1U << PNP_VM_EVENT_BUTTON;
+	const uint32_t caps = (1U << PNP_VM_EVENT_CAPS_ON) | (1U << PNP_VM_EVENT_CAPS_OFF);
+	/* The delay ends here, and the wait for the button begins. */
+	const int64_t blocked = PNP_VM_KEY_DOWN_MS + 20;
+	const int64_t later = blocked + 1000;
+	uint32_t digest;
+	uint32_t others;
+
+	if (!(vm_check_expect(message,
+			      !pnp_vm_event(NULL, PNP_VM_EVENT_BUTTON) &&
+				      pnp_vm_blocked_on(NULL) == 0U,
+			      "a NULL machine is blocked or takes an event") &&
+	      vm_check_expect(message,
+			      pnp_vm_init(vm, &vm_check_waiting_port, &waiter, image, 3U) ==
+					      -EINVAL &&
+				      pnp_vm_blocked_on(vm) == 0U && vm_check_no_event_counts(vm),
+			      "a machine without a payload is blocked or takes an event") &&
+	      vm_check_expect(
+		      message,
+		      pnp_vm_init(vm, &vm_check_waiting_port, &waiter, image, sizeof(image)) == 0,
+		      "pnp_vm_init() refuses a good image") &&
+	      vm_check_expect(message, pnp_vm_blocked_on(vm) == 0U && vm_check_no_event_counts(vm),
+			      "a machine that has not run is blocked or takes an event") &&
+	      vm_check_expect(message,
+			      pnp_vm_step(vm, 0) == PNP_VM_WAITING && pnp_vm_blocked_on(vm) == 0U &&
+				      vm_check_no_event_counts(vm),
+			      "a machine in a keystroke is blocked or takes an event") &&
+	      vm_check_expect(message,
+			      pnp_vm_step(vm, PNP_VM_KEY_DOWN_MS) == PNP_VM_RUNNING &&
+				      pnp_vm_step(vm, PNP_VM_KEY_DOWN_MS) == PNP_VM_WAITING &&
+				      pnp_vm_blocked_on(vm) == 0U && vm_check_no_event_counts(vm),
+			      "a machine in a delay is blocked or takes an event") &&
+	      vm_check_expect(
+		      message,
+		      pnp_vm_step(vm, blocked) == PNP_VM_BLOCKED && waiter.waits == 1U &&
+			      waiter.events == button && waiter.blocked_on == button,
+		      "a wait for the button does not block the machine before it calls wait") &&
+	      vm_check_expect(message, pnp_vm_blocked_on(vm) == button,
+			      "pnp_vm_blocked_on() does not give the events of the wait") &&
+	      vm_check_expect(message,
+			      !pnp_vm_event(vm, PNP_VM_EVENT_CAPS_ON) &&
+				      !pnp_vm_event(vm, PNP_VM_EVENT_SCROLL_OFF) &&
+				      pnp_vm_blocked_on(vm) == button,
+			      "an event that the wait does not wait for ends it") &&
+	      vm_check_expect(message, vm_check_no_stray(vm) && pnp_vm_blocked_on(vm) == button,
+			      "a value that is no event ends a wait"))) {
+		return false;
+	}
+
+	digest = vm_check_digest(vm, image, sizeof(image));
+	others = waiter.others;
+
+	return vm_check_expect(message,
+			       pnp_vm_step(vm, blocked) == PNP_VM_BLOCKED &&
+				       pnp_vm_step(vm, later) == PNP_VM_BLOCKED &&
+				       vm_check_digest(vm, image, sizeof(image)) == digest &&
+				       waiter.others == others && waiter.waits == 1U,
+			       "a step while the machine is blocked changes something") &&
+	       vm_check_expect(message,
+			       pnp_vm_event(vm, PNP_VM_EVENT_BUTTON) && pnp_vm_blocked_on(vm) == 0U,
+			       "the event of a wait does not end it") &&
+	       vm_check_expect(message, !pnp_vm_event(vm, PNP_VM_EVENT_BUTTON),
+			       "an event ends a wait that is over") &&
+	       vm_check_expect(
+		       message,
+		       pnp_vm_step(vm, later) == PNP_VM_BLOCKED && waiter.waits == 2U &&
+			       waiter.events == caps && pnp_vm_blocked_on(vm) == caps,
+		       "the step after the end of a wait does not run the next instruction") &&
+	       vm_check_expect(message,
+			       pnp_vm_event(vm, PNP_VM_EVENT_CAPS_OFF) &&
+				       pnp_vm_step(vm, later) == PNP_VM_WAITING &&
+				       pnp_vm_step(vm, later + PNP_VM_KEY_DOWN_MS) ==
+					       PNP_VM_RUNNING &&
+				       pnp_vm_step(vm, later + PNP_VM_KEY_DOWN_MS) == PNP_VM_DONE,
+			       "a wait for a change of Caps Lock does not end when it goes off") &&
+	       vm_check_expect(message,
+			       pnp_vm_blocked_on(vm) == 0U && vm_check_no_event_counts(vm) &&
+				       pnp_vm_fault(vm) == PNP_VM_FAULT_NONE,
+			       "a machine that has ended is blocked or takes an event") &&
+	       vm_check_expect(message, waiter.others > 0U && !waiter.strayed,
+			       "the machine is blocked or takes an event inside a call of the port "
+			       "other than wait");
+}
+
+/*
+ * Without the port's wait member a wait ends the payload as unsupported and
+ * lets every key go, with no port and with a port that lacks the member.
+ */
+static bool vm_check_wait_unsupported(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_counter counter = {0};
+	/* A hold of a key, then a wait for the button. */
+	uint8_t image[6] = {0xFF, 0xF8, 0x04, 0x00, 0xEA, 0xEA};
+
+	return vm_check_expect(message, pnp_vm_init(vm, NULL, NULL, image, sizeof(image)) == 0,
+			       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 0) == PNP_VM_RUNNING &&
+				       pnp_vm_step(vm, 0) == PNP_VM_DONE &&
+				       pnp_vm_fault(vm) == PNP_VM_FAULT_UNSUPPORTED &&
+				       pnp_vm_blocked_on(vm) == 0U,
+			       "a wait without a port does not end the payload as unsupported") &&
+	       vm_check_expect(message,
+			       pnp_vm_init(vm, &vm_check_counting_port, &counter, image,
+					   sizeof(image)) == 0,
+			       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 0) == PNP_VM_RUNNING && counter.reports == 1U,
+			       "a hold does not send its report") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 0) == PNP_VM_DONE &&
+				       pnp_vm_fault(vm) == PNP_VM_FAULT_UNSUPPORTED &&
+				       pnp_vm_blocked_on(vm) == 0U &&
+				       !pnp_vm_event(vm, PNP_VM_EVENT_BUTTON),
+			       "a wait without the wait member does not end the payload as "
+			       "unsupported") &&
+	       vm_check_expect(message, counter.reports == 2U,
+			       "a wait without the wait member does not let the keys go");
+}
+
+/*
+ * A wait for the button whose call of wait delivers an event: the step
+ * returns PNP_VM_RUNNING and the machine is not blocked when the event ends
+ * the wait, and both stay blocked when it does not.
+ */
+static bool vm_check_delivered_in_wait(enum pnp_vm_event event, bool ends)
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_waiter waiter = {.vm = vm, .deliver = true, .event = event};
+	/* A wait for the button, a keystroke. */
+	uint8_t image[4] = {0xEA, 0xEA, 0x04, 0x00};
+	const uint32_t button = 1U << PNP_VM_EVENT_BUTTON;
+
+	return pnp_vm_init(vm, &vm_check_waiting_port, &waiter, image, sizeof(image)) == 0 &&
+	       pnp_vm_step(vm, 0) == (ends ? PNP_VM_RUNNING : PNP_VM_BLOCKED) &&
+	       waiter.blocked_on == button && waiter.ended == ends &&
+	       pnp_vm_blocked_on(vm) == (ends ? 0U : button) &&
+	       pnp_vm_step(vm, 0) == (ends ? PNP_VM_WAITING : PNP_VM_BLOCKED) && waiter.waits == 1U;
+}
+
+/* An event that the port's wait delivers in its call ends the wait at once, if it is one of it. */
+static bool vm_check_wait_inside(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	return vm_check_expect(message, vm_check_delivered_in_wait(PNP_VM_EVENT_BUTTON, true),
+			       "an event that wait delivers in its call does not end the wait") &&
+	       vm_check_expect(message, vm_check_delivered_in_wait(PNP_VM_EVENT_CAPS_ON, false),
+			       "an event that wait delivers in its call ends a wait for another");
+}
+
+/* pnp_vm_init() starts a machine that is not blocked, also over a machine that was. */
+static bool vm_check_wait_init(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_waiter waiter = {.vm = vm};
+	/* A wait for the button, a keystroke; the second image has half a unit more. */
+	uint8_t image[5] = {0xEA, 0xEA, 0x04, 0x00, 0x00};
+
+	return vm_check_expect(message,
+			       pnp_vm_init(vm, &vm_check_waiting_port, &waiter, image, 4U) == 0 &&
+				       pnp_vm_step(vm, 0) == PNP_VM_BLOCKED,
+			       "a wait does not block the machine") &&
+	       vm_check_expect(message,
+			       pnp_vm_init(vm, &vm_check_waiting_port, &waiter, image, 4U) == 0 &&
+				       pnp_vm_blocked_on(vm) == 0U &&
+				       !pnp_vm_event(vm, PNP_VM_EVENT_BUTTON),
+			       "a machine is still blocked after pnp_vm_init()") &&
+	       vm_check_expect(message, pnp_vm_step(vm, 0) == PNP_VM_BLOCKED && waiter.waits == 2U,
+			       "a machine started again does not run its payload from the start") &&
+	       vm_check_expect(
+		       message,
+		       pnp_vm_init(vm, &vm_check_waiting_port, &waiter, image, 5U) == -EINVAL &&
+			       pnp_vm_blocked_on(vm) == 0U && pnp_vm_step(vm, 0) == PNP_VM_DONE,
+		       "a machine is still blocked after pnp_vm_init() refused an image");
+}
+
+/*
+ * The wait for an inactive drive is over at once while the drive's flag reads
+ * 0, without a call of wait: here the port supplies no value, and the machine
+ * keeps 0.
+ */
+static bool vm_check_storage_idle(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_waiter waiter = {.vm = vm};
+	/* A wait for an inactive drive, a keystroke. */
+	uint8_t image[4] = {0xEF, 0xEA, 0x04, 0x00};
+
+	return vm_check_expect(
+		       message,
+		       pnp_vm_init(vm, &vm_check_waiting_port, &waiter, image, sizeof(image)) == 0,
+		       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 0) == PNP_VM_RUNNING && waiter.waits == 0U &&
+				       pnp_vm_blocked_on(vm) == 0U &&
+				       pnp_vm_step(vm, 0) == PNP_VM_WAITING,
+			       "the wait for an inactive drive waits while the drive is idle");
+}
+
 bool vm_check_interface(char message[VM_CHECK_MESSAGE_SIZE])
 {
 	message[0] = '\0';
@@ -1542,5 +2006,7 @@ bool vm_check_interface(char message[VM_CHECK_MESSAGE_SIZE])
 	       vm_check_deadlines(message) && vm_check_delay(message) && vm_check_clock(message) &&
 	       vm_check_pairs(message) && vm_check_kept(message) && vm_check_reads(message) &&
 	       vm_check_depth(message) && vm_check_traced(message) && vm_check_alone(message) &&
-	       vm_check_mode_kept(message);
+	       vm_check_mode_kept(message) && vm_check_events(message) &&
+	       vm_check_wait_unsupported(message) && vm_check_wait_inside(message) &&
+	       vm_check_wait_init(message) && vm_check_storage_idle(message);
 }

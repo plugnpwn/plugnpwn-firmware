@@ -121,6 +121,9 @@ void pnp_card_give(void);
 /**
  * @brief Read one file whole from the FAT volume of a disk.
  *
+ * Checks @p path first, as pnp_card_write() does: a path of another form is
+ * refused before the card is touched.
+ *
  * Takes the card's token, waiting for it at most CONFIG_PNP_CARD_READ_WAIT_MS
  * milliseconds. Then initialises @p disk, mounts its FAT volume at
  * @p mount_point read-only and without formatting, and reads the file at
@@ -148,6 +151,8 @@ void pnp_card_give(void);
  * - @ref PNP_CARD_NO_FILE, @c err -ENOENT: the volume holds no file at @p path.
  * - @ref PNP_CARD_BAD_FILE: the file is longer than the buffer
  *   (@c err -EFBIG), or a read failed (@c err as the read gave it).
+ * - @ref PNP_CARD_FAILED, @c err -EINVAL: a path of another form than
+ *   pnp_card_write() takes. The disk was not touched.
  *
  * A NULL argument breaks the contract. With the default run-time checks
  * (CONFIG_RUNTIME_ERROR_CHECKS) the call then returns at once and changes

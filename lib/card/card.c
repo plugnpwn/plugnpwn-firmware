@@ -336,6 +336,13 @@ void pnp_card_read(const char *disk, const char *mount_point, const char *path,
 
 	res->len = 0U;
 
+	/* Checked before the token: a refused call touches nothing. */
+	if (!is_short_path(mount_point, path)) {
+		res->status = PNP_CARD_FAILED;
+		res->err = -EINVAL;
+		return;
+	}
+
 	if (card_begin(disk, mount_point, FS_MOUNT_FLAG_NO_FORMAT | FS_MOUNT_FLAG_READ_ONLY,
 		       K_MSEC(CONFIG_PNP_CARD_READ_WAIT_MS), res)) {
 		read_file(path, res);

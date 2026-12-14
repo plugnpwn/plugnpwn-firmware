@@ -1235,6 +1235,11 @@ ZTEST(card, test_name_not_8_3_is_refused)
 	prepare(true, 4096U);
 
 	for (size_t i = 0U; i < ARRAY_SIZE(paths); i++) {
+		pnp_card_read(DISK_NAME, MOUNT_POINT, paths[i], &res);
+		zassert_equal(res.status, PNP_CARD_FAILED, "read %s: status %d", paths[i],
+			      res.status);
+		assert_result(&res, PNP_CARD_FAILED, -EINVAL, 0U);
+
 		write_card(paths[i], 16U, PNP_CARD_REPLACE, &res);
 		zassert_equal(res.status, PNP_CARD_FAILED, "write %s: status %d", paths[i],
 			      res.status);

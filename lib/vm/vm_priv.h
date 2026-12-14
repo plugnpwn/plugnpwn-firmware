@@ -60,10 +60,12 @@ enum vm_kind {
 	VM_RESTART,
 	/* A wait for an event: one unit. */
 	VM_WAIT,
+	/* The save of the host's lock state: one unit. */
+	VM_LOCK_SAVE,
+	/* The restore of the host's lock state: one unit, and three that it does not look at. */
+	VM_LOCK_RESTORE,
 	/* An instruction that needs the device: one unit. */
 	VM_DEVICE,
-	/* The same, with three operand units. */
-	VM_DEVICE_3,
 	VM_UNKNOWN,
 };
 

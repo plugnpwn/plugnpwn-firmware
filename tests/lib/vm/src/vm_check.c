@@ -2505,6 +2505,264 @@ static bool vm_check_handler_drops(char message[VM_CHECK_MESSAGE_SIZE])
 		       "a restart in the handler keeps the wait that the handler interrupted");
 }
 
+/* The variables of the lock state: the present state, the saved state and the reply flag. */
+#define VM_CHECK_LOCK_FIRST 0x4290U
+#define VM_CHECK_LOCK_IDS   7U
+
+/* The most keystrokes whose units the port below keeps. */
+#define VM_CHECK_LOCK_STROKES 4U
+
+/* What the port below saw of the lock state. */
+struct vm_check_locker {
+	/* The calls of lock_save and of report. */
+	uint32_t saves;
+	uint32_t reports;
+	/* The reads of each variable of the lock state, and of any other reserved variable. */
+	uint32_t reads[VM_CHECK_LOCK_IDS];
+	uint32_t others;
+	/* The traced keystrokes, and the unit that each of the first ones names. */
+	uint32_t strokes;
+	uint32_t stroke_at[VM_CHECK_LOCK_STROKES];
+};
+
+/* Caps Lock is on and Num Lock was saved on: a restore strikes both keys. */
+static bool vm_check_locker_get(void *ctx, uint16_t id, uint16_t *value)
+{
+	struct vm_check_locker *locker = ctx;
+
+	if (id < VM_CHECK_LOCK_FIRST || id >= VM_CHECK_LOCK_FIRST + VM_CHECK_LOCK_IDS) {
+		locker->others++;
+		return false;
+	}
+
+	locker->reads[id - VM_CHECK_LOCK_FIRST]++;
+	*value = (id == 0x4290U || id == 0x4294U) ? 1U : 0U;
+
+	return true;
+}
+
+static void vm_check_locker_report(void *ctx, const uint8_t report[PNP_VM_REPORT_SIZE])
+{
+	struct vm_check_locker *locker = ctx;
+
+	(void)report;
+	locker->reports++;
+}
+
+static void vm_check_locker_save(void *ctx)
+{
+	struct vm_check_locker *locker = ctx;
+
+	locker->saves++;
+}
+
+/* Keeps the unit that each traced keystroke names. */
+static void vm_check_locker_trace(void *ctx, enum pnp_vm_trace what, uint32_t at, uint32_t value)
+{
+	struct vm_check_locker *locker = ctx;
+
+	(void)value;
+	if (what != PNP_VM_TRACE_STROKE) {
+		return;
+	}
+
+	if (locker->strokes < VM_CHECK_LOCK_STROKES) {
+		locker->stroke_at[locker->strokes] = at;
+	}
+
+	locker->strokes++;
+}
+
+static const struct pnp_vm_port vm_check_locking_port = {
+	.report = vm_check_locker_report,
+	.reserved_get = vm_check_locker_get,
+	.trace = vm_check_locker_trace,
+	.lock_save = vm_check_locker_save,
+};
+
+/* The same port without the lock_save member. */
+static const struct pnp_vm_port vm_check_lockless_port = {
+	.report = vm_check_locker_report,
+	.reserved_get = vm_check_locker_get,
+};
+
+/* The number of reads of reserved variables that the port saw. */
+static uint32_t vm_check_locker_reads(const struct vm_check_locker *locker)
+{
+	uint32_t reads = locker->others;
+
+	for (uint32_t i = 0U; i < VM_CHECK_LOCK_IDS; i++) {
+		reads += locker->reads[i];
+	}
+
+	return reads;
+}
+
+/*
+ * Whether the port saw one read of each variable of the lock state but the
+ * reply flag, and no other read.
+ */
+static bool vm_check_read_once(const struct vm_check_locker *locker)
+{
+	for (uint32_t i = 0U; i + 1U < VM_CHECK_LOCK_IDS; i++) {
+		if (locker->reads[i] != 1U) {
+			return false;
+		}
+	}
+
+	return vm_check_locker_reads(locker) == VM_CHECK_LOCK_IDS - 1U;
+}
+
+/*
+ * Whether the port saw one traced keystroke for each unit given, and no other,
+ * each naming its unit, in order.
+ */
+static bool vm_check_strokes_at(const struct vm_check_locker *locker, const uint32_t *units,
+				size_t count)
+{
+	if (locker->strokes != count || count > VM_CHECK_LOCK_STROKES) {
+		return false;
+	}
+
+	for (size_t i = 0U; i < count; i++) {
+		if (locker->stroke_at[i] != units[i]) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+/*
+ * Without the port's lock_save member the save and the restore end the payload
+ * as unsupported and let every key go, with no port and with a port that lacks
+ * the member; neither reads a variable then.
+ */
+static bool vm_check_lock_unsupported(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	/* A hold of a key, then the save; in the second image the restore and its three units. */
+	uint8_t save[6] = {0xFF, 0xF8, 0x04, 0x00, 0xEA, 0xEB};
+	uint8_t restore[12] = {0xFF, 0xF8, 0x04, 0x00, 0xEB, 0xEB,
+			       0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+	uint8_t *const images[] = {save, restore};
+	const size_t sizes[] = {sizeof(save), sizeof(restore)};
+
+	for (size_t i = 0U; i < VM_CHECK_ARRAY_SIZE(images); i++) {
+		struct vm_check_locker locker = {0};
+
+		if (!(vm_check_expect(message,
+				      pnp_vm_init(vm, NULL, NULL, images[i], sizes[i]) == 0,
+				      "pnp_vm_init() refuses a good image") &&
+		      vm_check_expect(
+			      message,
+			      pnp_vm_step(vm, 0) == PNP_VM_RUNNING &&
+				      pnp_vm_step(vm, 0) == PNP_VM_DONE &&
+				      pnp_vm_fault(vm) == PNP_VM_FAULT_UNSUPPORTED,
+			      "a statement of the lock state without a port does not end the "
+			      "payload as unsupported") &&
+		      vm_check_expect(message,
+				      pnp_vm_init(vm, &vm_check_lockless_port, &locker, images[i],
+						  sizes[i]) == 0,
+				      "pnp_vm_init() refuses a good image") &&
+		      vm_check_expect(
+			      message,
+			      pnp_vm_step(vm, 0) == PNP_VM_RUNNING &&
+				      pnp_vm_step(vm, 0) == PNP_VM_DONE &&
+				      pnp_vm_fault(vm) == PNP_VM_FAULT_UNSUPPORTED,
+			      "a statement of the lock state without the lock_save member does "
+			      "not end the payload as unsupported") &&
+		      vm_check_expect(
+			      message, locker.reports == 2U,
+			      "a statement of the lock state without the lock_save member does "
+			      "not let the keys go") &&
+		      vm_check_expect(message, vm_check_locker_reads(&locker) == 0U,
+				      "a statement of the lock state without the lock_save member "
+				      "reads a variable"))) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+/*
+ * The save calls lock_save once and reads nothing. The restore reads each of
+ * the six variables of the lock state once in its first step, also when that
+ * step waits for the gap, and none later: here it strikes Caps Lock, then Num
+ * Lock after a gap. Each of its strokes is traced with the unit of the
+ * restore, not with the unit after it, also a stroke that a later step strikes
+ * after the gap.
+ */
+static bool vm_check_lock_reads(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_locker locker = {0};
+	struct vm_check_locker alone = {0};
+	/* The save, a keystroke, and the restore, whose first step comes inside the gap. */
+	uint8_t image[12] = {0xEA, 0xEB, 0x04, 0x00, 0xEB, 0xEB,
+			     0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+	/* The units that the keystroke and the two strokes of the restore name. */
+	static const uint32_t units[] = {1U, 2U, 2U};
+	/* Alone, the restore is the first unit. */
+	static const uint32_t alone_units[] = {0U, 0U};
+	/* The keystroke goes up here, and the gap after it ends at the restore's first press. */
+	const int64_t up = PNP_VM_KEY_DOWN_MS;
+	int64_t now = up + PNP_VM_KEY_GAP_MS;
+	int64_t alone_now = 0;
+
+	if (!(vm_check_expect(
+		      message,
+		      pnp_vm_init(vm, &vm_check_locking_port, &locker, image, sizeof(image)) == 0,
+		      "pnp_vm_init() refuses a good image") &&
+	      vm_check_expect(message,
+			      pnp_vm_step(vm, 0) == PNP_VM_RUNNING && locker.saves == 1U &&
+				      vm_check_locker_reads(&locker) == 0U && locker.reports == 0U,
+			      "the save does not call lock_save once, or reads or presses") &&
+	      vm_check_expect(message,
+			      pnp_vm_step(vm, 0) == PNP_VM_WAITING &&
+				      pnp_vm_step(vm, up) == PNP_VM_RUNNING && locker.reports == 2U,
+			      "the keystroke after the save does not run") &&
+	      vm_check_expect(message,
+			      pnp_vm_step(vm, up) == PNP_VM_WAITING && pnp_vm_deadline(vm) == now &&
+				      locker.reports == 2U,
+			      "the restore does not wait for the gap before its first stroke") &&
+	      vm_check_expect(message, vm_check_read_once(&locker),
+			      "a restore does not read the lock state once in its first step, "
+			      "before the gap") &&
+	      vm_check_expect(message,
+			      vm_check_to_end(vm, &now) && pnp_vm_fault(vm) == PNP_VM_FAULT_NONE &&
+				      locker.reports == 6U,
+			      "the restore does not strike two keys") &&
+	      vm_check_expect(
+		      message, vm_check_strokes_at(&locker, units, VM_CHECK_ARRAY_SIZE(units)),
+		      "the strokes of a restore are not traced with the unit of the restore") &&
+	      vm_check_expect(message, vm_check_read_once(&locker) && locker.saves == 1U,
+			      "a restore reads the lock state after its first step, or calls "
+			      "lock_save"))) {
+		return false;
+	}
+
+	/* The restore alone: its first step strikes at once. */
+	return vm_check_expect(message,
+			       pnp_vm_init(vm, &vm_check_locking_port, &alone, &image[4],
+					   sizeof(image) - 4U) == 0,
+			       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 0) == PNP_VM_WAITING && alone.reports == 1U &&
+				       vm_check_read_once(&alone),
+			       "a restore does not read the lock state once in its first step") &&
+	       vm_check_expect(message,
+			       vm_check_to_end(vm, &alone_now) && alone.reports == 4U &&
+				       vm_check_read_once(&alone) && alone.saves == 0U,
+			       "a restore reads the lock state after its first step, or calls "
+			       "lock_save") &&
+	       vm_check_expect(
+		       message,
+		       vm_check_strokes_at(&alone, alone_units, VM_CHECK_ARRAY_SIZE(alone_units)),
+		       "the strokes of a restore are not traced with the unit of the restore");
+}
+
 bool vm_check_interface(char message[VM_CHECK_MESSAGE_SIZE])
 {
 	message[0] = '\0';
@@ -2519,5 +2777,6 @@ bool vm_check_interface(char message[VM_CHECK_MESSAGE_SIZE])
 	       vm_check_requests(message) && vm_check_request_in_report(message) &&
 	       vm_check_request_in_wait(message) && vm_check_request_in_trace(message) &&
 	       vm_check_handler_depth(message) && vm_check_handler_traced(message) &&
-	       vm_check_handler_marks(message) && vm_check_handler_drops(message);
+	       vm_check_handler_marks(message) && vm_check_handler_drops(message) &&
+	       vm_check_lock_unsupported(message) && vm_check_lock_reads(message);
 }

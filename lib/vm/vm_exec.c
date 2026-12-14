@@ -19,6 +19,8 @@ enum vm_state {
 	VM_DELAYING,
 	/* A keystroke is down: its release is due at the deadline. */
 	VM_STROKE_DOWN,
+	/* A restore of the lock state has strokes left: the next one waits for the gap. */
+	VM_RESTORING,
 	/* A wait for an event: only pnp_vm_event() ends it. */
 	VM_BLOCKED,
 	/* The payload has ended. */
@@ -31,6 +33,16 @@ enum vm_state {
 /* The wait for storage inactivity, and the variable that says whether the drive is active. */
 #define VM_WORD_WAIT_STORAGE_IDLE VM_WORD(0xEF, 0xEA)
 #define VM_ID_STORAGE_ACTIVE      0x42A4U
+
+/*
+ * The first variable of the host's present lock state and of the saved one:
+ * each holds Caps Lock, Num Lock and Scroll Lock, in this order.
+ */
+#define VM_ID_LOCKS       0x4290U
+#define VM_ID_SAVED_LOCKS 0x4293U
+
+/* The keys of the locks, in the same order. */
+static const uint8_t vm_lock_keys[] = {0x39U, 0x53U, 0x47U};
 
 /* The words of the operators of an assignment. */
 #define VM_OP_ADD           VM_WORD(0xE8, 0x02)
@@ -158,7 +170,12 @@ static bool vm_short_is_stroke(const struct pnp_vm *vm, uint32_t at)
 	return vm->flag && modifiers != 0U && modifiers <= VM_SHORT_MODIFIERS_MAX;
 }
 
-/* Whether the instruction sends a report that presses a key or a modifier. */
+/*
+ * Whether the instruction sends a report that presses a key or a modifier,
+ * and so waits for the gap before it does anything else. A restore of the
+ * lock state presses as well, but reads its variables first: it waits for the
+ * gap on its own.
+ */
 static bool vm_presses(const struct pnp_vm *vm, uint32_t at, enum vm_kind kind)
 {
 	switch (kind) {
@@ -186,12 +203,11 @@ static int64_t vm_after(int64_t now, int64_t ms)
 /*
  * Starts a keystroke: its key and modifiers go down on top of the hold table.
  * A key that comes with modifiers that are not held yet goes down after them,
- * and its release lets it go before them.
+ * and its release lets it go before them. The modifier flag stays as it is.
  */
-static enum pnp_vm_status vm_stroke(struct pnp_vm *vm, int64_t now, uint32_t at, uint8_t usage,
+static enum pnp_vm_status vm_strike(struct pnp_vm *vm, int64_t now, uint32_t at, uint8_t usage,
 				    uint8_t modifiers)
 {
-	vm->flag = false;
 	vm_trace(vm, PNP_VM_TRACE_STROKE, at, (uint32_t)usage | ((uint32_t)modifiers << 8));
 	vm->stroke_modifiers = 0U;
 
@@ -209,6 +225,15 @@ static enum pnp_vm_status vm_stroke(struct pnp_vm *vm, int64_t now, uint32_t at,
 	vm->deadline = vm_after(now, PNP_VM_KEY_DOWN_MS);
 
 	return PNP_VM_WAITING;
+}
+
+/* Starts the keystroke of an instruction, which ends the modifier flag. */
+static enum pnp_vm_status vm_stroke(struct pnp_vm *vm, int64_t now, uint32_t at, uint8_t usage,
+				    uint8_t modifiers)
+{
+	vm->flag = false;
+
+	return vm_strike(vm, now, at, usage, modifiers);
 }
 
 static enum pnp_vm_status vm_delay(struct pnp_vm *vm, int64_t now, uint32_t at, uint32_t ms)
@@ -333,6 +358,63 @@ static enum pnp_vm_status vm_wait(struct pnp_vm *vm, uint32_t at)
 }
 
 /*
+ * Strikes the key of the next lock that a restore of the lock state has left,
+ * once the gap is over: a keystroke without modifiers on top of the hold
+ * table, which leaves the modifier flag as it is.
+ */
+static enum pnp_vm_status vm_restore_next(struct pnp_vm *vm, int64_t now)
+{
+	uint32_t lock = 0U;
+
+	if (now < vm->next_press) {
+		vm->deadline = vm->next_press;
+		return PNP_VM_WAITING;
+	}
+
+	/* A restore that is not over has a lock left. */
+	while ((vm->restore_locks & (1U << lock)) == 0U) {
+		lock++;
+	}
+
+	vm->restore_locks &= (uint8_t)~(1U << lock);
+
+	return vm_strike(vm, now, vm->restore_at, vm_lock_keys[lock], 0U);
+}
+
+/*
+ * A restore of the lock state. Its first step reads the present and the saved
+ * state of each lock once, before any wait for the gap, and keeps the locks
+ * whose two values differ, one of them 0 and the other not; nothing is read
+ * again. It then strikes their keys in the order of the locks. Whether it
+ * strikes or not, it leaves the modifier flag as it is: what follows the
+ * restore must not depend on the host's lock state. The restore is one
+ * instruction: the button handler is not entered between its strokes.
+ */
+static enum pnp_vm_status vm_restore(struct pnp_vm *vm, int64_t now, uint32_t at)
+{
+	vm->restore_locks = 0U;
+	vm->restore_at = at;
+
+	for (uint32_t lock = 0U; lock < VM_ARRAY_SIZE(vm_lock_keys); lock++) {
+		bool on = vm_reserved_read(vm, (uint16_t)(VM_ID_LOCKS + lock)) != 0U;
+		bool saved = vm_reserved_read(vm, (uint16_t)(VM_ID_SAVED_LOCKS + lock)) != 0U;
+
+		if (on != saved) {
+			vm->restore_locks |= (uint8_t)(1U << lock);
+		}
+	}
+
+	if (vm->restore_locks == 0U) {
+		/* Nothing differs: the restore is over in this step. */
+		return PNP_VM_RUNNING;
+	}
+
+	vm->state = VM_RESTORING;
+
+	return vm_restore_next(vm, now);
+}
+
+/*
  * The depth of the call stack below which the frames belong to the payload
  * that the button handler interrupted: the handler does not end them.
  */
@@ -344,8 +426,9 @@ static uint16_t vm_mark(const struct pnp_vm *vm)
 /*
  * Enters the button handler that a request asked for, where the machine may
  * be interrupted, and saves what the handler interrupts. Elsewhere the request
- * waits: a keystroke that is down goes up first, and a wait for the button is
- * not interrupted by its handler.
+ * waits: a keystroke that is down goes up first, a restore of the lock state
+ * releases its last stroke first, and a wait for the button is not
+ * interrupted by its handler.
  */
 static void vm_enter(struct pnp_vm *vm, int64_t now)
 {
@@ -372,6 +455,7 @@ static void vm_enter(struct pnp_vm *vm, int64_t now)
 		}
 		break;
 	case VM_STROKE_DOWN:
+	case VM_RESTORING:
 		return;
 	case VM_READY:
 	default:
@@ -658,6 +742,24 @@ static enum pnp_vm_status vm_execute(struct pnp_vm *vm, int64_t now)
 		return PNP_VM_RESTART;
 	case VM_WAIT:
 		return vm_wait(vm, at);
+	case VM_LOCK_SAVE:
+	case VM_LOCK_RESTORE:
+		/*
+		 * The lock state is the caller's. Without its lock_save member both
+		 * statements end the payload, as instructions that the machine cannot
+		 * carry out: a caller that keeps no lock state cannot save or restore
+		 * it, and the payload must not run on as if it had.
+		 */
+		if (vm->port == NULL || vm->port->lock_save == NULL) {
+			break;
+		}
+
+		if (kind == VM_LOCK_RESTORE) {
+			return vm_restore(vm, now, at);
+		}
+
+		vm->port->lock_save(vm->ctx);
+		return PNP_VM_RUNNING;
 	case VM_HANDLER_CLOSE:
 		/* The close of the running handler ends it; any other close is passed over. */
 		if (vm->handling && vm_word(vm, at + 1U) == vm->saved_id) {
@@ -669,7 +771,6 @@ static enum pnp_vm_status vm_execute(struct pnp_vm *vm, int64_t now)
 		/* Nothing to do here: the unit is passed over. */
 		return PNP_VM_RUNNING;
 	case VM_DEVICE:
-	case VM_DEVICE_3:
 	default:
 		break;
 	}
@@ -748,8 +849,11 @@ enum pnp_vm_status pnp_vm_step(struct pnp_vm *vm, int64_t now_ms)
 		/* Back to the hold table alone. */
 		vm_kbd_report(vm, 0U, 0U);
 		vm->next_press = vm_after(now_ms, PNP_VM_KEY_GAP_MS);
-		vm->state = VM_READY;
+		/* A restore of the lock state goes on with its next stroke, if it has one left. */
+		vm->state = (vm->restore_locks != 0U) ? VM_RESTORING : VM_READY;
 		return PNP_VM_RUNNING;
+	case VM_RESTORING:
+		return vm_restore_next(vm, now_ms);
 	case VM_DELAYING:
 		if (now_ms < vm->deadline) {
 			return PNP_VM_WAITING;

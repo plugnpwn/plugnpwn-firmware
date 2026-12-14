@@ -67,8 +67,8 @@ static const struct vm_insn vm_insns[] = {
 	{VM_WORD(0x08, 0xEA), VM_WAIT},
 	{VM_WORD(0x09, 0xEA), VM_WAIT},
 	/* Saving and restoring the host's lock state. */
-	{VM_WORD(0xEA, 0xEB), VM_DEVICE},
-	{VM_WORD(0xEB, 0xEB), VM_DEVICE_3},
+	{VM_WORD(0xEA, 0xEB), VM_LOCK_SAVE},
+	{VM_WORD(0xEB, 0xEB), VM_LOCK_RESTORE},
 	/* Hiding and restoring the payload. */
 	{VM_WORD(0xF8, 0xE9), VM_DEVICE},
 	{VM_WORD(0xF9, 0xE9), VM_DEVICE},
@@ -256,7 +256,7 @@ uint32_t vm_width(const struct pnp_vm *vm, uint32_t at, enum vm_kind kind)
 	case VM_BLOCK_OPEN:
 		width = 3U;
 		break;
-	case VM_DEVICE_3:
+	case VM_LOCK_RESTORE:
 		width = 4U;
 		break;
 	case VM_ASSIGN:

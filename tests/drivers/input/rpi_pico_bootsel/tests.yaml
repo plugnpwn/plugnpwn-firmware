@@ -20,3 +20,8 @@ tests:
   drivers.input.rpi_pico_bootsel.padfail:
     extra_configs:
       - CONFIG_TEST_RPI_PICO_BOOTSEL_PAD_FAIL=y
+  drivers.input.rpi_pico_bootsel.queue:
+    # Callbacks in the input thread instead of the poll, so that a full
+    # event queue can drop a report
+    extra_configs:
+      - CONFIG_INPUT_MODE_THREAD=y

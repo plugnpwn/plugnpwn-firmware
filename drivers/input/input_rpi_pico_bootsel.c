@@ -79,11 +79,16 @@ static void rpi_pico_bootsel_debounce(const struct device *dev, int level)
 		return;
 	}
 
+	/*
+	 * A full event queue drops the event, and the input subsystem logs that itself: keep the
+	 * reported level and the candidate, so that the next sample reports the change again.
+	 */
+	if (input_report_key(dev, config->code, level == LEVEL_LOW, true, K_FOREVER) < 0) {
+		return;
+	}
+
 	data->level = level;
 	data->candidate = NO_CANDIDATE;
-
-	/* A full event queue drops the event, and the input subsystem logs that itself */
-	(void)input_report_key(dev, config->code, level == LEVEL_LOW, true, K_FOREVER);
 }
 
 static void rpi_pico_bootsel_busy(const struct device *dev)

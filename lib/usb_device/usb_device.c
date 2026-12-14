@@ -457,7 +457,13 @@ int pnp_usb_device_remove(void)
 		return -EBUSY;
 	}
 
-	/* Configuration 0 disables the classes and cancels their transfers. */
+	/*
+	 * Configuration 0 disables the classes and cancels their transfers. The
+	 * device leaves the bus only where the controller's driver drops its
+	 * pull-up in its disable function, and no test can show it, since every
+	 * USB suite runs on the virtual controller pair: check the driver on every
+	 * new Zephyr base.
+	 */
 	err = usbd_disable(&device_usbd);
 	if (err != 0) {
 		LOG_ERR("disable failed: %d", err);

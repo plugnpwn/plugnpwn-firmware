@@ -28,6 +28,11 @@
  * the class threads take every transfer that the removal cancelled, and only
  * then shuts the stack down.
  *
+ * That millisecond serves the drain of the controller's events, not the
+ * detach. How long the device stays off the bus between a removal, or the
+ * early connect's disconnect, and the next presentation is the caller's to
+ * keep, long enough for the host to see the device go.
+ *
  * The keyboard function is the HID interface of the keyboard library
  * (CONFIG_PNP_USB_KEYBOARD): a set with the keyboard can be presented once
  * pnp_usb_keyboard_init() has completed. The drive function
@@ -151,8 +156,12 @@ int pnp_usb_device_init(void);
  *
  * When a step fails, the stack is shut down again before the call returns, so
  * that nothing is presented and the next call starts clean. With the early
- * connect (CONFIG_PNP_USB_EARLY), a first presentation that fails leaves the
- * early connect holding the bus; pnp_usb_early_disconnect() ends it.
+ * connect (CONFIG_PNP_USB_EARLY), the stack's enabling of the controller is
+ * the hand-over of the bus from the early connect. A first presentation that
+ * fails before the stack enables the controller leaves the early connect
+ * holding the bus, and pnp_usb_early_disconnect() ends it. One that fails in
+ * the stack's enable after the hand-over leaves the device off the bus, and
+ * pnp_usb_early_disconnect() then returns -EALREADY.
  *
  * @param functions The set: PNP_USB_FN_KEYBOARD, PNP_USB_FN_DRIVE, or both.
  * @param id The identity. Its strings are copied.
@@ -183,6 +192,10 @@ int pnp_usb_device_present(uint32_t functions, const struct pnp_usb_identity *id
  * device leaves the bus. The stack stays initialised until the next
  * pnp_usb_device_present(). Once the stack is disabled, whatever it reported,
  * no set is presented any more; a refusal changes nothing.
+ *
+ * The device leaves the bus only where the controller's driver drops its
+ * pull-up in its disable function, which no test of this repository can show:
+ * every USB suite runs on the virtual controller pair.
  *
  * A set with the drive is removed only when the class is not inside a call of
  * the disk, because the class cannot be told to wait for it: the caller first

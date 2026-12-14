@@ -1700,10 +1700,12 @@ def traces(output: str) -> list[list[str]]:
 def what_a_trace_says(lines: list[str]) -> dict[str, Any]:
     """The lines of one run, in the members of a vector.
 
-    "instructions" is the I lines, and "delivered" the T lines: the time and the name of each
-    event that the run delivered, and whether it ended a wait.
+    "instructions" is the I lines, "handler" the H lines, and "delivered" the T lines: the
+    time and the name of each event that the run delivered, and whether it ended a wait, or
+    for a request for the handler whether the machine took it. "handlers" is the answers to
+    the requests alone.
     """
-    events: dict[str, list[list[str]]] = {kind: [] for kind in "BIDSRLXAWPTGVE"}
+    events: dict[str, list[list[str]]] = {kind: [] for kind in "BIHDSRLXAWPTGVE"}
     for line in lines[1:-1]:
         kind, _, rest = line.partition(" ")
         events[kind].append(rest.split())
@@ -1725,10 +1727,12 @@ def what_a_trace_says(lines: list[str]) -> dict[str, Any]:
         "delivered": tuple(
             (int(time), name, {"0": False, "1": True}[ended]) for time, name, ended in events["T"]
         ),
+        "handler": [(int(unit), {"0": 0, "1": 1}[value]) for unit, value in events["H"]],
         "boundaries": None,
         "registers": None,
         "reserved": {},
     }
+    said["handlers"] = tuple(taken for _, name, taken in said["delivered"] if name == "handler")
     # A machine that refused its image frames nothing and holds nothing.
     if events["B"]:
         (units,) = events["B"]
@@ -1861,6 +1865,11 @@ class TraceTest(unittest.TestCase):
             ("event 5 Button", "x: bad event", done),
             ("event 5 caps-on", "x: bad event", done),
             ("event 5 button now", "x: bad event", done),
+            ("event handler", "x: bad event", done),
+            ("event 5 Handler", "x: bad event", done),
+            ("event 5 handlers", "x: bad event", done),
+            ("event 5 handler now", "x: bad event", done),
+            ("event 5 handler+button", "x: bad event", done),
             ("event 5  button", "x: bad event", done),
             ("event 5 ", "x: bad event", done),
             ("event -5 button", "x: bad event", done),
@@ -1913,6 +1922,46 @@ class TraceTest(unittest.TestCase):
                 ".",
             ],
         )
+
+    def test_handler_of_a_run(self) -> None:
+        # The definition of a handler that types 05; the request comes after the end.
+        result = self.trace("job one\nimage eaee00010500ebf40001\nevent 5 handler\nrun\n")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(
+            [line for line in result.stdout.splitlines() if not line.startswith("V ")],
+            [
+                "# one",
+                "B 0 2 3 5",
+                "I 0 eeea",
+                "W 4281 1",
+                "T 5 handler 1",
+                "H 2 1",
+                "I 2 5",
+                "S 5",
+                "R 5 0000050000000000",
+                "R 10 0000000000000000",
+                "I 3 f4eb",
+                "H 3 0",
+                "G",
+                "E done none 10 5",
+                ".",
+            ],
+        )
+        said = what_a_trace_says(traces(result.stdout)[0])
+        self.assertEqual((said["handlers"], said["handler"]), ((True,), [(2, 1), (3, 0)]))
+
+    def test_handler_dropped(self) -> None:
+        # A request is an event of the job: it gives the port the member wait, and a wait
+        # for the button drops it. A payload without a handler drops it as well.
+        result = self.trace(
+            "job wait\nimage eaee00010500ebf40001eaea\nevent 5 handler\nrun\n"
+            "job none\nimage ffff\nevent 0 handler\nrun\n"
+        )
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        wait, none = (what_a_trace_says(run) for run in traces(result.stdout))
+        self.assertEqual((wait["end"], wait["time"], wait["handlers"]), ("blocked", 5, (False,)))
+        self.assertEqual(wait["waits"], ((0, ("button",)),))
+        self.assertEqual((none["end"], none["handlers"], none["handler"]), ("done", (False,), []))
 
     def test_blocked_end(self) -> None:
         # A wait for either change of Caps Lock, and events that do not end it: one before
@@ -2035,6 +2084,7 @@ class TraceTest(unittest.TestCase):
                     "exfil",
                     "attackmodes",
                     "waits",
+                    "handlers",
                 ):
                     if getattr(case, member) is not None:
                         self.assertEqual(said[member], getattr(case, member), member)

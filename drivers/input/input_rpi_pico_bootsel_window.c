@@ -68,8 +68,10 @@ BUILD_ASSERT(IS_ENABLED(CONFIG_CLOCK_CONTROL_RPI_PICO) &&
 /*
  * Waits, in microseconds of TIMERAWL. The guard wants the chip select idle on every read while
  * the timer advances by 2, more than 1 us, and gives up once it has advanced by more than 10.
- * The settle wait lasts until the timer has advanced by more than 8: the line rises through the
- * pull-up within about 4 us, and the memory interface has released the chip select by then.
+ * The memory interface keeps the chip select active through its cooldown and drives it high when
+ * idle, so the guard before the release, not the settle wait, covers the cooldown and the rise of
+ * a released line through the pull-up: such a line is high already. The settle wait lasts until
+ * the timer has advanced by more than 8 and covers the fall of a pressed line.
  */
 #define GUARD_IDLE_US  2U
 #define GUARD_LIMIT_US 10U

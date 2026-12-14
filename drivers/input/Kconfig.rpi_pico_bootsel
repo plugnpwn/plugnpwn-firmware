@@ -9,16 +9,25 @@ config INPUT_RPI_PICO_BOOTSEL
 	depends on INPUT
 	help
 	  Input driver for the button that pulls the flash chip-select pad to
-	  ground, the BOOTSEL button of the Pico 2. The pad has no GPIO, so the
-	  driver polls it: at each sample it runs from RAM, masks interrupts for
-	  about 10 microseconds, at most about 20, and releases the pad from the
-	  memory interface while it reads the line. While TIMER0 is paused, by a
-	  stopped counter on timer0 or by a debugger holding a core halted, a
-	  sample masks interrupts for longer: about 85 microseconds, about 130
-	  with debug optimisations, and more while the flash is in use.
+	  ground, the BOOTSEL button of the Pico 2. Zephyr has no GPIO controller
+	  for this pad, so the driver polls it: at each sample it runs from RAM,
+	  masks interrupts for about 10 microseconds, at most about 20, and
+	  releases the pad from the memory interface while it reads the line.
+	  While TIMER0 is paused, by a stopped counter on timer0 or by a debugger
+	  holding a core halted, a sample masks interrupts for longer: more than
+	  100 microseconds, more than 150 with debug optimisations, and more
+	  while the flash is in use.
+
+	  Where the SysTick is the system timer, its driver assumes that
+	  interrupts are never masked for longer than its smallest reload, 10
+	  microseconds by default, while a sample masks them for about that long:
+	  a time-out that falls due early in a sample, with a reload shorter than
+	  the rest of the sample, costs the kernel's clock that reload, 10 to 20
+	  microseconds, for good, and while TIMER0 is paused a sample can cost up
+	  to its own length.
 
 	  While the button is enabled, no driver may read flash by DMA: a read
-	  during a sample returns wrong data.
+	  during a sample returns wrong data and may leave it in the XIP cache.
 
 	  Do not halt or step a core inside the sample: the flash chip select
 	  stays released there, so any flash read meanwhile, by the debugger or

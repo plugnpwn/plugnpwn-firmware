@@ -47,7 +47,7 @@ FULL = {
     "inputs": {"42f3": "7"},
     "steps": 50,
     "restarts": 2,
-    "events": ["7 caps_on", "9 button"],
+    "events": ["7 caps_on", "9 button", "9 handler"],
     "expect": {
         "end": "restart none",
         "time": 5,
@@ -62,6 +62,7 @@ FULL = {
         "exfil": ["ffff"],
         "attackmodes": ["1 vid=3412 pid=7856"],
         "waits": ["5 button+num_off"],
+        "handlers": [True, False],
     },
 }
 
@@ -122,7 +123,7 @@ class ParseTest(unittest.TestCase):
                     restarts=2,
                     end="restart",
                     fault="none",
-                    events=((7, "caps_on"), (9, "button")),
+                    events=((7, "caps_on"), (9, "button"), (9, "handler")),
                     time=5,
                     delay_ms=0,
                     strokes=(0x0204,),
@@ -138,6 +139,7 @@ class ParseTest(unittest.TestCase):
                     exfil=(0xFFFF,),
                     attackmodes=("1 vid=3412 pid=7856",),
                     waits=((5, ("button", "num_off")),),
+                    handlers=(True, False),
                 )
             ],
         )
@@ -238,6 +240,13 @@ class ParseTest(unittest.TestCase):
         )
         self.assertEqual([name for _, name in parsed.events], list(vm_vectors.EVENTS))
 
+    def test_requests_for_the_handler_among_the_events(self) -> None:
+        # A request has the place of an event: the same times, the same order.
+        (parsed,) = parse(case(events=["0 handler", "0 button", "5 handler", "5 handler"]))
+        self.assertEqual(
+            parsed.events, ((0, "handler"), (0, "button"), (5, "handler"), (5, "handler"))
+        )
+
     def test_events_that_are_empty_are_not_absent(self) -> None:
         # The member gives the port its wait member, also without an event.
         with_none, without = parse(case(name="group/none", events=[]), case())
@@ -254,6 +263,14 @@ class ParseTest(unittest.TestCase):
         )
         (parsed,) = parse(expecting(waits=[]))
         self.assertEqual(parsed.waits, ())
+
+    def test_handlers(self) -> None:
+        (parsed,) = parse(expecting(handlers=[True, False, False, True]))
+        self.assertEqual(parsed.handlers, (True, False, False, True))
+        (parsed,) = parse(expecting(handlers=[]))
+        self.assertEqual(parsed.handlers, ())
+        (parsed,) = parse(case())
+        self.assertIsNone(parsed.handlers)
 
 
 class MalformedTest(unittest.TestCase):
@@ -307,6 +324,7 @@ class MalformedTest(unittest.TestCase):
             (expecting(ruling="R1"), "expect: unknown member 'ruling'"),
             (expecting(events=[]), "expect: unknown member 'events'"),
             (case(waits=[]), "case: unknown member 'waits'"),
+            (case(handlers=[]), "case: unknown member 'handlers'"),
             (case(inputs=[]), "inputs: not an object"),
         ):
             with self.subTest(document=document):
@@ -578,7 +596,7 @@ class MalformedTest(unittest.TestCase):
         )
 
     def test_lists(self) -> None:
-        for member in ("reports", "writes", "leds", "attackmodes", "waits"):
+        for member in ("reports", "writes", "leds", "attackmodes", "waits", "handlers"):
             for value in ("1", 1):
                 with self.subTest(member=member, value=value):
                     self.assertEqual(
@@ -613,8 +631,18 @@ class MalformedTest(unittest.TestCase):
                     self.refused(vector_file(case(events=[event]))),
                     f"file.json: group/case: events: {event!r} is not '<time> <name>'",
                 )
-        # The names are those of the events, in lower case and with an underline.
-        for name in ("Button", "caps-on", "capslock", "caps", "num_on+num_off", "?"):
+        # The names are those of the events, in lower case and with an underline, and handler.
+        for name in (
+            "Button",
+            "caps-on",
+            "capslock",
+            "caps",
+            "num_on+num_off",
+            "?",
+            "Handler",
+            "handlers",
+            "handler+button",
+        ):
             with self.subTest(name=name):
                 self.assertEqual(
                     self.refused(vector_file(case(events=[f"5 {name}"]))),
@@ -656,6 +684,9 @@ class MalformedTest(unittest.TestCase):
             ("0 +button", ""),
             ("0 button++caps_on", ""),
             ("0 button+Caps_on", "Caps_on"),
+            # A request for the handler is no event that a wait waits for.
+            ("0 handler", "handler"),
+            ("0 button+handler", "handler"),
         ):
             with self.subTest(wait=wait):
                 self.assertEqual(
@@ -674,6 +705,15 @@ class MalformedTest(unittest.TestCase):
             self.refused(vector_file(expecting(waits=[f"{2**63} button"]))),
             f"file.json: group/case: waits: {2**63} is not a whole number from 0 to {2**63 - 1}",
         )
+
+    def test_handlers(self) -> None:
+        # The answers are JSON booleans, nothing that stands for one.
+        for answer in (1, 0, "true", "false", None, [True]):
+            with self.subTest(answer=answer):
+                self.assertEqual(
+                    self.refused(vector_file(expecting(handlers=[True, answer]))),
+                    f"file.json: group/case: handlers: {answer!r} is not true or false",
+                )
 
     def test_inputs(self) -> None:
         # The tables count the inputs of a case in 16 bits.
@@ -795,9 +835,11 @@ class GenerateTest(ScratchTestCase):
             "static const uint16_t exfil_1[] = {\n\t0xffff,\n};",
             'static const char *const attackmodes_1[] = {\n\t"1 vid=3412 pid=7856",\n};',
             "static const struct vm_check_event events_1[] = {\n"
-            "\t{7LL, PNP_VM_EVENT_CAPS_ON}, {9LL, PNP_VM_EVENT_BUTTON},\n};",
+            "\t{7LL, PNP_VM_EVENT_CAPS_ON}, {9LL, PNP_VM_EVENT_BUTTON},\n"
+            "\t{9LL, VM_CHECK_HANDLER},\n};",
             "static const struct vm_check_wait waits_1[] = {\n"
             "\t{5LL, (1U << PNP_VM_EVENT_BUTTON) | (1U << PNP_VM_EVENT_NUM_OFF)},\n};",
+            "static const bool handlers_1[] = {\n\ttrue, false,\n};",
         ):
             with self.subTest(text=text):
                 self.assertIn(text, source)
@@ -811,7 +853,7 @@ class GenerateTest(ScratchTestCase):
             ".input_count = 1U,",
             ".port_wait = true,",
             ".events = events_1,",
-            ".event_count = 2U,",
+            ".event_count = 3U,",
             ".end = VM_CHECK_RESTART,",
             ".fault = PNP_VM_FAULT_NONE,",
             ".time = 5LL,",
@@ -836,9 +878,12 @@ class GenerateTest(ScratchTestCase):
             ".attackmode_count = 1U,",
             ".waits = waits_1,",
             ".wait_count = 1U,",
+            ".handlers = handlers_1,",
+            ".handler_count = 2U,",
             ".checks = VM_CHECK_TIME | VM_CHECK_DELAY | VM_CHECK_STROKES | VM_CHECK_REPORTS | "
             "VM_CHECK_REGISTERS | VM_CHECK_BOUNDARIES | VM_CHECK_RESERVED | VM_CHECK_WRITES | "
-            "VM_CHECK_LEDS | VM_CHECK_EXFIL | VM_CHECK_ATTACKMODES | VM_CHECK_WAITS,",
+            "VM_CHECK_LEDS | VM_CHECK_EXFIL | VM_CHECK_ATTACKMODES | VM_CHECK_WAITS | "
+            "VM_CHECK_HANDLERS,",
         ):
             with self.subTest(member=member):
                 self.assertIn(f"\t\t{member}\n", source)
@@ -853,6 +898,21 @@ class GenerateTest(ScratchTestCase):
         # A list without an item has no array, and events are not an expectation.
         self.assertNotIn("events_0", source)
         self.assertIn("\t\t.checks = 0U,\n", source)
+
+    def test_requests_for_the_handler(self) -> None:
+        # A request is an event of the table with a value of its own; no answer is still an
+        # expectation.
+        document = expecting(handlers=[])
+        document["events"] = ["5 handler", "6 caps_off"]
+        source = vm_vectors.generate(parse(document))
+        self.assertIn(
+            "static const struct vm_check_event events_0[] = {\n"
+            "\t{5LL, VM_CHECK_HANDLER}, {6LL, PNP_VM_EVENT_CAPS_OFF},\n};",
+            source,
+        )
+        self.assertIn("\t\t.handler_count = 0U,\n", source)
+        self.assertIn("\t\t.checks = VM_CHECK_HANDLERS,\n", source)
+        self.assertNotIn("handlers_0", source)
 
     def test_an_expectation_that_is_empty_is_compared(self) -> None:
         source = vm_vectors.generate(parse(expecting(strokes=[], writes=[])))
@@ -1275,6 +1335,28 @@ WRONG = (
         ),
         "report 0: 0000040000000000 at 10 ms, expected 0000040000000000 at 0 ms",
     ),
+    # Requests for the handler: the payload of the first defines one whose body is its close.
+    (
+        wrong("handler-taken", "eaee 0001 ebf4 0001", events=["5 handler"], handlers=[False]),
+        "request 0 for the handler: true, expected false",
+    ),
+    (
+        wrong("handler-dropped", "ffff", events=["0 handler"], handlers=[True]),
+        "request 0 for the handler: false, expected true",
+    ),
+    (
+        wrong("handler-unexpected", "ffff", events=["0 handler"], handlers=[]),
+        "request 0 for the handler: false, none expected",
+    ),
+    (
+        wrong("handler-count", "ffff", events=["0 handler"], handlers=[False, False]),
+        "1 requests for the handler, expected 2",
+    ),
+    (wrong("handler-missing", "ffff", handlers=[True]), "0 requests for the handler, expected 1"),
+    (
+        wrong("time-of-the-handler", "eaee 0001 0400 ebf4 0001", events=["20 handler"], time=20),
+        "ended at 25 ms, expected 20 ms",
+    ),
 )
 
 
@@ -1618,10 +1700,12 @@ def traces(output: str) -> list[list[str]]:
 def what_a_trace_says(lines: list[str]) -> dict[str, Any]:
     """The lines of one run, in the members of a vector.
 
-    "instructions" is the I lines, and "delivered" the T lines: the time and the name of each
-    event that the run delivered, and whether it ended a wait.
+    "instructions" is the I lines, "handler" the H lines, and "delivered" the T lines: the
+    time and the name of each event that the run delivered, and whether it ended a wait, or
+    for a request for the handler whether the machine took it. "handlers" is the answers to
+    the requests alone.
     """
-    events: dict[str, list[list[str]]] = {kind: [] for kind in "BIDSRLXAWPTGVE"}
+    events: dict[str, list[list[str]]] = {kind: [] for kind in "BIHDSRLXAWPTGVE"}
     for line in lines[1:-1]:
         kind, _, rest = line.partition(" ")
         events[kind].append(rest.split())
@@ -1643,10 +1727,12 @@ def what_a_trace_says(lines: list[str]) -> dict[str, Any]:
         "delivered": tuple(
             (int(time), name, {"0": False, "1": True}[ended]) for time, name, ended in events["T"]
         ),
+        "handler": [(int(unit), {"0": 0, "1": 1}[value]) for unit, value in events["H"]],
         "boundaries": None,
         "registers": None,
         "reserved": {},
     }
+    said["handlers"] = tuple(taken for _, name, taken in said["delivered"] if name == "handler")
     # A machine that refused its image frames nothing and holds nothing.
     if events["B"]:
         (units,) = events["B"]
@@ -1779,6 +1865,11 @@ class TraceTest(unittest.TestCase):
             ("event 5 Button", "x: bad event", done),
             ("event 5 caps-on", "x: bad event", done),
             ("event 5 button now", "x: bad event", done),
+            ("event handler", "x: bad event", done),
+            ("event 5 Handler", "x: bad event", done),
+            ("event 5 handlers", "x: bad event", done),
+            ("event 5 handler now", "x: bad event", done),
+            ("event 5 handler+button", "x: bad event", done),
             ("event 5  button", "x: bad event", done),
             ("event 5 ", "x: bad event", done),
             ("event -5 button", "x: bad event", done),
@@ -1831,6 +1922,46 @@ class TraceTest(unittest.TestCase):
                 ".",
             ],
         )
+
+    def test_handler_of_a_run(self) -> None:
+        # The definition of a handler that types 05; the request comes after the end.
+        result = self.trace("job one\nimage eaee00010500ebf40001\nevent 5 handler\nrun\n")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(
+            [line for line in result.stdout.splitlines() if not line.startswith("V ")],
+            [
+                "# one",
+                "B 0 2 3 5",
+                "I 0 eeea",
+                "W 4281 1",
+                "T 5 handler 1",
+                "H 2 1",
+                "I 2 5",
+                "S 5",
+                "R 5 0000050000000000",
+                "R 10 0000000000000000",
+                "I 3 f4eb",
+                "H 3 0",
+                "G",
+                "E done none 10 5",
+                ".",
+            ],
+        )
+        said = what_a_trace_says(traces(result.stdout)[0])
+        self.assertEqual((said["handlers"], said["handler"]), ((True,), [(2, 1), (3, 0)]))
+
+    def test_handler_dropped(self) -> None:
+        # A request is an event of the job: it gives the port the member wait, and a wait
+        # for the button drops it. A payload without a handler drops it as well.
+        result = self.trace(
+            "job wait\nimage eaee00010500ebf40001eaea\nevent 5 handler\nrun\n"
+            "job none\nimage ffff\nevent 0 handler\nrun\n"
+        )
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        wait, none = (what_a_trace_says(run) for run in traces(result.stdout))
+        self.assertEqual((wait["end"], wait["time"], wait["handlers"]), ("blocked", 5, (False,)))
+        self.assertEqual(wait["waits"], ((0, ("button",)),))
+        self.assertEqual((none["end"], none["handlers"], none["handler"]), ("done", (False,), []))
 
     def test_blocked_end(self) -> None:
         # A wait for either change of Caps Lock, and events that do not end it: one before
@@ -1953,6 +2084,7 @@ class TraceTest(unittest.TestCase):
                     "exfil",
                     "attackmodes",
                     "waits",
+                    "handlers",
                 ):
                     if getattr(case, member) is not None:
                         self.assertEqual(said[member], getattr(case, member), member)

@@ -56,17 +56,19 @@ Members of a case, all but ``name``, ``image`` and ``expect`` optional:
     the time in milliseconds in decimal digits, never before the time of the
     event before it, and one of the names ``button``, ``storage_active``,
     ``storage_idle``, ``caps_on``, ``caps_off``, ``num_on``, ``num_off``,
-    ``scroll_on`` and ``scroll_off``. A case with this member, even with an
-    empty list, gives the machine a port with the member ``wait``; without
-    it the port has none, and a wait for an event ends the payload as
-    unsupported.
+    ``scroll_on`` and ``scroll_off``, or ``handler``: there the caller asks
+    for the button handler instead of delivering an event. A case with this
+    member, even with an empty list, gives the machine a port with the member
+    ``wait``; without it the port has none, and a wait for an event ends the
+    payload as unsupported.
 
 The clock of a run starts at 0. Before each step every event whose time is
-not after the clock is delivered, in order. After the step, a wait for a time
-takes the clock to its end, or to the time of the next event when that comes
-first. A wait for an event, and the end of the payload, take the clock to the
-time of the next event; with no event left they end the run, as ``blocked``
-and as ``done``. The step limit ends a run as ``running``.
+not after the clock is delivered, in order, and a request for the handler is
+made in its place among them. After the step, a wait for a time takes the
+clock to its end, or to the time of the next event when that comes first. A
+wait for an event, and the end of the payload, take the clock to the time of
+the next event; with no event left they end the run, as ``blocked`` and as
+``done``. The step limit ends a run as ``running``.
 
 Members of ``expect``, all but ``end`` optional; a member that is absent is
 not compared:
@@ -121,6 +123,9 @@ not compared:
     the names of the events that end the wait, joined by ``+``: each name
     once, in the order in which ``events`` above names them, ``button``
     first.
+``handlers``
+    What the requests for the button handler return, in order: ``true``
+    when the machine takes the request, ``false`` when it drops it.
 
 Usage::
 
@@ -231,6 +236,9 @@ EVENTS = {
     "scroll_on": "PNP_VM_EVENT_SCROLL_ON",
     "scroll_off": "PNP_VM_EVENT_SCROLL_OFF",
 }
+# The name among the events that asks for the button handler, and its value in the tables.
+HANDLER = "handler"
+HANDLER_C = "VM_CHECK_HANDLER"
 
 FILE_MEMBERS = frozenset({"about", "inputs", "cases"})
 CASE_MEMBERS = frozenset(
@@ -263,6 +271,7 @@ EXPECT_MEMBERS = frozenset(
         "exfil",
         "attackmodes",
         "waits",
+        "handlers",
     }
 )
 
@@ -310,7 +319,8 @@ class Case:
     restarts: int
     end: str
     fault: str
-    # The events as times and names; None gives the machine a port without wait.
+    # The events and the requests for the handler as times and names; None gives the
+    # machine a port without wait.
     events: tuple[tuple[int, str], ...] | None = None
     time: int | None = None
     delay_ms: int | None = None
@@ -324,6 +334,7 @@ class Case:
     exfil: tuple[int, ...] | None = None
     attackmodes: tuple[str, ...] | None = None
     waits: tuple[tuple[int, tuple[str, ...]], ...] | None = None
+    handlers: tuple[bool, ...] | None = None
 
 
 def _word(text: Any, what: str) -> int:
@@ -418,7 +429,7 @@ def _event(text: Any) -> tuple[int, str]:
     words = text.split() if isinstance(text, str) else []
     if len(words) != 2 or not _digits(words[0]):
         raise VectorError(f"events: {text!r} is not '<time> <name>'")
-    if words[1] not in EVENTS:
+    if words[1] not in EVENTS and words[1] != HANDLER:
         raise VectorError(f"events: {words[1]!r} is not the name of an event")
     return _time(words[0], "events"), words[1]
 
@@ -446,6 +457,14 @@ def _wait(text: Any) -> tuple[int, tuple[str, ...]]:
     ):
         raise VectorError(f"waits: {text!r} does not name its events once each, in their order")
     return _time(words[0], "waits"), names
+
+
+def _handlers(value: Any) -> tuple[bool, ...]:
+    answers = _list(value, "handlers")
+    for answer in answers:
+        if not isinstance(answer, bool):
+            raise VectorError(f"handlers: {answer!r} is not true or false")
+    return tuple(answers)
 
 
 def _write(text: Any) -> tuple[int, int]:
@@ -564,6 +583,7 @@ def parse_case(document: Any, file_inputs: Mapping[int, int]) -> Case:
         exfil=optional("exfil", lambda value: _words(value, "exfil")),
         attackmodes=optional("attackmodes", _statements),
         waits=optional("waits", lambda value: tuple(_wait(item) for item in _list(value, "waits"))),
+        handlers=optional("handlers", _handlers),
     )
 
 
@@ -637,7 +657,7 @@ def _pair_items(pairs: Iterable[tuple[int, int]]) -> list[str]:
 
 
 def _event_items(events: Iterable[tuple[int, str]]) -> list[str]:
-    return [f"{{{time}LL, {EVENTS[name]}}}" for time, name in events]
+    return [f"{{{time}LL, {EVENTS.get(name, HANDLER_C)}}}" for time, name in events]
 
 
 def _wait_items(waits: Iterable[tuple[int, tuple[str, ...]]]) -> list[str]:
@@ -790,6 +810,14 @@ def _case_members(index: int, case: Case) -> _Members:
         "wait_count",
         items(case.waits, _wait_items),
         1,
+    )
+    entry.expectation(
+        "VM_CHECK_HANDLERS",
+        "bool",
+        "handlers",
+        "handler_count",
+        items(case.handlers, lambda answers: ["true" if answer else "false" for answer in answers]),
+        8,
     )
     entry.add("checks", " | ".join(entry.checks) if entry.checks else "0U")
     return entry

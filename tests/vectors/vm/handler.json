@@ -1,0 +1,380 @@
+{
+ "about": "The button handler at the caller's request: when a request is dropped, where the handler is entered, what runs inside it, its close and the other ways out of it.",
+ "cases": [
+  {
+   "name": "handler/enters-after-the-keystroke",
+   "what": "A request during a keystroke waits for its release: the handler starts at the step after it, and the payload goes on after the handler's close.",
+   "ruling": "R40",
+   "image": "eaee 0001 0500 ebf4 0001 0400 0600",
+   "events": ["2 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 25,
+    "strokes": ["0004", "0005", "0006"],
+    "reports": [
+     "0 0000040000000000", "5 0000000000000000", "10 0000050000000000", "15 0000000000000000",
+     "20 0000060000000000", "25 0000000000000000"
+    ],
+    "handlers": [true]
+   }
+  },
+  {
+   "name": "handler/enters-in-the-gap",
+   "what": "A request while the next keystroke waits for the gap enters the handler at once, and the handler's own keystroke waits for the same gap.",
+   "ruling": "R40",
+   "image": "eaee 0001 0500 ebf4 0001 0400 0600",
+   "events": ["7 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 25,
+    "strokes": ["0004", "0005", "0006"],
+    "reports": [
+     "0 0000040000000000", "5 0000000000000000", "10 0000050000000000", "15 0000000000000000",
+     "20 0000060000000000", "25 0000000000000000"
+    ],
+    "handlers": [true]
+   }
+  },
+  {
+   "name": "handler/out-of-a-delay",
+   "what": "The handler interrupts a delay, which goes on after the handler's close for the time it had left and is traced once.",
+   "ruling": "R41",
+   "image": "eaee 0001 0500 ebf4 0001 0064 0400",
+   "events": ["30 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 110,
+    "delay_ms": 100,
+    "reports": [
+     "30 0000050000000000", "35 0000000000000000", "105 0000040000000000", "110 0000000000000000"
+    ],
+    "handlers": [true]
+   }
+  },
+  {
+   "name": "handler/delay-already-over",
+   "what": "A delay whose deadline has come when the handler is entered is over: after the handler's close the payload goes on at once.",
+   "ruling": "R40",
+   "image": "eaee 0001 0500 ebf4 0001 000a 0400",
+   "events": ["10 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 25,
+    "delay_ms": 10,
+    "reports": [
+     "10 0000050000000000", "15 0000000000000000", "20 0000040000000000", "25 0000000000000000"
+    ],
+    "handlers": [true]
+   }
+  },
+  {
+   "name": "handler/keeps-the-flag-of-the-payload",
+   "what": "The modifier flag of the payload is saved at the entry and comes back at the close: the unit 00 02 after the delay is a keystroke of the modifiers alone.",
+   "ruling": "R40",
+   "image": "eaee 0001 0500 ebf4 0001 e6e9 0064 0002",
+   "events": ["10 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 110,
+    "delay_ms": 100,
+    "strokes": ["0005", "0200"],
+    "reports": [
+     "10 0000050000000000", "15 0000000000000000", "105 0200000000000000", "110 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "handler/starts-without-the-flag",
+   "what": "The handler starts with the modifier flag clear: its unit 00 02 is a delay of 2 ms, while the flag of the payload waits for the close.",
+   "ruling": "R40",
+   "image": "eaee 0001 0002 0500 ebf4 0001 e6e9 0064 0400",
+   "events": ["10 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 112,
+    "delay_ms": 102,
+    "strokes": ["0005", "0004"],
+    "reports": [
+     "12 0000050000000000", "17 0000000000000000", "107 0000040000000000", "112 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "handler/after-the-end",
+   "what": "A request after the payload has ended runs the handler, and the run ends again without a fault.",
+   "ruling": "R42",
+   "image": "eaee 0001 0500 ebf4 0001 0400",
+   "events": ["50 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 55,
+    "reports": [
+     "0 0000040000000000", "5 0000000000000000", "50 0000050000000000", "55 0000000000000000"
+    ],
+    "handlers": [true]
+   }
+  },
+  {
+   "name": "handler/after-a-stop",
+   "what": "The close of the handler of a payload that a stop ended ends the payload again: the instruction after the stop is not executed.",
+   "ruling": "R42",
+   "image": "eaee 0001 0500 ebf4 0001 ebf1 0400",
+   "events": ["50 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 55,
+    "strokes": ["0005"],
+    "reports": ["50 0000050000000000", "55 0000000000000000"],
+    "handlers": [true]
+   }
+  },
+  {
+   "name": "handler/again-after-the-end",
+   "what": "The handler of a payload that has ended runs again at each request.",
+   "ruling": "R42",
+   "image": "eaee 0001 0500 ebf4 0001 0400",
+   "events": ["50 handler", "100 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 105,
+    "strokes": ["0004", "0005", "0005"],
+    "handlers": [true, true]
+   }
+  },
+  {
+   "name": "handler/refused-while-it-runs",
+   "what": "A request while the handler runs is dropped, here during the handler's own delay.",
+   "ruling": "R39",
+   "image": "eaee 0001 0032 0500 ebf4 0001 00c8 0400",
+   "events": ["10 handler", "20 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 260,
+    "delay_ms": 250,
+    "strokes": ["0005", "0004"],
+    "reports": [
+     "60 0000050000000000", "65 0000000000000000", "255 0000040000000000", "260 0000000000000000"
+    ],
+    "handlers": [true, false]
+   }
+  },
+  {
+   "name": "handler/refused-while-one-is-pending",
+   "what": "A request while another one waits for its entry is dropped: the handler runs once.",
+   "ruling": "R39",
+   "image": "eaee 0001 0500 ebf4 0001 0400 0600",
+   "events": ["2 handler", "3 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 25,
+    "strokes": ["0004", "0005", "0006"],
+    "handlers": [true, false]
+   }
+  },
+  {
+   "name": "handler/refused-without-a-definition",
+   "what": "A payload without a definition of the handler drops the request and goes on as before.",
+   "ruling": "R39",
+   "image": "0064 0400",
+   "events": ["10 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 105,
+    "reports": ["100 0000040000000000", "105 0000000000000000"],
+    "handlers": [false]
+   }
+  },
+  {
+   "name": "handler/refused-before-its-definition",
+   "what": "A request before the definition has executed is dropped; one after it is taken.",
+   "ruling": "R39",
+   "image": "0064 eaee 0001 0500 ebf4 0001 0400",
+   "events": ["10 handler", "150 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 155,
+    "strokes": ["0004", "0005"],
+    "reports": [
+     "100 0000040000000000", "105 0000000000000000", "150 0000050000000000", "155 0000000000000000"
+    ],
+    "handlers": [false, true]
+   }
+  },
+  {
+   "name": "handler/refused-after-a-fault",
+   "what": "A payload that ended with a fault, here a call beyond the image, drops the request.",
+   "ruling": "R39",
+   "image": "eaee 0001 0500 ebf4 0001 f7f7 ffff",
+   "events": ["10 handler"],
+   "expect": {
+    "end": "done target",
+    "strokes": [],
+    "handlers": [false]
+   }
+  },
+  {
+   "name": "handler/stop-inside",
+   "what": "A stop in the handler ends the payload without a fault, in the middle of its delay; a later request runs the handler again.",
+   "ruling": "R42",
+   "image": "eaee 0001 0500 ebf1 ebf4 0001 0064 0400",
+   "events": ["10 handler", "50 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 55,
+    "delay_ms": 100,
+    "strokes": ["0005", "0005"],
+    "reports": [
+     "10 0000050000000000", "15 0000000000000000", "50 0000050000000000", "55 0000000000000000"
+    ],
+    "handlers": [true, true]
+   }
+  },
+  {
+   "name": "handler/restart-inside",
+   "what": "A restart in the handler starts the payload over, and its definition registers the handler again.",
+   "ruling": "R42",
+   "image": "eaee 0001 eaf1 ebf4 0001 0400",
+   "restarts": 1,
+   "events": ["50 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 55,
+    "strokes": ["0004", "0004"],
+    "reports": [
+     "0 0000040000000000", "5 0000000000000000", "50 0000040000000000", "55 0000000000000000"
+    ],
+    "writes": ["4281 1", "4281 1"],
+    "handlers": [true]
+   }
+  },
+  {
+   "name": "handler/again-after-a-restart-inside",
+   "what": "A restart in the handler ends the handler: a later request is taken, and the restart in it starts the payload over again.",
+   "ruling": "R42",
+   "image": "eaee 0001 eaf1 ebf4 0001 0064 0400",
+   "restarts": 2,
+   "events": ["10 handler", "50 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 155,
+    "delay_ms": 300,
+    "strokes": ["0004"],
+    "reports": ["150 0000040000000000", "155 0000000000000000"],
+    "handlers": [true, true]
+   }
+  },
+  {
+   "name": "handler/end-of-image-inside",
+   "what": "A jump to the end of the image inside the handler ends the payload without a fault, in the middle of the delay that the handler interrupted.",
+   "ruling": "R42",
+   "image": "eaee 0001 f8f8 0900 ebf4 0001 0064 0400 0500",
+   "events": ["10 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 10,
+    "delay_ms": 100,
+    "strokes": [],
+    "reports": [],
+    "handlers": [true]
+   }
+  },
+  {
+   "name": "handler/other-close-inside",
+   "what": "A handler close with another id is passed over inside the handler.",
+   "ruling": "R41",
+   "image": "eaee 0001 ebf4 0002 0500 ebf4 0001 0064 0400",
+   "events": ["10 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 110,
+    "strokes": ["0005", "0004"],
+    "reports": [
+     "10 0000050000000000", "15 0000000000000000", "105 0000040000000000", "110 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "handler/close-after-the-handler",
+   "what": "A close with the handler's id that the payload executes after the handler has ended is passed over, like any close outside the handler: the payload goes on after it.",
+   "ruling": "R41",
+   "image": "eaee 0001 0500 ebf4 0001 0064 ebf4 0001 0600",
+   "events": ["10 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 110,
+    "delay_ms": 100,
+    "strokes": ["0005", "0006"],
+    "reports": [
+     "10 0000050000000000", "15 0000000000000000", "105 0000060000000000", "110 0000000000000000"
+    ],
+    "handlers": [true]
+   }
+  },
+  {
+   "name": "handler/frames-below-the-mark-stay",
+   "what": "A return and a function's close inside the handler do not end the call of the payload that the handler interrupted: after the close that call goes on and returns.",
+   "ruling": "R41",
+   "image": "eaee 0001 fdfd 1ff4 0002 0500 ebf4 0001 efef 6742 0002 0064 0600 1ff4 0002 f7f7 0b00 0400",
+   "events": ["10 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 120,
+    "delay_ms": 100,
+    "strokes": ["0005", "0006", "0004"],
+    "reports": [
+     "10 0000050000000000", "15 0000000000000000", "105 0000060000000000", "110 0000000000000000",
+     "115 0000040000000000", "120 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "handler/calls-inside",
+   "what": "The handler calls a function above the frames of the payload, and the function's close returns into the handler.",
+   "ruling": "R41",
+   "image": "eaee 0001 f7f7 0a00 0500 ebf4 0001 efef 6742 0002 0600 1ff4 0002 0064 0400",
+   "events": ["10 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 120,
+    "strokes": ["0006", "0005", "0004"],
+    "reports": [
+     "10 0000060000000000", "15 0000000000000000", "20 0000050000000000", "25 0000000000000000",
+     "115 0000040000000000", "120 0000000000000000"
+    ]
+   }
+  },
+  {
+   "name": "handler/close-inside-a-call-ends-it",
+   "what": "The handler's close inside a function that the handler called ends the handler and drops that call: a later close of the function finds no frame.",
+   "ruling": "R41",
+   "image": "eaee 0001 f7f7 0a00 0500 ebf4 0001 efef 6742 0002 ebf4 0001 0600 1ff4 0002 0064 1ff4 0002 0400",
+   "events": ["10 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 105,
+    "delay_ms": 100,
+    "strokes": ["0004"],
+    "reports": ["100 0000040000000000", "105 0000000000000000"]
+   }
+  },
+  {
+   "name": "handler/redefined-inside",
+   "what": "A definition inside the handler registers the handler of the next request and does not end the one that runs.",
+   "ruling": "R41",
+   "image": "eaee 0001 eaee 0002 0700 ebf4 0002 0500 ebf4 0001 00c8 0400",
+   "events": ["10 handler", "50 handler"],
+   "expect": {
+    "end": "done none",
+    "time": 215,
+    "delay_ms": 200,
+    "strokes": ["0005", "0007", "0004"],
+    "reports": [
+     "10 0000050000000000", "15 0000000000000000", "50 0000070000000000", "55 0000000000000000",
+     "210 0000040000000000", "215 0000000000000000"
+    ],
+    "writes": ["4281 1", "4281 1"],
+    "handlers": [true, true]
+   }
+  }
+ ]
+}

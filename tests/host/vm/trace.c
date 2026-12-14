@@ -20,8 +20,9 @@
  *                         vector: the time in decimal, not before the time of
  *                         the event before it, and the name of the event
  *                         (button, storage_active, storage_idle, caps_on,
- *                         caps_off, num_on, num_off, scroll_on, scroll_off);
- *                         implies events
+ *                         caps_off, num_on, num_off, scroll_on, scroll_off),
+ *                         or handler, which asks for the button handler
+ *                         instead; implies events
  *   steps <n>             the most steps to run, decimal (default 200000)
  *   restarts <n>          the most restarts of the payload to follow, decimal
  *                         (default 0)
@@ -39,6 +40,9 @@
  *                         and, when the image frames to its end, the number of
  *                         its units (decimal): the boundaries of a vector
  *   I <unit> <word>       an instruction starts (unit in decimal)
+ *   H <unit> <0|1>        the button handler starts, 1 with the first unit of
+ *                         its body, or the close that ends it is executed, 0
+ *                         with the unit of the close (unit in decimal)
  *   D <ms>                a delay starts (decimal)
  *   S <key>               a keystroke starts: usage, modifiers in the high byte
  *   R <time> <report>     a keyboard report, with the time in milliseconds (decimal)
@@ -50,7 +54,9 @@
  *                         the names of the events that end the wait, joined
  *                         by +: an entry of the waits of a vector
  *   T <time> <name> <0|1> the run delivered an event at that time (decimal);
- *                         1 when the machine took it to end a wait
+ *                         1 when the machine took it to end a wait. For
+ *                         handler, the run asked for the handler: 1 when the
+ *                         machine took the request
  *   G <value>...          the registers at the end
  *   V <id>=<value>...     the values that the machine keeps of the reserved
  *                         variables at the end
@@ -94,6 +100,8 @@ struct input {
 struct event {
 	int64_t time;
 	enum pnp_vm_event event;
+	/* A request for the button handler instead of the event. */
+	bool handler;
 };
 
 struct job {
@@ -227,6 +235,9 @@ static void port_trace(void *ctx, enum pnp_vm_trace what, uint32_t at, uint32_t 
 	case PNP_VM_TRACE_STROKE:
 		printf("S %" PRIx32 "\n", value);
 		break;
+	case PNP_VM_TRACE_HANDLER:
+		printf("H %" PRIu32 " %" PRIu32 "\n", at, value);
+		break;
 	default:
 		break;
 	}
@@ -296,14 +307,26 @@ static const char *fault_name(enum pnp_vm_fault fault)
 	}
 }
 
-/* Delivers, in order, every event of the job whose time is not after the clock. */
+/*
+ * Delivers, in order, every event of the job whose time is not after the
+ * clock, and asks for the handler where the job does.
+ */
 static void deliver(struct pnp_vm *vm, struct job *job)
 {
 	while (job->delivered < job->event_count && job->events[job->delivered].time <= job->now) {
-		enum pnp_vm_event event = job->events[job->delivered].event;
-		bool ended = pnp_vm_event(vm, event);
+		const struct event *event = &job->events[job->delivered];
 
-		printf("T %" PRId64 " %s %d\n", job->now, event_names[event], ended ? 1 : 0);
+		if (event->handler) {
+			bool taken = pnp_vm_request_handler(vm);
+
+			printf("T %" PRId64 " handler %d\n", job->now, taken ? 1 : 0);
+		} else {
+			bool ended = pnp_vm_event(vm, event->event);
+
+			printf("T %" PRId64 " %s %d\n", job->now, event_names[event->event],
+			       ended ? 1 : 0);
+		}
+
 		job->delivered++;
 	}
 }
@@ -552,13 +575,29 @@ static bool read_time(const char *text, int64_t *time)
 	return true;
 }
 
+/* Finds an event by its name. */
+static bool find_event(const char *name, enum pnp_vm_event *event)
+{
+	for (int i = PNP_VM_EVENT_BUTTON; i <= PNP_VM_EVENT_SCROLL_OFF; i++) {
+		if (strcmp(name, event_names[i]) == 0) {
+			*event = (enum pnp_vm_event)i;
+			return true;
+		}
+	}
+
+	return false;
+}
+
 /*
  * Reads "<time> <name>" into the events of a job: an event at that time, not
- * before the event before it. The job's port then has wait.
+ * before the event before it, or with the name handler a request for the
+ * handler. The job's port then has wait.
  */
 static bool read_event(struct job *job, char *argument)
 {
 	char *space = strchr(argument, ' ');
+	enum pnp_vm_event event = PNP_VM_EVENT_BUTTON;
+	bool handler;
 	int64_t time;
 
 	if (space == NULL || job->event_count == MAX_EVENTS) {
@@ -571,17 +610,18 @@ static bool read_event(struct job *job, char *argument)
 		return false;
 	}
 
-	for (int event = PNP_VM_EVENT_BUTTON; event <= PNP_VM_EVENT_SCROLL_OFF; event++) {
-		if (strcmp(space + 1, event_names[event]) == 0) {
-			job->events[job->event_count].time = time;
-			job->events[job->event_count].event = (enum pnp_vm_event)event;
-			job->event_count++;
-			job->has_wait = true;
-			return true;
-		}
+	handler = strcmp(space + 1, "handler") == 0;
+	if (!handler && !find_event(space + 1, &event)) {
+		return false;
 	}
 
-	return false;
+	job->events[job->event_count].time = time;
+	job->events[job->event_count].event = event;
+	job->events[job->event_count].handler = handler;
+	job->event_count++;
+	job->has_wait = true;
+
+	return true;
 }
 
 /* Reads a count from decimal digits, and nothing else: from 0 to UINT32_MAX. */

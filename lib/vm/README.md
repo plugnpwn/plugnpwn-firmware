@@ -8,8 +8,9 @@ SPDX-License-Identifier: Apache-2.0
 A library that runs one PnP Script image, the content of an `inject.bin` file. It is plain
 C: it includes no Zephyr header, allocates nothing and keeps no global state. It never
 waits and never reads a clock. The caller owns the image and the machine's state, gives the
-time to every step, delivers the events that a payload waits for and carries out what the
-payload does through a table of functions. The interface is
+time to every step, delivers the events that a payload waits for, asks for the payload's
+button handler and carries out what the payload does through a table of functions. The
+interface is
 [`include/plugnpwn/vm.h`](../../include/plugnpwn/vm.h); `CONFIG_PNP_VM` builds the library.
 
 ## State
@@ -20,8 +21,10 @@ The machine checks an image and frames every instruction of the format. It execu
   with modifiers that are not held yet comes in a report after theirs, and goes up in a
   report before theirs
 - assignments with their operators, on registers and reserved variables
-- blocks, jumps and functions; the definition of the button handler is passed over, and
-  sets the reserved variable that tells of it
+- blocks, jumps and functions
+- the button handler: its definition is passed over, registers the handler and sets the
+  reserved variable that tells of it; at the caller's request the handler interrupts the
+  payload, and its close gives control back (R35, R39 to R42)
 - the hold table: hold and release, the key and modifier commands, the keyboard reset
 - the attack mode statement, the LED commands, the on and off commands, exfiltration, stop
   and restart
@@ -30,12 +33,11 @@ The machine checks an image and frames every instruction of the format. It execu
 
 An instruction that the machine does not execute ends the payload with the fault
 `PNP_VM_FAULT_UNSUPPORTED`; the payload never runs on as if the instruction had no effect.
-Not built yet: the execution of the button handler, the draw of random values, and the
-instructions that need the device: the commands for the lock-key state, hiding and
-restoring the payload, saving and restoring the attack mode. Jitter is not built
-either: while `$_JITTER_ENABLED` is not 0, the gap before every key press is to be a random
-time of at most `$_JITTER_MAX` milliseconds, in place of the fixed gap. The machine keeps
-the two variables and does not vary the gap yet.
+Not built yet: the draw of random values, and the instructions that need the device: the
+commands for the lock-key state, hiding and restoring the payload, saving and restoring the
+attack mode. Jitter is not built either: while `$_JITTER_ENABLED` is not 0, the gap before
+every key press is to be a random time of at most `$_JITTER_MAX` milliseconds, in place of
+the fixed gap. The machine keeps the two variables and does not vary the gap yet.
 
 The machine has run on a host and in QEMU, against the test vectors below. The application
 under `app/` runs payloads with it: that has run only in emulation, in QEMU on Zephyr's
@@ -61,6 +63,16 @@ void run(uint8_t *image, size_t size)
 	for (;;) {
 		enum pnp_vm_status status = pnp_vm_step(&vm, now_ms());
 
+		if (status == PNP_VM_RESTART && !pnp_vm_mode_first(&vm)) {
+			/* The payload is a keyboard again, as before its first step. */
+			present_keyboard();
+		}
+
+		if (pressed() && pnp_vm_request_handler(&vm)) {
+			/* Step again: the handler runs, also after the end of the payload. */
+			continue;
+		}
+
 		if (status == PNP_VM_DONE) {
 			break;
 		}
@@ -73,30 +85,41 @@ void run(uint8_t *image, size_t size)
 			/* The payload waits for an event: sleep until one comes. */
 			pnp_vm_event(&vm, next_event());
 		}
-
-		if (status == PNP_VM_RESTART && !pnp_vm_mode_first(&vm)) {
-			/* The payload is a keyboard again, as before its first step. */
-			present_keyboard();
-		}
 	}
 }
 ```
 
 `now_ms()` and `wait_until()` stand for the caller's clock, `next_event()` for the events
-that it learns of, such as a press of the button, and `present_keyboard()` for the way it
-presents the keyboard to the host. One step executes one instruction, or one half of a
+that it learns of, such as a press of the button, `pressed()` for whether the button was
+pressed since the caller last asked, and `present_keyboard()` for the way it presents the
+keyboard to the host. One step executes one instruction, or one half of a
 keystroke, and returns what the caller does next. A step before a deadline changes nothing,
-so the caller may step early when it has something else to do between two steps. A step
-after a deadline counts from its own time: the machine does not catch up. A wait counts from
-the time given to the step that starts it, also when a function of the port took time in
-that step.
+unless a request for the button handler waits (R40), so the caller may step early when it
+has something else to do between two steps. A step after a deadline counts from its own
+time: the machine does not catch up. A wait counts from the time given to the step that
+starts it, also when a function of the port took time in that step.
 
 A wait for an event has no deadline: a step changes nothing while the machine is blocked
-(`PNP_VM_BLOCKED`), and the wait ends only when `pnp_vm_event()` delivers an event that
-`pnp_vm_blocked_on()` names, or when `pnp_vm_init()` prepares the machine again. The
-caller delivers events from the thread that steps the machine, between two steps or from
-inside a function of the port. An event that no wait is waiting for is dropped, also one
-that a later wait would take.
+(`PNP_VM_BLOCKED`), unless a request for the button handler waits (R40). The wait ends when
+`pnp_vm_event()` delivers an event that `pnp_vm_blocked_on()` names, or when
+`pnp_vm_init()` prepares the machine again. Once the button handler has interrupted a wait,
+an event of that wait that comes while the handler runs ends it as well, and a stop, a
+restart, a fault or the end of the image in the handler drops it (R35, R42). The caller
+delivers events from the thread that steps the machine, between two steps or from inside a
+function of the port. An event that no wait is waiting for is dropped, also one that a
+later wait would take.
+
+A payload that defines a button handler has it run when the caller asks with
+`pnp_vm_request_handler()`, from the same thread and in the same places as an event. A
+request that returns true is carried out at the start of the first step at which the machine
+can enter the handler (R40); the caller steps the machine again, also after `PNP_VM_DONE`.
+The handler interrupts the payload and gives control back at its close; the steps of the
+handler of a payload that has ended return `PNP_VM_DONE` again when it is over. While the
+payload waits for the button, a press is the event that ends the wait, and a request is
+dropped (R35, R39 to R42). In the loop above, `wait_until()` and `next_event()` also return
+at a press, so that the handler can interrupt a delay or a wait, and a press that ends a
+wait does not count for `pressed()`. A caller that keeps the handler of an ended payload
+available waits for a press at `PNP_VM_DONE` instead of leaving the loop.
 
 `port` is a `struct pnp_vm_port`: the functions that send a keyboard report, set the LED,
 take an exfiltrated value, carry out an attack mode statement, supply or learn the value of
@@ -168,7 +191,7 @@ that is missing here belongs to a part of the machine that is not built yet.
 | R13 | An image of odd length | Refused. Units are read from the first byte and never re-aligned | No decoder can find a lost byte. The reference compiler writes a raw operand of two hex digits as one byte: one such operand makes the length odd, and the image is refused; two make it even, and the machine reads the image as it stands |
 | R14 | The largest image | 65,535 units. From 26,434 registers on, a pool has registers that no slot can name: their index reads as a constant or a reserved variable | A target is one word, and the unit count itself means the end; a slot is read by its shape |
 | R15 | An image of no bytes | Refused | It holds no payload |
-| R16 | What a restart keeps | Registers, reserved variables and held keys stay, and so does a gap that has not passed; control starts over at the first instruction, with the call stack and the modifier flag cleared. The pool is not looked for again. The mode is the caller's: a payload without a leading attack mode statement is a keyboard again after a restart, and the caller presents the keyboard as before the first step (R21) | The image's own code sets its variables again |
+| R16 | What a restart keeps | Registers, reserved variables, held keys and the registration of the button handler (R39) stay, and so does a gap that has not passed; control starts over at the first instruction, with the call stack and the modifier flag cleared. The pool is not looked for again. The mode is the caller's: a payload without a leading attack mode statement is a keyboard again after a restart, and the caller presents the keyboard as before the first step (R21) | The image's own code sets its variables again |
 | R17 | Keys held when the payload ends | They stay held. Two ends let every key and modifier go instead, with an empty report: a call beyond the last frame (R7) and an instruction that the machine does not execute | The payload asked for them; where the machine stops a payload that could have gone on, no key may stay down |
 | R19 | Writes to reserved ids | A write to a constant, to a read-only variable or to an id that names nothing is dropped; an id that names nothing reads 0 | Such an id cannot hold a value |
 | R21 | A payload whose first instruction is not an attack mode statement | It runs as a keyboard from its start: `pnp_vm_mode_first()` tells the caller, which presents the keyboard before the first step. A later statement changes the mode | The reference documents that a payload starts as a keyboard when its first command is not an attack mode statement; a comment leaves nothing in an image |
@@ -185,6 +208,11 @@ that is missing here belongs to a part of the machine that is not built yet.
 | R32 | A wait for an event | The machine is blocked until the caller delivers an event that ends the wait (R33). Only an event delivered after the wait began counts: none is kept for a later wait, and a wait has no time-out. A wait presses nothing: it does not wait for the gap, and it leaves the gap, the hold table and the modifier flag as they are. Without the `wait` function of the port the payload ends as unsupported, and every key and modifier is let go | The machine reads no clock and no device, so the caller delivers the events, and a caller that delivers none must not get a payload that waits for ever |
 | R33 | Which events end which wait | `EA EA`: a press of the button. `EE EA`: a command of the host to the drive. `EF EA`: the drive becoming inactive. `01 EA`, `02 EA`, `03 EA`: Caps Lock going on, going off, either; `04 EA` to `06 EA` the same for Num Lock, `07 EA` to `09 EA` for Scroll Lock. On and off are changes: a lock key that is on already does not end a wait for on | The events are what the caller delivers; the machine does not read the lock variables for a wait |
 | R34 | A wait for an inactive drive while the drive is inactive | Over at once when the storage flag (`$_STORAGE_ACTIVE`) reads 0: `wait` is not called. The flag is read as a payload reads it, the caller's value first | The event tells of a change from active to inactive, which an inactive drive does not make |
+| R35 | A wait and the button handler | A request while the machine waits for the button is dropped. During any other wait the handler is entered at the next step, out of the wait as out of a delay, and the wait is kept: an event of it that comes while the handler runs ends it, also when the same event ends a wait of the handler itself. After the handler's close the payload goes on after the wait when such an event came, and is blocked in the wait again otherwise: that step returns `PNP_VM_BLOCKED`, and `wait` is not called again. A stop or a restart in the handler drops the kept wait | The wait owns the button, and the wait instruction began once, so the port hears of it once |
+| R39 | The request for the button handler (`pnp_vm_request_handler()`) | A definition that executes registers its handler: the first unit of its body and its id. A later one replaces it, a restart keeps it, and `pnp_vm_init()` forgets it. The machine looks at the registration, not at `$_BUTTON_USER_DEFINED`, which a payload can write. A request is dropped, and changes nothing, when the machine holds no payload, no definition has executed, the handler runs or a request already waits for its entry, the payload ended with a fault, or the machine waits for the button. Requests are not queued: one request that is taken, one run | A wait for the button owns the button, and after a restart the image's own code defines its handler again |
+| R40 | Where the handler is entered, and what is saved | At the start of the first step at which the machine is ready for its next instruction (also one that waits for the gap, and when no instruction is left), in a delay, blocked in a wait that the button does not end (R35), or ended without a fault. While a keystroke is down the step lets the key go, and the next step enters. The entry saves the next instruction, the modifier flag, the depth of the call stack and the id of the handler, with the time left of a delay or the events of a wait. A delay whose deadline has come is over. The entry clears the modifier flag, and the same step executes the handler's first instruction. The gap, the hold table and every variable stay as the payload left them | So the handler never starts between the two halves of a keystroke, and a delay that is over leaves nothing to resume |
+| R41 | Inside the handler | The handler uses the call stack above the depth saved at its entry: a return or a close of a function that would end a call below that depth is passed over, and a call beyond the last frame ends the payload (R7), the frames of the payload counted. The close of the handler with the saved id ends it wherever it is executed while the handler runs, inside a function that it called as well: the call stack falls back to the saved depth, the saved instruction and flag come back, and the payload goes on where it was: ready (`PNP_VM_RUNNING`), in the rest of its delay, which is not traced again (`PNP_VM_WAITING`), after or in its wait (R35), or ended again (`PNP_VM_DONE`). A close with another id, and a handler close while no handler runs, is passed over. A definition inside the handler registers a handler for the next request and does not end the one that runs. A request is dropped while the handler runs | The payload goes on where the handler interrupted it, so its calls must survive whatever the handler executes |
+| R42 | Other ways out of the handler, and the handler of a payload that has ended | A stop or the end of the image inside the handler ends the payload without a fault, a fault ends it with the fault, and a restart starts it over (R16). Each drops what the handler interrupted and keeps the registration, so a later request runs the handler again after a stop or the end of the image. While the handler of a payload that has ended runs, its steps return what the steps of a running payload return, and `pnp_vm_fault()` stays `PNP_VM_FAULT_NONE`; the step that ends it returns `PNP_VM_DONE` | Inside the handler every instruction does what it does anywhere else, and only the handler's close gives control back |
 
 ## Testing
 

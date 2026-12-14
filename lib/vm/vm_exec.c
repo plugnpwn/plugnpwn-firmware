@@ -72,6 +72,8 @@ static enum pnp_vm_status vm_end(struct pnp_vm *vm, enum pnp_vm_fault fault, boo
 {
 	vm->fault = (uint8_t)fault;
 	vm->state = VM_ENDED;
+	/* A running handler ends with the payload: what it interrupted is dropped. */
+	vm->handling = false;
 
 	if (reset) {
 		vm_kbd_reset(vm);
@@ -330,6 +332,100 @@ static enum pnp_vm_status vm_wait(struct pnp_vm *vm, uint32_t at)
 	return (vm->state == VM_BLOCKED) ? PNP_VM_BLOCKED : PNP_VM_RUNNING;
 }
 
+/*
+ * The depth of the call stack below which the frames belong to the payload
+ * that the button handler interrupted: the handler does not end them.
+ */
+static uint16_t vm_mark(const struct pnp_vm *vm)
+{
+	return vm->handling ? vm->saved_depth : 0U;
+}
+
+/*
+ * Enters the button handler that a request asked for, where the machine may
+ * be interrupted, and saves what the handler interrupts. Elsewhere the request
+ * waits: a keystroke that is down goes up first, and a wait for the button is
+ * not interrupted by its handler.
+ */
+static void vm_enter(struct pnp_vm *vm, int64_t now)
+{
+	switch ((enum vm_state)vm->state) {
+	case VM_DELAYING:
+		if (now < vm->deadline) {
+			vm->saved_left = vm->deadline - now;
+		} else {
+			/* A delay whose deadline has come is over. */
+			vm->state = VM_READY;
+		}
+		break;
+	case VM_BLOCKED:
+		if ((vm->events & VM_EVENT(PNP_VM_EVENT_BUTTON)) != 0U) {
+			return;
+		}
+
+		vm->saved_events = vm->events;
+		vm->saved_over = false;
+		break;
+	case VM_ENDED:
+		if (vm->fault != (uint8_t)PNP_VM_FAULT_NONE) {
+			return;
+		}
+		break;
+	case VM_STROKE_DOWN:
+		return;
+	case VM_READY:
+	default:
+		break;
+	}
+
+	vm->requested = false;
+	vm->handling = true;
+	vm->saved_id = vm->handler_id;
+	vm->saved_depth = vm->depth;
+	vm->saved_state = vm->state;
+	vm->saved_flag = vm->flag;
+	vm->saved_pc = vm->pc;
+	vm->flag = false;
+	vm->state = VM_READY;
+	vm->pc = vm->handler;
+	vm_trace(vm, PNP_VM_TRACE_HANDLER, vm->handler, 1U);
+}
+
+/*
+ * Ends the button handler at its close: the call stack falls back to its
+ * depth at the entry, and the machine returns to what the handler interrupted.
+ * The rest of a delay counts from this step. A wait that is not over blocks
+ * again; the port heard of it when it began.
+ */
+static enum pnp_vm_status vm_leave(struct pnp_vm *vm, int64_t now, uint32_t at)
+{
+	vm_trace(vm, PNP_VM_TRACE_HANDLER, at, 0U);
+	vm->handling = false;
+	vm->depth = vm->saved_depth;
+	vm->pc = vm->saved_pc;
+	vm->flag = vm->saved_flag;
+
+	switch ((enum vm_state)vm->saved_state) {
+	case VM_DELAYING:
+		vm->state = VM_DELAYING;
+		vm->deadline = vm_after(now, vm->saved_left);
+		return PNP_VM_WAITING;
+	case VM_BLOCKED:
+		if (vm->saved_over) {
+			return PNP_VM_RUNNING;
+		}
+
+		vm->events = vm->saved_events;
+		vm->state = VM_BLOCKED;
+		return PNP_VM_BLOCKED;
+	case VM_ENDED:
+		return vm_end(vm, PNP_VM_FAULT_NONE, false);
+	case VM_READY:
+	default:
+		return PNP_VM_RUNNING;
+	}
+}
+
 static enum pnp_vm_status vm_execute(struct pnp_vm *vm, int64_t now)
 {
 	uint32_t at = vm->pc;
@@ -441,8 +537,13 @@ static enum pnp_vm_status vm_execute(struct pnp_vm *vm, int64_t now)
 
 		return PNP_VM_RUNNING;
 	case VM_BLOCK_CLOSE:
-		/* The close of the function that is running ends it; any other close is passed. */
-		if (vm->depth > 0U && vm->frames[vm->depth - 1U].id == vm_word(vm, at + 1U)) {
+		/*
+		 * The close of the function that is running ends it; any other close is
+		 * passed, and so is one that would end a call of the payload that the
+		 * button handler interrupted.
+		 */
+		if (vm->depth > vm_mark(vm) &&
+		    vm->frames[vm->depth - 1U].id == vm_word(vm, at + 1U)) {
 			vm->depth--;
 			vm->pc = vm->frames[vm->depth].resume;
 		}
@@ -473,19 +574,26 @@ static enum pnp_vm_status vm_execute(struct pnp_vm *vm, int64_t now)
 		vm->pc = target;
 		return PNP_VM_RUNNING;
 	case VM_RETURN:
-		if (vm->depth > 0U) {
+		/* Inside the button handler, a return does not end a call of the payload. */
+		if (vm->depth > vm_mark(vm)) {
 			vm->depth--;
 			vm->pc = vm->frames[vm->depth].resume;
 		}
 
 		return PNP_VM_RUNNING;
 	case VM_HANDLER_OPEN:
-		/* The handler's definition: say that there is one and pass over its body. */
+		/*
+		 * The handler's definition: register the handler for the next request,
+		 * say that there is one and pass over its body.
+		 */
 		target = vm_find_close(vm, at + width, VM_HANDLER_CLOSE, vm_word(vm, at + 1U));
 		if (target == 0U) {
 			return vm_end(vm, PNP_VM_FAULT_BLOCK, false);
 		}
 
+		vm->has_handler = true;
+		vm->handler = at + width;
+		vm->handler_id = vm_word(vm, at + 1U);
 		vm_reserved_write(vm, PNP_VM_ID_BUTTON_USER_DEFINED, 1U);
 		vm->pc = target;
 		return PNP_VM_RUNNING;
@@ -538,14 +646,25 @@ static enum pnp_vm_status vm_execute(struct pnp_vm *vm, int64_t now)
 	case VM_STOP:
 		return vm_end(vm, PNP_VM_FAULT_NONE, false);
 	case VM_RESTART:
-		/* Control starts over; registers, variables and held keys stay as they are. */
+		/*
+		 * Control starts over; registers, variables, held keys and the registered
+		 * handler stay as they are. A running handler ends: what it interrupted
+		 * is dropped.
+		 */
 		vm->pc = vm->start;
 		vm->depth = 0U;
 		vm->flag = false;
+		vm->handling = false;
 		return PNP_VM_RESTART;
 	case VM_WAIT:
 		return vm_wait(vm, at);
 	case VM_HANDLER_CLOSE:
+		/* The close of the running handler ends it; any other close is passed over. */
+		if (vm->handling && vm_word(vm, at + 1U) == vm->saved_id) {
+			return vm_leave(vm, now, at);
+		}
+
+		return PNP_VM_RUNNING;
 	case VM_UNKNOWN:
 		/* Nothing to do here: the unit is passed over. */
 		return PNP_VM_RUNNING;
@@ -608,6 +727,11 @@ int pnp_vm_init(struct pnp_vm *vm, const struct pnp_vm_port *port, void *ctx, ui
 
 enum pnp_vm_status pnp_vm_step(struct pnp_vm *vm, int64_t now_ms)
 {
+	/* A request for the handler is carried out at the start of a step. */
+	if (vm->requested) {
+		vm_enter(vm, now_ms);
+	}
+
 	switch ((enum vm_state)vm->state) {
 	case VM_ENDED:
 		return PNP_VM_DONE;
@@ -655,16 +779,27 @@ int64_t pnp_vm_deadline(const struct pnp_vm *vm)
 
 bool pnp_vm_event(struct pnp_vm *vm, enum pnp_vm_event event)
 {
-	/* An event that no wait waits for is dropped: none is kept for a later wait. */
-	if (vm == NULL || (uint32_t)event > (uint32_t)PNP_VM_EVENT_SCROLL_OFF ||
-	    vm->state != VM_BLOCKED || (vm->events & VM_EVENT(event)) == 0U) {
+	bool ended = false;
+
+	if (vm == NULL || (uint32_t)event > (uint32_t)PNP_VM_EVENT_SCROLL_OFF) {
 		return false;
 	}
 
-	/* The next step executes the instruction after the wait. */
-	vm->state = VM_READY;
+	/* An event that no wait waits for is dropped: none is kept for a later wait. */
+	if (vm->state == VM_BLOCKED && (vm->events & VM_EVENT(event)) != 0U) {
+		/* The next step executes the instruction after the wait. */
+		vm->state = VM_READY;
+		ended = true;
+	}
 
-	return true;
+	/* A wait that the handler interrupted is marked as over: the payload goes on after it. */
+	if (vm->handling && vm->saved_state == VM_BLOCKED && !vm->saved_over &&
+	    (vm->saved_events & VM_EVENT(event)) != 0U) {
+		vm->saved_over = true;
+		ended = true;
+	}
+
+	return ended;
 }
 
 uint32_t pnp_vm_blocked_on(const struct pnp_vm *vm)
@@ -674,6 +809,25 @@ uint32_t pnp_vm_blocked_on(const struct pnp_vm *vm)
 	}
 
 	return vm->events;
+}
+
+bool pnp_vm_request_handler(struct pnp_vm *vm)
+{
+	/*
+	 * A machine without a payload has registered no handler. A request is
+	 * carried out or dropped, never queued. A payload that ended with a fault
+	 * runs nothing more, and a wait for the button is not interrupted by the
+	 * handler of that button.
+	 */
+	if (vm == NULL || !vm->has_handler || vm->requested || vm->handling ||
+	    vm->fault != (uint8_t)PNP_VM_FAULT_NONE ||
+	    (vm->state == VM_BLOCKED && (vm->events & VM_EVENT(PNP_VM_EVENT_BUTTON)) != 0U)) {
+		return false;
+	}
+
+	vm->requested = true;
+
+	return true;
 }
 
 enum pnp_vm_fault pnp_vm_fault(const struct pnp_vm *vm)

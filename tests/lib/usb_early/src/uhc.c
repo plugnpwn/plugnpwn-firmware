@@ -4,9 +4,9 @@
  */
 
 /*
- * Cases C to J, with the test as the host: it drives the virtual host
+ * Cases C to M, with the test as the host: it drives the virtual host
  * controller through the controller interface and sends only the requests
- * that a case needs, Set Address before any descriptor request in E to J.
+ * that a case needs, Set Address before any descriptor request in E to M.
  * The virtual bus has few packets, and a transfer that gets no reply uses
  * them up. So the test never sends to an address that the device does not
  * listen on, and it dequeues a pending transfer before the device leaves the
@@ -988,6 +988,260 @@ ZTEST(usb_early_uhc, test_j_set_address_claimed)
 
 	/* 5. The device answers at address 6. */
 	test_udev.addr = 6U;
+	host_submit(get_device_desc_8);
+	zassert_ok(host_wait(K_SECONDS(1)));
+	zassert_equal(req.buf->len, 8U);
+	zassert_mem_equal(req.buf->data, test_device_usbd()->fs_desc, 8U);
+	zassert_ok(host_free());
+
+	/* 6. Nothing is pending, and the stack lets the controller go. */
+	k_sem_reset(&host_removed);
+	zassert_ok(usbd_disable(test_device_usbd()));
+	zassert_ok(k_sem_take(&host_removed, K_SECONDS(1)), "the host did not see the device go");
+	zassert_ok(usbd_shutdown(test_device_usbd()));
+	test_udev.addr = 0U;
+	zassert_equal(status_now().state, PNP_USB_EARLY_STATE_OFF);
+}
+
+/* Case K starts the stack from a thread at a preemptible priority, the main thread's default. */
+#define CALLER_PRIORITY K_PRIO_PREEMPT(0)
+
+/* usbd_init() and usbd_enable() used 368 bytes of it in QEMU. */
+#define CALLER_STACK_SIZE 1024
+
+static K_THREAD_STACK_DEFINE(caller_stack, CALLER_STACK_SIZE);
+static struct k_thread caller_thread;
+/* What usbd_init() and usbd_enable() returned in that thread. */
+static int caller_init_ret;
+static int caller_enable_ret;
+
+/* Starts the stack, as an application does from its main thread. */
+static void caller_entry(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	caller_init_ret = usbd_init(test_device_usbd());
+	if (caller_init_ret == 0) {
+		caller_enable_ret = usbd_enable(test_device_usbd());
+	}
+}
+
+ZTEST(usb_early_uhc, test_k_enable_from_preemptible_thread)
+{
+	struct pnp_usb_early_status base;
+	struct pnp_usb_early_status status;
+	k_tid_t caller;
+	int ret;
+
+	pnp_usb_early_status(&base);
+	zassert_equal(base.state, PNP_USB_EARLY_STATE_OFF, "K does not start from OFF");
+
+	/* 1. The device connects early, the host resets the bus, and Set Address 5 completes. */
+	k_sem_reset(&host_connected);
+	zassert_ok(pnp_usb_early_connect(udc));
+	zassert_ok(k_sem_take(&host_connected, K_SECONDS(1)), "the host saw no device connect");
+	zassert_ok(uhc_bus_reset(uhc));
+	test_udev.addr = 0U;
+	host_submit_set_address(5U, false);
+	zassert_ok(host_wait(K_SECONDS(1)), "Set Address 5 failed");
+	zassert_ok(host_free());
+	zassert_equal(status_now().early_address, 5U);
+	test_udev.addr = 5U;
+
+	/* 2. Get Configuration is kept. In its default state the stack refuses it with a stall. */
+	host_submit(get_configuration);
+	zassert_not_equal(poll_kept(&status), 0U, "no request kept within 1 s");
+	zassert_mem_equal(status.kept_setup, get_configuration, sizeof(get_configuration));
+
+	/*
+	 * 3. usbd_init() and usbd_enable() in a preemptible thread, which the test
+	 * joins. The stack's thread is cooperative: it would run as soon as
+	 * usbd_enable() unlocks the scheduler, before the Address state is set,
+	 * if the wrap of usbd_enable() did not keep the scheduler locked.
+	 */
+	zassert_ok(test_device_register());
+	caller_init_ret = -EINPROGRESS;
+	caller_enable_ret = -EINPROGRESS;
+	caller = k_thread_create(&caller_thread, caller_stack, K_THREAD_STACK_SIZEOF(caller_stack),
+				 caller_entry, NULL, NULL, NULL, CALLER_PRIORITY, 0, K_NO_WAIT);
+	ret = k_thread_join(caller, K_SECONDS(1));
+	if (ret != 0) {
+		/* It must not run on into the next case. */
+		k_thread_abort(caller);
+	}
+
+	zassert_ok(ret, "the thread did not end within 1 s");
+	zassert_ok(caller_init_ret);
+	zassert_ok(caller_enable_ret);
+
+	/* 4. The stack answers the kept request in the Address state: configuration 0. */
+	zassert_ok(host_wait(K_SECONDS(1)), "the stack refused Get Configuration");
+	zassert_equal(req.buf->len, 1U);
+	zassert_equal(req.buf->data[0], 0U);
+	zassert_ok(host_free());
+	zassert_equal(test_device_usbd()->ch9_data.state, USBD_STATE_ADDRESS,
+		      "the stack is not in the Address state");
+	pnp_usb_early_status(&status);
+	zassert_equal(status.state, PNP_USB_EARLY_STATE_OFF);
+	zassert_equal(status.handovers, base.handovers + 1U);
+	zassert_equal(status.handed_address, 5U);
+	zassert_equal(status.errors, base.errors);
+
+	/* 5. Nothing is pending, and the stack lets the controller go. */
+	k_sem_reset(&host_removed);
+	zassert_ok(usbd_disable(test_device_usbd()));
+	zassert_ok(k_sem_take(&host_removed, K_SECONDS(1)), "the host did not see the device go");
+	zassert_ok(usbd_shutdown(test_device_usbd()));
+	test_udev.addr = 0U;
+	zassert_equal(status_now().state, PNP_USB_EARLY_STATE_OFF);
+}
+
+ZTEST(usb_early_uhc, test_l_status_stage_ends_wait)
+{
+	struct pnp_usb_early_status base;
+	struct pnp_usb_early_status status;
+	uint32_t enable_cyc;
+	uint32_t enable_us;
+
+	pnp_usb_early_status(&base);
+	zassert_equal(base.state, PNP_USB_EARLY_STATE_OFF, "L does not start from OFF");
+
+	/* 1. The device connects early, and the host resets the bus. */
+	k_sem_reset(&host_connected);
+	zassert_ok(pnp_usb_early_connect(udc));
+	zassert_ok(k_sem_take(&host_connected, K_SECONDS(1)), "the host saw no device connect");
+	zassert_ok(uhc_bus_reset(uhc));
+	test_udev.addr = 0U;
+
+	/*
+	 * 2. Set Address 7 without its status stage, sent to address 0: the host
+	 * ends the transfer after the SETUP, and the library's status buffer
+	 * stays queued.
+	 */
+	host_submit_set_address(7U, true);
+	zassert_ok(host_wait(K_SECONDS(1)), "the SETUP of Set Address 7 failed");
+	zassert_ok(host_free());
+	pnp_usb_early_status(&status);
+	zassert_equal(status.buffers_in_use, 1U);
+	zassert_equal(status.early_address, 0U);
+
+	/*
+	 * 3. After usbd_init(), the host collects the status stage at address 0
+	 * while the hand-over waits for it. The test's thread is cooperative, so
+	 * the host controller sends nothing before usbd_enable() starts to wait.
+	 */
+	zassert_ok(test_device_register());
+	zassert_ok(usbd_init(test_device_usbd()));
+	host_queue_status();
+	enable_cyc = k_cycle_get_32();
+	zassert_ok(usbd_enable(test_device_usbd()));
+	enable_us = k_cyc_to_us_floor32(k_cycle_get_32() - enable_cyc);
+	TC_PRINT("hand-over with the status stage collected: usbd_enable() returned after %u us\n",
+		 enable_us);
+	zassert_true(enable_us < HANDOVER_WAIT_US, "usbd_enable() returned after %u us", enable_us);
+	zassert_ok(host_wait(K_SECONDS(1)), "the status stage of Set Address 7 failed");
+	zassert_ok(host_free());
+
+	/* 4. The library applied address 7 before the hand-over, and the stack starts there. */
+	zassert_equal(test_device_usbd()->ch9_data.state, USBD_STATE_ADDRESS,
+		      "the stack is not in the Address state");
+	pnp_usb_early_status(&status);
+	zassert_equal(status.state, PNP_USB_EARLY_STATE_OFF);
+	zassert_equal(status.handovers, base.handovers + 1U);
+	zassert_equal(status.handed_address, 7U);
+	zassert_equal(status.early_set_addresses, base.early_set_addresses + 1U);
+	zassert_equal(status.buffers_in_use, 0U);
+	zassert_equal(status.errors, base.errors);
+
+	/* 5. The stack answers at address 7. */
+	test_udev.addr = 7U;
+	host_submit(get_device_desc_8);
+	zassert_ok(host_wait(K_SECONDS(1)));
+	zassert_equal(req.buf->len, 8U);
+	zassert_mem_equal(req.buf->data, test_device_usbd()->fs_desc, 8U);
+	zassert_ok(host_free());
+
+	/* 6. Nothing is pending, and the stack lets the controller go. */
+	k_sem_reset(&host_removed);
+	zassert_ok(usbd_disable(test_device_usbd()));
+	zassert_ok(k_sem_take(&host_removed, K_SECONDS(1)), "the host did not see the device go");
+	zassert_ok(usbd_shutdown(test_device_usbd()));
+	test_udev.addr = 0U;
+	zassert_equal(status_now().state, PNP_USB_EARLY_STATE_OFF);
+}
+
+ZTEST(usb_early_uhc, test_m_set_address_without_buffers)
+{
+	static const uint8_t set_address_9[8] = {0x00, 0x05, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00};
+	/* Room for the whole pool of the controller layer. */
+	struct net_buf *bufs[CONFIG_UDC_BUF_COUNT];
+	struct pnp_usb_early_status base;
+	struct pnp_usb_early_status status;
+	uint32_t kept_at;
+	size_t not_freed = 0U;
+	size_t taken;
+
+	pnp_usb_early_status(&base);
+	zassert_equal(base.state, PNP_USB_EARLY_STATE_OFF, "M does not start from OFF");
+
+	/* 1. The device connects early, and the host resets the bus. */
+	k_sem_reset(&host_connected);
+	zassert_ok(pnp_usb_early_connect(udc));
+	zassert_ok(k_sem_take(&host_connected, K_SECONDS(1)), "the host saw no device connect");
+	zassert_ok(uhc_bus_reset(uhc));
+	test_udev.addr = 0U;
+
+	/* 2. The test takes every buffer of the pool; one without data takes no memory of it. */
+	for (taken = 0U; taken < ARRAY_SIZE(bufs); taken++) {
+		bufs[taken] = udc_ep_buf_alloc(udc, USB_CONTROL_EP_OUT, 0U);
+		if (bufs[taken] == NULL) {
+			break;
+		}
+	}
+
+	/*
+	 * 3. Set Address 9, sent to address 0: the library finds no buffer, counts
+	 * an error and leaves the request kept for the stack. The controller layer
+	 * logs the failed allocation, "Failed to allocate net_buf": that is
+	 * expected. The buffers go back before the case checks the outcome, so
+	 * that a failed check leaves the pool whole.
+	 */
+	host_submit(set_address_9);
+	kept_at = poll_kept(&status);
+	for (size_t i = 0U; i < taken; i++) {
+		if (udc_ep_buf_free(udc, bufs[i]) != 0) {
+			not_freed++;
+		}
+	}
+
+	zassert_equal(not_freed, 0U, "%zu buffers did not go back", not_freed);
+	zassert_not_equal(kept_at, 0U, "no request kept within 1 s");
+	pnp_usb_early_status(&status);
+	zassert_true(status.kept, "the request is no longer kept");
+	zassert_mem_equal(status.kept_setup, set_address_9, 8U, "the request is not kept");
+	zassert_equal(status.errors, base.errors + 1U);
+	zassert_equal(status.buffers_in_use, 0U);
+	zassert_equal(status.early_address, 0U, "the device took address %u", status.early_address);
+	zassert_equal(status.early_set_addresses, base.early_set_addresses);
+	zassert_equal(k_sem_count_get(&host_done), 0U, "the request was answered");
+
+	/* 4. The stack takes the controller over and completes the kept Set Address. */
+	zassert_ok(test_device_register());
+	zassert_ok(usbd_init(test_device_usbd()));
+	zassert_ok(usbd_enable(test_device_usbd()));
+	zassert_ok(host_wait(K_SECONDS(1)), "the stack did not complete Set Address");
+	zassert_ok(host_free());
+	pnp_usb_early_status(&status);
+	zassert_equal(status.state, PNP_USB_EARLY_STATE_OFF);
+	zassert_equal(status.handovers, base.handovers + 1U);
+	zassert_equal(status.handed_address, 0U);
+	zassert_equal(status.early_set_addresses, base.early_set_addresses);
+	zassert_equal(status.errors, base.errors + 1U);
+
+	/* 5. The device answers at address 9. */
+	test_udev.addr = 9U;
 	host_submit(get_device_desc_8);
 	zassert_ok(host_wait(K_SECONDS(1)));
 	zassert_equal(req.buf->len, 8U);

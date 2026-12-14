@@ -65,7 +65,10 @@ enum pnp_card_status {
 	PNP_CARD_BAD_FILE,
 	/** Another owner held the card for longer than the call waited for it. */
 	PNP_CARD_BUSY,
-	/** The volume filled up during a write: the file holds the bytes that fitted. */
+	/**
+	 * The volume filled up during a write, or the file reached the largest size of FAT: the
+	 * file holds the bytes that fitted.
+	 */
 	PNP_CARD_FULL,
 	/** Any other error, which @c err gives, such as a name that is not 8.3. */
 	PNP_CARD_FAILED,
@@ -211,10 +214,28 @@ const uint8_t *pnp_card_data(void);
  * - Only the file's data, its directory, the FAT and, on FAT32, the volume's
  *   record of free space change. The library never formats the disk and
  *   never sets the volume's label.
- * - A replace is not atomic. A power loss during it can leave the file short,
- *   or with an entry that no longer matches its clusters: the open frees the
- *   file's clusters, and that can reach the card before the close writes the
- *   file's new entry.
+ * - The file gets the fixed date and time that the file system is built
+ *   with: the device has no clock.
+ * - No write is safe against a power cut. The outcomes that follow are those
+ *   of a card that keeps every sector written before the cut, whole and in
+ *   order; a card that tears or loses a sector can leave other damage. A
+ *   write that a cut stops can leave a new file missing, empty or whole, and
+ *   a file that it appends to as it was or with the whole append. A file that
+ *   it replaces can be left as it was, as the new file, or as its old
+ *   directory entry, with its old length, over clusters and a FAT that the
+ *   write has begun to change: the write can reuse the clusters that the
+ *   replace freed, and it writes the entry after the data and the FAT. Such a
+ *   file:
+ *   - fails to read with @ref PNP_CARD_BAD_FILE where the FAT no longer links
+ *     a cluster that its length needs;
+ *   - can read back whole, as @ref PNP_CARD_OK, with new data in place of
+ *     some or all of its old data; the rest of the sector in which the new
+ *     data end, and a cluster that the write took but had not yet filled,
+ *     can hold other bytes, such as part of the FAT or the data of a removed
+ *     file;
+ *   - if it lies within one cluster, needs no link and can read back as it
+ *     was although the FAT marks its cluster free: a later write can then
+ *     take the cluster and change the file.
  * - The data of a call that returned @ref PNP_CARD_OK or @ref PNP_CARD_FULL
  *   are on the card: an append is durable once the call returns.
  *
@@ -223,9 +244,15 @@ const uint8_t *pnp_card_data(void);
  *
  * The result in @p res:
  * - @ref PNP_CARD_OK, @c err 0: the file holds the data; @c len is @p len.
- * - @ref PNP_CARD_FULL, @c err -ENOSPC: the volume filled up. The file holds
- *   the first @c len bytes of the data, closed and synced; an append that is
- *   tried again writes them a second time.
+ * - @ref PNP_CARD_FULL, @c err -ENOSPC: the volume filled up, or an append
+ *   took the file to 4 GiB minus one byte, the largest that FAT keeps. The
+ *   file holds the first @c len bytes of the data, closed and synced; an
+ *   append that is tried again writes them a second time. On FAT32 the file
+ *   system takes the number of free clusters from the count that the volume
+ *   keeps, and trusts it: while that count is stale at zero, a write that
+ *   needs a new cluster reports full although the volume has space. Only the
+ *   clusters that a removal or a replace frees count as free again, until a
+ *   host's check of the volume repairs the count.
  * - @ref PNP_CARD_BUSY: another owner held the card, @c err -EBUSY when
  *   @p timeout is K_NO_WAIT and -EAGAIN after it. The disk was not touched.
  * - @ref PNP_CARD_NO_CARD, @ref PNP_CARD_NO_VOLUME: the disk did not
@@ -275,6 +302,12 @@ void pnp_card_write(const char *disk, const char *mount_point, const char *path,
  * directory is never removed, not even an empty one. The removal is on the
  * card when the call returns. The call releases the disk as pnp_card_read()
  * does and gives the token back.
+ *
+ * A file that a host created with a long name also has directory entries for
+ * that name, which the library does not read: a removal leaves them behind,
+ * where they keep taking room in the directory. A removal is not safe against
+ * a power cut either: it can leave the file as it was, or no file while the
+ * file's clusters may still be marked as used.
  *
  * The result in @p res, whose @c len is 0:
  * - @ref PNP_CARD_OK, @c err 0: the file was removed.

@@ -17,9 +17,19 @@ config PNP_CARD
 	  system (FS_FATFS_MOUNT_MKFS), nor with exFAT support
 	  (FS_FATFS_EXFAT): on an exFAT volume a write can also change the
 	  boot sector. Names are 8.3: at most eight characters, a dot and
-	  three more. A replace is not atomic: a power loss during it can
-	  leave the file short or its entry out of step with its clusters. The
-	  data of a write that returns OK or FULL are on the card. With
+	  three more. No write or removal is safe against a power loss: one
+	  that a loss stops can leave a new file missing or empty, a file it
+	  appends to as it was, and a file it replaces as it was, unreadable,
+	  or as its old entry over new data, which reads back whole with the
+	  old length. A file within one cluster can also read back as it was
+	  while its cluster is marked free, so that a later write can change
+	  it. The data of a write that returns OK or FULL are on the
+	  card. On FAT32 the volume's stored count of free clusters is
+	  trusted: while it is stale at zero, a write that needs a new cluster
+	  reports FULL although the volume has space. A removal leaves the
+	  long name that a host gave a file in the directory. Files get a
+	  fixed date, as the device has no clock, and none grows beyond 4 GiB
+	  minus one byte: an append beyond that reports FULL. With
 	  FS_FATFS_READ_ONLY the file system cannot write, and no write or
 	  removal succeeds. The card has one owner at a time, and every call
 	  gives the disk back to its driver. The calls are made from

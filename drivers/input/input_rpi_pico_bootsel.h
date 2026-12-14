@@ -43,7 +43,7 @@ __ramfunc int rpi_pico_bootsel_sample(void);
  *
  * The released button reads high through the pad's own pull-up.
  *
- * @retval 0 Input enabled, pull-up on, pull-down off, isolation off.
+ * @retval 0 Input enabled, pull-up on, pull-down off, isolation off, drive stronger than 2 mA.
  * @retval -EIO The pad is set up otherwise.
  */
 int rpi_pico_bootsel_pad_check(void);

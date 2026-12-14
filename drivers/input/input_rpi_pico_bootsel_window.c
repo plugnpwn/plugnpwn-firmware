@@ -198,7 +198,20 @@ __ramfunc __no_instrumentation__ FUNC_NO_STACK_PROTECTOR int rpi_pico_bootsel_sa
 
 int rpi_pico_bootsel_pad_check(void)
 {
-	if ((sys_read32(SS_PAD) & SS_PAD_MASK) != SS_PAD_BUTTON) {
+	uint32_t pad = sys_read32(SS_PAD);
+
+	if ((pad & SS_PAD_MASK) != SS_PAD_BUTTON) {
+		return -EIO;
+	}
+
+	/*
+	 * With the button held, the pad drives the chip select high against the button's series
+	 * resistor: 1 kilohm on the Raspberry Pi Pico 2, about 3.3 mA at 3.3 V. The pad's high
+	 * level is specified only at the drive current selected, so the lowest drive strength,
+	 * 2 mA, is refused.
+	 */
+	if (FIELD_GET(PADS_QSPI_GPIO_QSPI_SS_DRIVE_BITS, pad) ==
+	    PADS_QSPI_GPIO_QSPI_SS_DRIVE_VALUE_2MA) {
 		return -EIO;
 	}
 

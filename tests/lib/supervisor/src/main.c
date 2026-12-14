@@ -260,6 +260,61 @@ ZTEST(supervisor_watchdog, test_fed_every_quarter)
 	zassert_within(fed, FEED_PERIODS, 1);
 }
 
+static K_THREAD_STACK_DEFINE(spin_stack, 512);
+static struct k_thread spin_thread;
+
+/* How long the spin lasts, and the feeds counted at its start and at its end. */
+static struct {
+	int32_t length_ms;
+	uint32_t feeds_before;
+	uint32_t feeds_after;
+} spin;
+
+static void spin_processor(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	spin.feeds_before = fake_wdt.feeds;
+	k_busy_wait(spin.length_ms * USEC_PER_MSEC);
+	spin.feeds_after = fake_wdt.feeds;
+}
+
+/* A thread at @p priority spins for @p length_ms without a pause; returns the feeds meanwhile. */
+static uint32_t spin_feeds(int priority, int32_t length_ms)
+{
+	spin.length_ms = length_ms;
+
+	(void)k_thread_create(&spin_thread, spin_stack, K_THREAD_STACK_SIZEOF(spin_stack),
+			      spin_processor, NULL, NULL, NULL, priority, 0, K_NO_WAIT);
+	zassert_ok(k_thread_join(&spin_thread, K_SECONDS(2)));
+
+	return spin.feeds_after - spin.feeds_before;
+}
+
+ZTEST(supervisor_watchdog, test_preemptible_spin_fed)
+{
+	/* The cooperative feeder preempts a preemptible thread that never blocks. */
+	uint32_t fed = spin_feeds(K_PRIO_PREEMPT(0), (5 * FEED_PERIOD_MS) / 2);
+
+	TC_PRINT("%u feeds in a preemptible spin of %d ms\n", fed, (5 * FEED_PERIOD_MS) / 2);
+	zassert_true(fed >= 2U, "%u feeds in the spin", fed);
+}
+
+ZTEST(supervisor_watchdog, test_cooperative_spin_not_fed)
+{
+	/* No thread preempts a cooperative one, not even the feeder at the same priority. */
+	uint32_t fed = spin_feeds(CONFIG_PNP_SUPERVISOR_PRIORITY, (3 * FEED_PERIOD_MS) / 2);
+
+	TC_PRINT("%u feeds in a cooperative spin of %d ms\n", fed, (3 * FEED_PERIOD_MS) / 2);
+	zassert_equal(fed, 0U, "%u feeds in the spin", fed);
+
+	/* The feeds come again once the spin has ended. */
+	k_msleep(FEED_PERIOD_MS);
+	zassert_true(fake_wdt.feeds > spin.feeds_after, "no feed after the spin");
+}
+
 static struct thread_analyzer_info feeder_info;
 static bool feeder_found;
 

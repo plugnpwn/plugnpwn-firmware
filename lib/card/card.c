@@ -307,12 +307,22 @@ static void card_end(const char *disk, bool mounted)
 
 /*
  * Takes the token, the disk and its volume. When one of them cannot be had, the result says
- * why and nothing stays taken.
+ * why and nothing stays taken. A caller in an interrupt or on the system work queue gets none.
  */
 static bool card_begin(const char *disk, const char *mount_point, uint8_t mount_flags,
 		       k_timeout_t timeout, struct pnp_card_result *res)
 {
 	int err;
+
+	/*
+	 * The call blocks: an interrupt cannot, and the system work queue would hold back its
+	 * other work, such as a give of the token, for the whole call.
+	 */
+	if (k_is_in_isr() || (k_current_get() == k_work_queue_thread_get(&k_sys_work_q))) {
+		res->status = PNP_CARD_FAILED;
+		res->err = -EPERM;
+		return false;
+	}
 
 	err = k_sem_take(&card_token, timeout);
 	if (err != 0) {

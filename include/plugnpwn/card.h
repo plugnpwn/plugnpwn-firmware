@@ -22,7 +22,11 @@
  *
  * The calls block and may take seconds. They are made from preemptible
  * threads: the SD stack waits for a busy card without yielding, which in a
- * cooperative thread would hold the processor for that time.
+ * cooperative thread would hold the processor for that time. A call from an
+ * interrupt, which cannot block, or from the system work queue, whose other
+ * work would wait behind it, is refused before it takes the token: it reports
+ * @ref PNP_CARD_FAILED, @c err -EPERM. A call from another cooperative thread
+ * is not detected.
  *
  * Available with CONFIG_PNP_CARD.
  */
@@ -138,6 +142,10 @@ void pnp_card_give(void);
  * The call blocks and may take seconds. The library owns @p disk for the whole
  * call: nothing outside it may hold a reference to the disk meanwhile.
  *
+ * A call from an interrupt or from the system work queue is refused before it
+ * takes the token: it reports @ref PNP_CARD_FAILED, @c err -EPERM, and the
+ * disk is not touched.
+ *
  * The result in @p res:
  * - @ref PNP_CARD_OK, @c err 0: the buffer holds the file, @c len bytes; an
  *   empty file gives @c len 0.
@@ -239,6 +247,10 @@ const uint8_t *pnp_card_data(void);
  * (CONFIG_RUNTIME_ERROR_CHECKS) the call then returns at once and changes
  * nothing.
  *
+ * A call from an interrupt or from the system work queue is refused before it
+ * takes the token: it reports @ref PNP_CARD_FAILED, @c err -EPERM, and the
+ * disk is not touched.
+ *
  * @param disk Name of the disk in the disk access layer, such as "SD".
  * @param mount_point Mount point of the FAT volume of @p disk, such as "/SD:".
  * @param path Absolute path of the file, such as "/SD:/RUN.TXT".
@@ -281,6 +293,10 @@ void pnp_card_write(const char *disk, const char *mount_point, const char *path,
  * A NULL argument breaks the contract. With the default run-time checks
  * (CONFIG_RUNTIME_ERROR_CHECKS) the call then returns at once and changes
  * nothing.
+ *
+ * A call from an interrupt or from the system work queue is refused before it
+ * takes the token: it reports @ref PNP_CARD_FAILED, @c err -EPERM, and the
+ * disk is not touched.
  *
  * @param disk Name of the disk in the disk access layer, such as "SD".
  * @param mount_point Mount point of the FAT volume of @p disk, such as "/SD:".

@@ -1478,6 +1478,85 @@ ZTEST(card, test_calls_hold_token_throughout)
 	assert_released(4U);
 }
 
+/* The calls that a timer's interrupt or the system work queue makes, and their results. */
+static struct pnp_card_result refused_res[3];
+static K_SEM_DEFINE(refused_done, 0, 1);
+
+static void call_refused(void)
+{
+	pnp_card_read(DISK_NAME, MOUNT_POINT, FILE_PATH, &refused_res[0]);
+	pnp_card_write(DISK_NAME, MOUNT_POINT, FILE_PATH, write_data, 16U, PNP_CARD_REPLACE,
+		       K_NO_WAIT, &refused_res[1]);
+	pnp_card_remove(DISK_NAME, MOUNT_POINT, FILE_PATH, K_NO_WAIT, &refused_res[2]);
+	k_sem_give(&refused_done);
+}
+
+static void call_from_interrupt(struct k_timer *timer)
+{
+	ARG_UNUSED(timer);
+
+	call_refused();
+}
+
+static void call_from_work(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	call_refused();
+}
+
+static K_TIMER_DEFINE(refuse_timer, call_from_interrupt, NULL);
+static K_WORK_DEFINE(refuse_work, call_from_work);
+
+/*
+ * Prepares the file and holds the token, so that a call that reached the token would report the
+ * card busy, not refused.
+ */
+static void refuse_begin(void)
+{
+	for (size_t i = 0U; i < ARRAY_SIZE(refused_res); i++) {
+		refused_res[i] = (struct pnp_card_result){
+			.status = PNP_CARD_OK,
+			.err = 1,
+			.len = 1U,
+		};
+	}
+	k_sem_reset(&refused_done);
+
+	prepare(true, 4096U);
+	zassert_ok(pnp_card_take(K_NO_WAIT));
+}
+
+/* Each call reported -EPERM, the token stayed the test's, and nothing reached the disk. */
+static void refuse_check(void)
+{
+	zassert_ok(k_sem_take(&refused_done, K_SECONDS(1)), "the calls did not end");
+	for (size_t i = 0U; i < ARRAY_SIZE(refused_res); i++) {
+		zassert_equal(refused_res[i].status, PNP_CARD_FAILED, "call %zu: status %d", i,
+			      refused_res[i].status);
+		assert_result(&refused_res[i], PNP_CARD_FAILED, -EPERM, 0U);
+	}
+
+	zassert_equal(pnp_card_take(K_NO_WAIT), -EBUSY, "a call gave the token");
+	pnp_card_give();
+	zassert_equal(disk_state.inits, 0U, "the disk was initialised");
+	assert_disk_released(0U);
+}
+
+ZTEST(card, test_calls_from_interrupt_are_refused)
+{
+	refuse_begin();
+	k_timer_start(&refuse_timer, K_MSEC(1), K_NO_WAIT);
+	refuse_check();
+}
+
+ZTEST(card, test_calls_from_system_work_queue_are_refused)
+{
+	refuse_begin();
+	zassert_true(k_work_submit(&refuse_work) >= 0);
+	refuse_check();
+}
+
 /*
  * The stack that each kind of call uses, in a preemptible thread as the library's callers are. On
  * mps2/an385 with this test's disk in RAM, a read used 384 bytes, a write 440 and a removal 424.

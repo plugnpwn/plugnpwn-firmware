@@ -58,6 +58,8 @@ enum vm_kind {
 	VM_EXFIL,
 	VM_STOP,
 	VM_RESTART,
+	/* A wait for an event: one unit. */
+	VM_WAIT,
 	/* An instruction that needs the device: one unit. */
 	VM_DEVICE,
 	/* The same, with three operand units. */

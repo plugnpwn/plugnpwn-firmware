@@ -19,9 +19,18 @@ enum vm_state {
 	VM_DELAYING,
 	/* A keystroke is down: its release is due at the deadline. */
 	VM_STROKE_DOWN,
+	/* A wait for an event: only pnp_vm_event() ends it. */
+	VM_BLOCKED,
 	/* The payload has ended. */
 	VM_ENDED,
 };
+
+/* The bit of an event in the events of a wait. */
+#define VM_EVENT(event) (1U << (uint32_t)(event))
+
+/* The wait for storage inactivity, and the variable that says whether the drive is active. */
+#define VM_WORD_WAIT_STORAGE_IDLE VM_WORD(0xEF, 0xEA)
+#define VM_ID_STORAGE_ACTIVE      0x42A4U
 
 /* The words of the operators of an assignment. */
 #define VM_OP_ADD           VM_WORD(0xE8, 0x02)
@@ -259,6 +268,68 @@ static void vm_table_let_go(struct pnp_vm *vm, int64_t now, uint8_t usage, uint8
 	vm->next_press = vm_after(now, PNP_VM_KEY_GAP_MS);
 }
 
+/* The events that end the wait of an instruction word; a wait for a change takes either. */
+static uint32_t vm_wait_events(uint16_t word)
+{
+	switch (word) {
+	case VM_WORD(0xEA, 0xEA):
+		return VM_EVENT(PNP_VM_EVENT_BUTTON);
+	case VM_WORD(0xEE, 0xEA):
+		return VM_EVENT(PNP_VM_EVENT_STORAGE_ACTIVE);
+	case VM_WORD_WAIT_STORAGE_IDLE:
+		return VM_EVENT(PNP_VM_EVENT_STORAGE_IDLE);
+	case VM_WORD(0x01, 0xEA):
+		return VM_EVENT(PNP_VM_EVENT_CAPS_ON);
+	case VM_WORD(0x02, 0xEA):
+		return VM_EVENT(PNP_VM_EVENT_CAPS_OFF);
+	case VM_WORD(0x03, 0xEA):
+		return VM_EVENT(PNP_VM_EVENT_CAPS_ON) | VM_EVENT(PNP_VM_EVENT_CAPS_OFF);
+	case VM_WORD(0x04, 0xEA):
+		return VM_EVENT(PNP_VM_EVENT_NUM_ON);
+	case VM_WORD(0x05, 0xEA):
+		return VM_EVENT(PNP_VM_EVENT_NUM_OFF);
+	case VM_WORD(0x06, 0xEA):
+		return VM_EVENT(PNP_VM_EVENT_NUM_ON) | VM_EVENT(PNP_VM_EVENT_NUM_OFF);
+	case VM_WORD(0x07, 0xEA):
+		return VM_EVENT(PNP_VM_EVENT_SCROLL_ON);
+	case VM_WORD(0x08, 0xEA):
+		return VM_EVENT(PNP_VM_EVENT_SCROLL_OFF);
+	case VM_WORD(0x09, 0xEA):
+		return VM_EVENT(PNP_VM_EVENT_SCROLL_ON) | VM_EVENT(PNP_VM_EVENT_SCROLL_OFF);
+	default:
+		/* No other word is classified as a wait. */
+		return 0U;
+	}
+}
+
+/*
+ * A wait for an event. The machine is blocked before the port hears of the
+ * wait, so that an event which the port delivers in that call ends the wait at
+ * once. Without the port's wait member the payload ends, as at an instruction
+ * that the machine cannot carry out: a caller that delivers no events must not
+ * get a payload that waits for ever. A wait presses nothing: the gap, the hold
+ * table and the modifier flag stay as they are.
+ */
+static enum pnp_vm_status vm_wait(struct pnp_vm *vm, uint32_t at)
+{
+	uint16_t word = vm_word(vm, at);
+
+	if (vm->port == NULL || vm->port->wait == NULL) {
+		return vm_end(vm, PNP_VM_FAULT_UNSUPPORTED, true);
+	}
+
+	/* An idle drive does not become inactive: the wait for that is over at once. */
+	if (word == VM_WORD_WAIT_STORAGE_IDLE && vm_reserved_read(vm, VM_ID_STORAGE_ACTIVE) == 0U) {
+		return PNP_VM_RUNNING;
+	}
+
+	vm->events = vm_wait_events(word);
+	vm->state = VM_BLOCKED;
+	vm->port->wait(vm->ctx, vm->events);
+
+	return (vm->state == VM_BLOCKED) ? PNP_VM_BLOCKED : PNP_VM_RUNNING;
+}
+
 static enum pnp_vm_status vm_execute(struct pnp_vm *vm, int64_t now)
 {
 	uint32_t at = vm->pc;
@@ -472,6 +543,8 @@ static enum pnp_vm_status vm_execute(struct pnp_vm *vm, int64_t now)
 		vm->depth = 0U;
 		vm->flag = false;
 		return PNP_VM_RESTART;
+	case VM_WAIT:
+		return vm_wait(vm, at);
 	case VM_HANDLER_CLOSE:
 	case VM_UNKNOWN:
 		/* Nothing to do here: the unit is passed over. */
@@ -560,6 +633,9 @@ enum pnp_vm_status pnp_vm_step(struct pnp_vm *vm, int64_t now_ms)
 
 		vm->state = VM_READY;
 		break;
+	case VM_BLOCKED:
+		/* Only pnp_vm_event() ends a wait for an event. */
+		return PNP_VM_BLOCKED;
 	case VM_READY:
 	default:
 		break;
@@ -575,6 +651,29 @@ enum pnp_vm_status pnp_vm_step(struct pnp_vm *vm, int64_t now_ms)
 int64_t pnp_vm_deadline(const struct pnp_vm *vm)
 {
 	return vm->deadline;
+}
+
+bool pnp_vm_event(struct pnp_vm *vm, enum pnp_vm_event event)
+{
+	/* An event that no wait waits for is dropped: none is kept for a later wait. */
+	if (vm == NULL || (uint32_t)event > (uint32_t)PNP_VM_EVENT_SCROLL_OFF ||
+	    vm->state != VM_BLOCKED || (vm->events & VM_EVENT(event)) == 0U) {
+		return false;
+	}
+
+	/* The next step executes the instruction after the wait. */
+	vm->state = VM_READY;
+
+	return true;
+}
+
+uint32_t pnp_vm_blocked_on(const struct pnp_vm *vm)
+{
+	if (vm == NULL || vm->state != VM_BLOCKED) {
+		return 0U;
+	}
+
+	return vm->events;
 }
 
 enum pnp_vm_fault pnp_vm_fault(const struct pnp_vm *vm)

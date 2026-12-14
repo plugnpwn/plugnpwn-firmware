@@ -8,9 +8,9 @@ SPDX-License-Identifier: Apache-2.0
 A library that runs one PnP Script image, the content of an `inject.bin` file. It is plain
 C: it includes no Zephyr header, allocates nothing and keeps no global state. It never
 waits and never reads a clock. The caller owns the image and the machine's state, gives the
-time to every step and carries out what the payload does through a table of functions. The
-interface is [`include/plugnpwn/vm.h`](../../include/plugnpwn/vm.h); `CONFIG_PNP_VM` builds
-the library.
+time to every step, delivers the events that a payload waits for and carries out what the
+payload does through a table of functions. The interface is
+[`include/plugnpwn/vm.h`](../../include/plugnpwn/vm.h); `CONFIG_PNP_VM` builds the library.
 
 ## State
 
@@ -25,12 +25,14 @@ The machine checks an image and frames every instruction of the format. It execu
 - the hold table: hold and release, the key and modifier commands, the keyboard reset
 - the attack mode statement, the LED commands, the on and off commands, exfiltration, stop
   and restart
+- the waits for an event: for the button, for activity of the drive and its end, and for
+  the lock keys, when the caller has a `wait` function in its port (R32 to R34)
 
 An instruction that the machine does not execute ends the payload with the fault
 `PNP_VM_FAULT_UNSUPPORTED`; the payload never runs on as if the instruction had no effect.
 Not built yet: the execution of the button handler, the draw of random values, and the
-instructions that need the device: the waits, the commands for the lock-key state, hiding
-and restoring the payload, saving and restoring the attack mode. Jitter is not built
+instructions that need the device: the commands for the lock-key state, hiding and
+restoring the payload, saving and restoring the attack mode. Jitter is not built
 either: while `$_JITTER_ENABLED` is not 0, the gap before every key press is to be a random
 time of at most `$_JITTER_MAX` milliseconds, in place of the fixed gap. The machine keeps
 the two variables and does not vary the gap yet.
@@ -67,6 +69,11 @@ void run(uint8_t *image, size_t size)
 			wait_until(pnp_vm_deadline(&vm));
 		}
 
+		if (status == PNP_VM_BLOCKED) {
+			/* The payload waits for an event: sleep until one comes. */
+			pnp_vm_event(&vm, next_event());
+		}
+
 		if (status == PNP_VM_RESTART && !pnp_vm_mode_first(&vm)) {
 			/* The payload is a keyboard again, as before its first step. */
 			present_keyboard();
@@ -75,20 +82,31 @@ void run(uint8_t *image, size_t size)
 }
 ```
 
-`now_ms()` and `wait_until()` stand for the caller's clock, and `present_keyboard()` for
-the way it presents the keyboard to the host. One step executes one instruction, or one
-half of a keystroke, and returns what the caller does next. A step before a deadline
-changes nothing, so the caller may step early when it has something else to do between two
-steps. A step after a deadline counts from its own time: the machine does not catch up. A
-wait counts from the time given to the step that starts it, also when a function of the
-port took time in that step.
+`now_ms()` and `wait_until()` stand for the caller's clock, `next_event()` for the events
+that it learns of, such as a press of the button, and `present_keyboard()` for the way it
+presents the keyboard to the host. One step executes one instruction, or one half of a
+keystroke, and returns what the caller does next. A step before a deadline changes nothing,
+so the caller may step early when it has something else to do between two steps. A step
+after a deadline counts from its own time: the machine does not catch up. A wait counts from
+the time given to the step that starts it, also when a function of the port took time in
+that step.
+
+A wait for an event has no deadline: a step changes nothing while the machine is blocked
+(`PNP_VM_BLOCKED`), and the wait ends only when `pnp_vm_event()` delivers an event that
+`pnp_vm_blocked_on()` names, or when `pnp_vm_init()` prepares the machine again. The
+caller delivers events from the thread that steps the machine, between two steps or from
+inside a function of the port. An event that no wait is waiting for is dropped, also one
+that a later wait would take.
 
 `port` is a `struct pnp_vm_port`: the functions that send a keyboard report, set the LED,
 take an exfiltrated value, carry out an attack mode statement, supply or learn the value of
-a reserved variable, and follow the execution for tests and diagnosis. Every member may be
-`NULL`: its effect then does not happen. Keystroke reflection (`$_EXFIL_MODE_ENABLED`) is
-the caller's as well: a write of the variable reaches it through `reserved_set`, and
-capturing the changes that the host makes to its lock keys is not the machine's work.
+a reserved variable, follow the execution for tests and diagnosis, and learn that a wait for
+an event began. Every member may be `NULL`: its effect then does not happen, with two
+exceptions that end the payload as unsupported: a wait for an event without `wait` (R32),
+and a read of a random value that nobody supplies (R28). Keystroke reflection
+(`$_EXFIL_MODE_ENABLED`) is the caller's as well: a write of the variable reaches it
+through `reserved_set`, and capturing the changes that the host makes to its lock keys is
+not the machine's work.
 
 The image is used in place and written to: the registers of a payload live in it.
 
@@ -164,6 +182,9 @@ that is missing here belongs to a part of the machine that is not built yet.
 | R29 | An attack mode statement that no compiler writes | A unit that is no part of it is passed over; a second id or string of one kind replaces the first; a string is cut at 32 characters: the characters beyond the cut are not read, so a random value among them does not end the payload, and the string still ends at its closing word | The statement must still frame |
 | R30 | A payload that never ends | The machine has no step limit; the caller stops it | A loop is a payload like any other |
 | R31 | The order of the keys and the modifiers | A report holds the held keys in the order in which they went down, without an empty place between two of them, then the key of the keystroke in progress. An instruction that presses a key together with modifiers that are not held yet sends two reports: the modifiers, then the key as well. The release of such a keystroke sends two: without the key, then without the modifiers that its press added, while those that were held before stay down. A release or an up instruction that names a key and modifiers sends two in the same way: without the key, then without the modifiers. A keystroke whose modifiers are all held already, or that has none, and a keystroke of modifiers alone send one report each way. Both reports of a pair come from one step | A host gives the order of the keys no meaning; with a fixed one a report can be compared as a whole. The reference documents an uppercase letter as four steps: the shift, the letter, the letter's release and the shift's release |
+| R32 | A wait for an event | The machine is blocked until the caller delivers an event that ends the wait (R33). Only an event delivered after the wait began counts: none is kept for a later wait, and a wait has no time-out. A wait presses nothing: it does not wait for the gap, and it leaves the gap, the hold table and the modifier flag as they are. Without the `wait` function of the port the payload ends as unsupported, and every key and modifier is let go | The machine reads no clock and no device, so the caller delivers the events, and a caller that delivers none must not get a payload that waits for ever |
+| R33 | Which events end which wait | `EA EA`: a press of the button. `EE EA`: a command of the host to the drive. `EF EA`: the drive becoming inactive. `01 EA`, `02 EA`, `03 EA`: Caps Lock going on, going off, either; `04 EA` to `06 EA` the same for Num Lock, `07 EA` to `09 EA` for Scroll Lock. On and off are changes: a lock key that is on already does not end a wait for on | The events are what the caller delivers; the machine does not read the lock variables for a wait |
+| R34 | A wait for an inactive drive while the drive is inactive | Over at once when the storage flag (`$_STORAGE_ACTIVE`) reads 0: `wait` is not called. The flag is read as a payload reads it, the caller's value first | The event tells of a change from active to inactive, which an inactive drive does not make |
 
 ## Testing
 

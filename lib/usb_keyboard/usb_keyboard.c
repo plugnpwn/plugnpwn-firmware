@@ -10,7 +10,7 @@
  * and presents the keyboard set through the device library. The callbacks of
  * the HID class run on the stack's thread, except iface_ready(false) in a
  * removal, which usbd_disable() calls on the caller's thread. They only store,
- * copy and give semaphores.
+ * copy, give semaphores and call the listener of output reports.
  */
 
 #include <errno.h>
@@ -110,6 +110,9 @@ static const struct device *const hid_dev = DEVICE_DT_GET_ONE(zephyr_hid_device)
 
 /* Guards the state below it, which the stack's thread and any caller share. */
 static struct k_spinlock keyboard_lock;
+/* The listener of output reports and its argument, set and read together. */
+static pnp_usb_keyboard_leds_cb_t leds_cb;
+static void *leds_user_data;
 /* The latest report that send() queued; GET_REPORT returns it. */
 static uint8_t last_report[PNP_USB_KEYBOARD_REPORT_SIZE];
 static bool iface_active;
@@ -209,6 +212,26 @@ static int keyboard_get_report(const struct device *dev, const uint8_t type, con
 	}
 }
 
+/* Stores the LED byte of an output report, then hands it to the listener. */
+static void leds_report(const uint8_t leds)
+{
+	pnp_usb_keyboard_leds_cb_t cb;
+	void *user_data;
+	k_spinlock_key_t key;
+
+	(void)atomic_set(&leds_byte, leds);
+
+	key = k_spin_lock(&keyboard_lock);
+	cb = leds_cb;
+	user_data = leds_user_data;
+	k_spin_unlock(&keyboard_lock, key);
+
+	/* Called outside the lock, so that the listener may call this library. */
+	if (cb != NULL) {
+		cb(leds, user_data);
+	}
+}
+
 static int keyboard_set_report(const struct device *dev, const uint8_t type, const uint8_t id,
 			       const uint16_t len, const uint8_t *const buf)
 {
@@ -224,7 +247,7 @@ static int keyboard_set_report(const struct device *dev, const uint8_t type, con
 	}
 
 	if (len > 0U) {
-		(void)atomic_set(&leds_byte, buf[0]);
+		leds_report(buf[0]);
 	}
 
 	return 0;
@@ -276,7 +299,7 @@ static void keyboard_output_report(const struct device *dev, const uint16_t len,
 	ARG_UNUSED(dev);
 
 	if (len > 0U) {
-		(void)atomic_set(&leds_byte, buf[0]);
+		leds_report(buf[0]);
 	}
 }
 
@@ -531,4 +554,14 @@ int pnp_usb_keyboard_wait_sent(k_timeout_t timeout)
 uint8_t pnp_usb_keyboard_leds(void)
 {
 	return (uint8_t)atomic_get(&leds_byte);
+}
+
+void pnp_usb_keyboard_leds_listener(pnp_usb_keyboard_leds_cb_t cb, void *user_data)
+{
+	k_spinlock_key_t key;
+
+	key = k_spin_lock(&keyboard_lock);
+	leds_cb = cb;
+	leds_user_data = user_data;
+	k_spin_unlock(&keyboard_lock, key);
 }

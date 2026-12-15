@@ -14,7 +14,9 @@
  *
  * Each case presents the keyboard and removes it again. The cases run in the
  * order of their names, and the first ones rely on it: until case 3 no report
- * was ever sent, and until case 6 the host never set the LEDs.
+ * was ever sent, and until case 6 the host never set the LEDs. The listener of
+ * output reports that the set-up sets before pnp_usb_keyboard_init() stays
+ * until case 11 checks it and removes it.
  */
 
 #include <errno.h>
@@ -512,6 +514,112 @@ static void keyboard_down(void)
 	test_udev.addr = 0U;
 }
 
+/* One output report of @p len bytes through a SET_REPORT with report ID 0. */
+static void host_set_report_leds(uint8_t *const data, const uint16_t len)
+{
+	zassert_ok(host_class_request(REQTYPE_CLASS_IFACE_OUT, USB_HID_SET_REPORT,
+				      (uint16_t)(HID_REPORT_TYPE_OUTPUT << 8), data, len, NULL),
+		   "SET_REPORT of %u bytes failed", len);
+}
+
+/* One transfer of @p len bytes through the interrupt OUT endpoint; 0 is a zero-length packet. */
+static void host_send_output(const uint8_t *const data, const size_t len)
+{
+	/* A buffer of one byte at least, which a zero-length packet leaves empty. */
+	host_alloc(EP_OUT, MAX(len, 1U));
+	if (len > 0U) {
+		net_buf_add_mem(req.buf, data, len);
+	}
+
+	host_enqueue();
+	zassert_ok(host_finish(), "the interrupt OUT transfer failed");
+	zassert_ok(host_free());
+}
+
+/*
+ * Reads the LED byte back with a GET_REPORT of the output report. The stack's
+ * thread handles the host's finished transfers in the order in which they
+ * finished, so when this returns, every output report sent before it has been
+ * handled and its listener called.
+ */
+static uint8_t host_get_leds(void)
+{
+	uint8_t byte = 0U;
+	size_t len;
+
+	zassert_ok(host_class_request(REQTYPE_CLASS_IFACE_IN, USB_HID_GET_REPORT,
+				      (uint16_t)(HID_REPORT_TYPE_OUTPUT << 8), &byte, 1U, &len));
+	zassert_equal(len, 1U, "output report of %zu bytes", len);
+
+	return byte;
+}
+
+/* The most calls whose details a record keeps. */
+#define LEDS_RECORD_MAX 8U
+
+/* What a listener of output reports received, call by call. */
+struct leds_record {
+	/* Every call counts; the arrays keep the first LEDS_RECORD_MAX. */
+	atomic_t calls;
+	/* The byte that the call received. */
+	uint8_t leds[LEDS_RECORD_MAX];
+	/* What pnp_usb_keyboard_leds() returned during the call. */
+	uint8_t stored[LEDS_RECORD_MAX];
+	/* What pnp_usb_keyboard_ready() returned during the call. */
+	bool ready[LEDS_RECORD_MAX];
+};
+
+/* The record of the listener that the set-up sets, and two of the cases' listeners. */
+static struct leds_record record_early;
+static struct leds_record record_a;
+static struct leds_record record_b;
+
+/*
+ * The listener, on the stack's thread: it only records. pnp_usb_keyboard_ready()
+ * takes the library's lock, so with the spinlock validation of the image a call
+ * made under that lock would fail an assertion.
+ */
+static void leds_listener(const uint8_t leds, void *const user_data)
+{
+	struct leds_record *const rec = user_data;
+	const atomic_val_t n = atomic_get(&rec->calls);
+
+	if (n < (atomic_val_t)LEDS_RECORD_MAX) {
+		rec->leds[n] = leds;
+		rec->stored[n] = pnp_usb_keyboard_leds();
+		rec->ready[n] = pnp_usb_keyboard_ready(NULL);
+	}
+
+	(void)atomic_inc(&rec->calls);
+}
+
+static void leds_record_reset(struct leds_record *const rec)
+{
+	(void)atomic_clear(&rec->calls);
+	memset(rec->leds, 0, sizeof(rec->leds));
+	memset(rec->stored, 0, sizeof(rec->stored));
+	memset(rec->ready, 0, sizeof(rec->ready));
+}
+
+/*
+ * Checks that @p rec received the @p n bytes of @p expected, in this order,
+ * each one after it was stored, with the keyboard ready.
+ */
+static void leds_record_check(struct leds_record *const rec, const uint8_t *const expected,
+			      const size_t n)
+{
+	const atomic_val_t calls = atomic_get(&rec->calls);
+
+	zassert_equal(calls, (atomic_val_t)n, "%ld calls, not %zu", (long)calls, n);
+	for (size_t i = 0U; i < n; i++) {
+		zassert_equal(rec->leds[i], expected[i], "call %zu received 0x%02x, not 0x%02x", i,
+			      rec->leds[i], expected[i]);
+		zassert_equal(rec->stored[i], expected[i],
+			      "call %zu came before the byte was stored", i);
+		zassert_true(rec->ready[i], "call %zu: the keyboard was not ready", i);
+	}
+}
+
 ZTEST(usb_keyboard, test_01_identity)
 {
 	const uint16_t too_long[PNP_USB_KEYBOARD_STR_MAX + 1U] = {'x'};
@@ -996,6 +1104,120 @@ ZTEST(usb_keyboard, test_10_reset_with_report_queued)
 	keyboard_down();
 }
 
+ZTEST(usb_keyboard, test_11_leds_listener)
+{
+	static const uint8_t early[] = {0x01U};
+	/*
+	 * Both paths in the order of arrival. Equal reports in a row are a call
+	 * each, and of a report longer than the LED byte the first byte counts.
+	 */
+	static const uint8_t expected[] = {0x04U, 0x04U, 0x04U, 0x08U, 0x08U, 0x10U, 0x03U};
+	uint8_t longer[2] = {0x10U, 0xFFU};
+	uint8_t byte;
+
+	keyboard_up(&identity_a);
+
+	/* The listener that the set-up set before pnp_usb_keyboard_init() is called. */
+	leds_record_reset(&record_early);
+	host_send_leds(0x01U);
+	zassert_equal(host_get_leds(), 0x01U);
+	leds_record_check(&record_early, early, ARRAY_SIZE(early));
+
+	/* With no listener the byte is stored all the same. */
+	pnp_usb_keyboard_leds_listener(NULL, NULL);
+	host_send_leds(0x02U);
+	zassert_equal(host_get_leds(), 0x02U);
+	zassert_equal(pnp_usb_keyboard_leds(), 0x02U);
+	leds_record_check(&record_early, early, ARRAY_SIZE(early));
+
+	leds_record_reset(&record_a);
+	pnp_usb_keyboard_leds_listener(leds_listener, &record_a);
+	host_send_leds(0x04U);
+	byte = 0x04U;
+	host_set_report_leds(&byte, 1U);
+	byte = 0x04U;
+	host_set_report_leds(&byte, 1U);
+	host_send_leds(0x08U);
+	host_send_leds(0x08U);
+	host_set_report_leds(longer, sizeof(longer));
+	longer[0] = 0x03U;
+	host_send_output(longer, sizeof(longer));
+	zassert_equal(host_get_leds(), 0x03U);
+	leds_record_check(&record_a, expected, ARRAY_SIZE(expected));
+
+	pnp_usb_keyboard_leds_listener(NULL, NULL);
+	keyboard_down();
+}
+
+ZTEST(usb_keyboard, test_12_leds_listener_changes)
+{
+	static const uint8_t to_a[] = {0x01U};
+	static const uint8_t to_b[] = {0x02U, 0x04U};
+	uint8_t byte;
+
+	keyboard_up(&identity_a);
+	leds_record_reset(&record_a);
+	leds_record_reset(&record_b);
+
+	pnp_usb_keyboard_leds_listener(leds_listener, &record_a);
+	host_send_leds(0x01U);
+	zassert_equal(host_get_leds(), 0x01U);
+
+	/* Replaced, with another argument: the next reports go to the new listener only. */
+	pnp_usb_keyboard_leds_listener(leds_listener, &record_b);
+	host_send_leds(0x02U);
+	byte = 0x04U;
+	host_set_report_leds(&byte, 1U);
+	zassert_equal(host_get_leds(), 0x04U);
+	leds_record_check(&record_a, to_a, ARRAY_SIZE(to_a));
+	leds_record_check(&record_b, to_b, ARRAY_SIZE(to_b));
+
+	/* Removed: no call through either path, and the byte is still stored. */
+	pnp_usb_keyboard_leds_listener(NULL, NULL);
+	host_send_leds(0x08U);
+	byte = 0x10U;
+	host_set_report_leds(&byte, 1U);
+	zassert_equal(host_get_leds(), 0x10U);
+	zassert_equal(pnp_usb_keyboard_leds(), 0x10U);
+	leds_record_check(&record_a, to_a, ARRAY_SIZE(to_a));
+	leds_record_check(&record_b, to_b, ARRAY_SIZE(to_b));
+
+	keyboard_down();
+}
+
+ZTEST(usb_keyboard, test_13_leds_without_data)
+{
+	static const uint8_t after[] = {0x07U};
+
+	keyboard_up(&identity_a);
+	host_send_leds(0x06U);
+	zassert_equal(host_get_leds(), 0x06U);
+	leds_record_reset(&record_a);
+	pnp_usb_keyboard_leds_listener(leds_listener, &record_a);
+
+	/* The class refuses a SET_REPORT without data before it reaches the library. */
+	zassert_equal(host_class_request(REQTYPE_CLASS_IFACE_OUT, USB_HID_SET_REPORT,
+					 (uint16_t)(HID_REPORT_TYPE_OUTPUT << 8), NULL, 0U, NULL),
+		      -EPIPE, "SET_REPORT without data did not stall");
+
+	/* A zero-length packet on the OUT endpoint reaches it as a report of no byte. */
+	host_send_output(NULL, 0U);
+
+	/* Neither is a call, and the byte stays. */
+	zassert_equal(host_get_leds(), 0x06U);
+	zassert_equal(pnp_usb_keyboard_leds(), 0x06U);
+	zassert_equal(atomic_get(&record_a.calls), 0, "%ld calls",
+		      (long)atomic_get(&record_a.calls));
+
+	/* The OUT endpoint was armed again: the next report is a call. */
+	host_send_leds(0x07U);
+	zassert_equal(host_get_leds(), 0x07U);
+	leds_record_check(&record_a, after, ARRAY_SIZE(after));
+
+	pnp_usb_keyboard_leds_listener(NULL, NULL);
+	keyboard_down();
+}
+
 /* The host controller is on before any connect: before uhc_init() it drops the connect event. */
 static void *usb_keyboard_setup(void)
 {
@@ -1005,6 +1227,9 @@ static void *usb_keyboard_setup(void)
 	/* Before init() has completed, present() refuses first, ahead of checking the identity. */
 	zassert_equal(pnp_usb_keyboard_present(NULL), -EPERM);
 	zassert_equal(pnp_usb_keyboard_present(&identity_a), -EPERM);
+
+	/* The listener may be set before init(); case 11 shows that it is called. */
+	pnp_usb_keyboard_leds_listener(leds_listener, &record_early);
 
 	zassert_ok(pnp_usb_keyboard_init());
 

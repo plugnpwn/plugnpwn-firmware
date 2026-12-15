@@ -26,11 +26,15 @@
  * strings are set each time the keyboard is presented to the host. The
  * keyboard can be removed and presented again, with the same identity or
  * another; each presentation starts the device stack afresh. It sends 8-byte
- * reports, one at a time, and keeps the LED byte that the host sets.
+ * reports, one at a time, keeps the LED byte that the host sets and hands each
+ * output report to a listener.
  *
  * Every function but pnp_usb_keyboard_is_presented(), pnp_usb_keyboard_ready(),
  * pnp_usb_keyboard_suspended() and pnp_usb_keyboard_leds() is called from one
  * thread at a time. Those four may be called from any thread.
+ * pnp_usb_keyboard_leds_listener() too is called from one thread at a time, at
+ * any time, before or after pnp_usb_keyboard_init(). The listener that it sets
+ * runs in the device stack's thread, must not block, and may call those four.
  * pnp_usb_keyboard_init(), pnp_usb_keyboard_present() and
  * pnp_usb_keyboard_remove() are never called at the same time as
  * pnp_usb_device_init(), pnp_usb_device_present() or pnp_usb_device_remove().
@@ -259,6 +263,38 @@ int pnp_usb_keyboard_wait_sent(k_timeout_t timeout);
  *         bit 4 Kana.
  */
 uint8_t pnp_usb_keyboard_leds(void);
+
+/**
+ * @brief A listener of the host's output reports.
+ *
+ * Runs in the device stack's thread and must not block. Of this library it may
+ * call only the four functions that any thread may call.
+ *
+ * @param leds The report's first byte, which pnp_usb_keyboard_leds() already
+ *        returns.
+ * @param user_data The argument that was set with the listener.
+ */
+typedef void (*pnp_usb_keyboard_leds_cb_t)(uint8_t leds, void *user_data);
+
+/**
+ * @brief Set the one listener of output reports; NULL removes it.
+ *
+ * The listener is called for every output report of at least one byte that the
+ * host sends, through a SET_REPORT of the output report with report ID 0 or
+ * through the interrupt OUT endpoint, in the order in which the reports arrive,
+ * each time after the report's first byte is stored. Two equal reports are two
+ * calls; a report of no byte is none. A report that the stack handles after
+ * this function has returned goes to the new listener, and to none after NULL.
+ *
+ * The listener and its argument are stored and read together under the
+ * library's lock, and the listener is called outside the lock. The function may
+ * be called at any time, before or after pnp_usb_keyboard_init().
+ *
+ * @param cb The listener, or NULL for none. It runs in the device stack's
+ *        thread and must not block.
+ * @param user_data Passed to @p cb with each report.
+ */
+void pnp_usb_keyboard_leds_listener(pnp_usb_keyboard_leds_cb_t cb, void *user_data);
 
 /** @} */
 

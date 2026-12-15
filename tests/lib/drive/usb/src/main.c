@@ -12,7 +12,8 @@
  * Bulk-Only Transport of the device library's tests, and the cases lend and
  * withdraw the drive between the commands and during one, and remove and
  * present the set. The keyboard function forms the set without the drive and
- * the set of both.
+ * the set of both. The last case checks that the device library counts the
+ * host's commands and not the device's own calls of the card.
  *
  * The test thread runs cooperatively at the priority of the class's thread, so
  * the class runs only while a case waits, for a transfer of the host, a
@@ -34,6 +35,7 @@
 #include <zephyr/usb/usb_ch9.h>
 #include <zephyr/ztest.h>
 
+#include <plugnpwn/card.h>
 #include <plugnpwn/drive.h>
 #include <plugnpwn/usb_device.h>
 #include <plugnpwn/usb_keyboard.h>
@@ -917,6 +919,67 @@ ZTEST(drive_usb, test_10_host_ejects)
 	zassert_mem_equal(host_data, &disk_image[CMD_OFFSET], CMD_LEN);
 
 	zassert_ok(pnp_drive_withdraw());
+	set_down();
+}
+
+ZTEST(drive_usb, test_11_storage_counts_only_the_host)
+{
+	struct pnp_usb_device_storage_stats before;
+	struct pnp_usb_device_storage_stats after;
+	int err_deinit;
+	int err_write;
+	int err_init;
+	int err_read;
+
+	disk_fill(0x3CU);
+	lend();
+	set_up();
+
+	/* The host's READ (10) and WRITE (10) reach the card through the class, and count. */
+	pnp_usb_device_storage_stats(&before);
+	read_sectors();
+	write_sectors();
+	pnp_usb_device_storage_stats(&after);
+	zassert_equal(after.commands - before.commands, 2U, "%u command blocks",
+		      (unsigned int)(after.commands - before.commands));
+	zassert_equal(after.read_writes - before.read_writes, 2U, "%u reads and writes",
+		      (unsigned int)(after.read_writes - before.read_writes));
+
+	/*
+	 * The device's own calls reach the card, through the front disk while it
+	 * is lent and with the card's token once the drive is withdrawn, but not
+	 * through the class: none of them counts. The sector goes through
+	 * host_data, as the test's stack is small.
+	 */
+	before = after;
+	reset_counts();
+	zassert_ok(disk_access_read(CONFIG_PNP_DRIVE_NAME, host_data, CMD_LBA, 1U));
+	zassert_ok(disk_access_write(CONFIG_PNP_DRIVE_NAME, host_data, CMD_LBA, 1U));
+	zassert_ok(pnp_drive_withdraw());
+	zassert_ok(pnp_card_take(K_NO_WAIT), "the card's token is held after the withdraw");
+	err_init = disk_access_init(CARD_DISK);
+	err_read = disk_access_read(CARD_DISK, host_data, CMD_LBA, 1U);
+	err_write = disk_access_write(CARD_DISK, host_data, CMD_LBA, 1U);
+	err_deinit = disk_access_ioctl(CARD_DISK, DISK_IOCTL_CTRL_DEINIT, NULL);
+	pnp_card_give();
+	zassert_ok(err_init, "the card did not initialise: %d", err_init);
+	zassert_ok(err_read, "the card's read failed: %d", err_read);
+	zassert_ok(err_write, "the card's write failed: %d", err_write);
+	zassert_ok(err_deinit, "the card's reference did not end: %d", err_deinit);
+	zassert_equal(calls(OP_READ), 2U, "%u reads of the card", calls(OP_READ));
+	zassert_equal(calls(OP_WRITE), 2U, "%u writes of the card", calls(OP_WRITE));
+	pnp_usb_device_storage_stats(&after);
+	zassert_equal(after.commands, before.commands, "the device's calls counted");
+	zassert_equal(after.read_writes, before.read_writes, "the device's calls counted");
+	zassert_equal(after.last_ms, before.last_ms, "the device's calls moved the uptime");
+
+	/* Withdrawn, the host's TEST UNIT READY still counts, as a command without data. */
+	zassert_equal(test_unit_ready(), BOT_STATUS_FAILED, "ready while withdrawn");
+	pnp_usb_device_storage_stats(&after);
+	zassert_equal(after.commands - before.commands, 1U, "%u command blocks",
+		      (unsigned int)(after.commands - before.commands));
+	zassert_equal(after.read_writes, before.read_writes, "a read or write counted");
+
 	set_down();
 }
 

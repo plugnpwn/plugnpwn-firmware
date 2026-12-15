@@ -49,6 +49,7 @@ FULL = {
     "restarts": 2,
     "events": ["7 caps_on", "9 button", "9 handler"],
     "lock_save": True,
+    "draws": [3, 0],
     "expect": {
         "end": "restart none",
         "time": 5,
@@ -65,6 +66,7 @@ FULL = {
         "waits": ["5 button+num_off"],
         "handlers": [True, False],
         "lock_saves": 1,
+        "bounds": [10, 26],
     },
 }
 
@@ -127,6 +129,7 @@ class ParseTest(unittest.TestCase):
                     fault="none",
                     events=((7, "caps_on"), (9, "button"), (9, "handler")),
                     lock_save=True,
+                    draws=(3, 0),
                     time=5,
                     delay_ms=0,
                     strokes=(0x0204,),
@@ -144,6 +147,7 @@ class ParseTest(unittest.TestCase):
                     waits=((5, ("button", "num_off")),),
                     handlers=(True, False),
                     lock_saves=1,
+                    bounds=(10, 26),
                 )
             ],
         )
@@ -292,6 +296,22 @@ class ParseTest(unittest.TestCase):
         (parsed,) = parse(case(lock_save=True))
         self.assertIsNone(parsed.lock_saves)
 
+    def test_draws(self) -> None:
+        (parsed,) = parse(case(draws=[0, 7, 2**32 - 1, 7]))
+        self.assertEqual(parsed.draws, (0, 7, 2**32 - 1, 7))
+        # The member gives the port its random member, also without a number.
+        with_none, without = parse(case(name="group/none", draws=[]), case())
+        self.assertEqual(with_none.draws, ())
+        self.assertIsNone(without.draws)
+
+    def test_bounds(self) -> None:
+        (parsed,) = parse(expecting(bounds=[1, 10, 65536, 10]))
+        self.assertEqual(parsed.bounds, (1, 10, 65536, 10))
+        (parsed,) = parse(expecting(bounds=[]))
+        self.assertEqual(parsed.bounds, ())
+        (parsed,) = parse(case(draws=[1]))
+        self.assertIsNone(parsed.bounds)
+
 
 class MalformedTest(unittest.TestCase):
     """A vector file that is not well formed is refused, and the message says where."""
@@ -347,6 +367,8 @@ class MalformedTest(unittest.TestCase):
             (case(handlers=[]), "case: unknown member 'handlers'"),
             (expecting(lock_save=True), "expect: unknown member 'lock_save'"),
             (case(lock_saves=1), "case: unknown member 'lock_saves'"),
+            (expecting(draws=[]), "expect: unknown member 'draws'"),
+            (case(bounds=[]), "case: unknown member 'bounds'"),
             (case(inputs=[]), "inputs: not an object"),
         ):
             with self.subTest(document=document):
@@ -506,6 +528,12 @@ class MalformedTest(unittest.TestCase):
                 self.assertIn(
                     f"lock_saves: {value} is not written as an integer", self.refused(text)
                 )
+            with self.subTest(number=number, member="draws"):
+                text = vector_file(case(draws=[7])).replace("[7]", f"[{number}]")
+                self.assertIn(f"draws: {value} is not written as an integer", self.refused(text))
+            with self.subTest(number=number, member="bounds"):
+                text = vector_file(expecting(bounds=[7])).replace("[7]", f"[{number}]")
+                self.assertIn(f"bounds: {value} is not written as an integer", self.refused(text))
 
     def test_ends(self) -> None:
         for end in ("done", "done none now", "finished none", "done broken", "none done", "", 5):
@@ -625,7 +653,7 @@ class MalformedTest(unittest.TestCase):
         )
 
     def test_lists(self) -> None:
-        for member in ("reports", "writes", "leds", "attackmodes", "waits", "handlers"):
+        for member in ("reports", "writes", "leds", "attackmodes", "waits", "handlers", "bounds"):
             for value in ("1", 1):
                 with self.subTest(member=member, value=value):
                     self.assertEqual(
@@ -637,6 +665,12 @@ class MalformedTest(unittest.TestCase):
                 self.assertEqual(
                     self.refused(vector_file(case(events=value))),
                     "file.json: group/case: events: not a list",
+                )
+        for value in ("1", 1, {"0": 1}, None):
+            with self.subTest(member="draws", value=value):
+                self.assertEqual(
+                    self.refused(vector_file(case(draws=value))),
+                    "file.json: group/case: draws: not a list",
                 )
 
     def test_events(self) -> None:
@@ -761,6 +795,26 @@ class MalformedTest(unittest.TestCase):
                     self.refused(vector_file(expecting(lock_saves=count))),
                     f"file.json: group/case: lock_saves: {count!r} "
                     f"is not a whole number from 0 to {2**32 - 1}",
+                )
+
+    def test_draws(self) -> None:
+        # A number of the 32 bits that random returns; the run checks it against its bound.
+        for number in (-1, 2**32, True, "1", None, [1]):
+            with self.subTest(number=number):
+                self.assertEqual(
+                    self.refused(vector_file(case(draws=[1, number]))),
+                    f"file.json: group/case: draws: {number!r} "
+                    f"is not a whole number from 0 to {2**32 - 1}",
+                )
+
+    def test_bounds(self) -> None:
+        # A bound that the machine can ask for: from 1 to 65536.
+        for bound in (0, -1, 65537, True, "10", None, [10]):
+            with self.subTest(bound=bound):
+                self.assertEqual(
+                    self.refused(vector_file(expecting(bounds=[10, bound]))),
+                    f"file.json: group/case: bounds: {bound!r} "
+                    "is not a whole number from 1 to 65536",
                 )
 
     def test_inputs(self) -> None:
@@ -888,6 +942,8 @@ class GenerateTest(ScratchTestCase):
             "static const struct vm_check_wait waits_1[] = {\n"
             "\t{5LL, (1U << PNP_VM_EVENT_BUTTON) | (1U << PNP_VM_EVENT_NUM_OFF)},\n};",
             "static const bool handlers_1[] = {\n\ttrue, false,\n};",
+            "static const uint32_t draws_1[] = {\n\t3U, 0U,\n};",
+            "static const uint32_t bounds_1[] = {\n\t10U, 26U,\n};",
         ):
             with self.subTest(text=text):
                 self.assertIn(text, source)
@@ -903,6 +959,9 @@ class GenerateTest(ScratchTestCase):
             ".events = events_1,",
             ".event_count = 3U,",
             ".port_lock_save = true,",
+            ".port_random = true,",
+            ".draws = draws_1,",
+            ".draw_count = 2U,",
             ".end = VM_CHECK_RESTART,",
             ".fault = PNP_VM_FAULT_NONE,",
             ".time = 5LL,",
@@ -930,17 +989,21 @@ class GenerateTest(ScratchTestCase):
             ".handlers = handlers_1,",
             ".handler_count = 2U,",
             ".lock_saves = 1U,",
+            ".bounds = bounds_1,",
+            ".bound_count = 2U,",
             ".checks = VM_CHECK_TIME | VM_CHECK_DELAY | VM_CHECK_STROKES | VM_CHECK_REPORTS | "
             "VM_CHECK_REGISTERS | VM_CHECK_BOUNDARIES | VM_CHECK_RESERVED | VM_CHECK_WRITES | "
             "VM_CHECK_LEDS | VM_CHECK_EXFIL | VM_CHECK_ATTACKMODES | VM_CHECK_WAITS | "
-            "VM_CHECK_HANDLERS | VM_CHECK_LOCK_SAVES,",
+            "VM_CHECK_HANDLERS | VM_CHECK_LOCK_SAVES | VM_CHECK_BOUNDS,",
         ):
             with self.subTest(member=member):
                 self.assertIn(f"\t\t{member}\n", source)
         self.assertIn("const size_t vm_check_case_count = 2U;", source)
-        # The smallest case has no events and no lock_save: its port has neither member.
+        # The smallest case has no events, no lock_save and no draws: its port has none of
+        # these members.
         self.assertEqual(source.count(".port_wait = true,"), 1)
         self.assertEqual(source.count(".port_lock_save = true,"), 1)
+        self.assertEqual(source.count(".port_random = true,"), 1)
 
     def test_events_without_an_item(self) -> None:
         source = vm_vectors.generate(parse(case(events=[])))
@@ -980,6 +1043,30 @@ class GenerateTest(ScratchTestCase):
         self.assertIn("\t\t.checks = VM_CHECK_LOCK_SAVES,\n", source)
         source = vm_vectors.generate(parse(expecting(lock_saves=2**32 - 1)))
         self.assertIn(f"\t\t.lock_saves = {2**32 - 1}U,\n", source)
+
+    def test_draws(self) -> None:
+        # The member gives the port random, also without a number; draws are no expectation.
+        source = vm_vectors.generate(parse(case(draws=[])))
+        self.assertIn("\t\t.port_random = true,\n", source)
+        self.assertIn("\t\t.draw_count = 0U,\n", source)
+        self.assertNotIn("draws_0", source)
+        self.assertIn("\t\t.checks = 0U,\n", source)
+        source = vm_vectors.generate(parse(case(draws=[0, 2**32 - 1])))
+        self.assertIn(f"static const uint32_t draws_0[] = {{\n\t0U, {2**32 - 1}U,\n}};", source)
+        source = vm_vectors.generate(parse(case()))
+        self.assertNotIn("port_random", source)
+        self.assertNotIn(".draw", source)
+
+    def test_bounds(self) -> None:
+        # The bounds are an expectation of their own, also when no call is expected, and they
+        # do not give the port random.
+        source = vm_vectors.generate(parse(expecting(bounds=[])))
+        self.assertIn("\t\t.bound_count = 0U,\n", source)
+        self.assertNotIn("bounds_0", source)
+        self.assertIn("\t\t.checks = VM_CHECK_BOUNDS,\n", source)
+        self.assertNotIn("port_random", source)
+        source = vm_vectors.generate(parse(expecting(bounds=[1, 65536])))
+        self.assertIn("static const uint32_t bounds_0[] = {\n\t1U, 65536U,\n};", source)
 
     def test_an_expectation_that_is_empty_is_compared(self) -> None:
         source = vm_vectors.generate(parse(expecting(strokes=[], writes=[])))
@@ -1167,18 +1254,26 @@ def wrong(
     *,
     events: list[str] | None = None,
     lock_save: bool = False,
+    draws: list[int] | None = None,
     **expect: Any,
 ) -> dict[str, Any]:
     """A case that expects a clean end, with expectations added or changed.
 
-    The case has the members events and lock_save when they are given.
+    The case has the members events, lock_save and draws when they are given.
     """
     document = {"name": f"wrong/{name}", "image": image, "expect": {"end": "done none", **expect}}
     if events is not None:
         document["events"] = events
     if lock_save:
         document["lock_save"] = True
+    if draws is not None:
+        document["draws"] = draws
     return document
+
+
+# A random integer to a register, between the bounds that it starts with: a call of random
+# with the bound 10.
+INTEGER = "e8e8 0000 e8e8 e801 0001 a842 0000"
 
 
 # Vectors that are wrong, each with the difference that the comparison must find. A
@@ -1453,6 +1548,31 @@ WRONG = (
     ),
     (
         wrong("lock-save-member", "eaeb", lock_save=True, end="done unsupported"),
+        "ended as done with fault none, expected done with fault unsupported",
+    ),
+    # The draws of random values and of gaps, with the port's member random and without it.
+    (wrong("draw-beyond-the-bound", INTEGER, draws=[10]), "draw 0: 10, not below the bound 10"),
+    (wrong("draw-missing", INTEGER, draws=[]), "draw 0: no number left for the bound 10"),
+    (
+        wrong("draw-after-the-last", INTEGER + " e801 0001 a842 0000", draws=[9]),
+        "draw 1: no number left for the bound 10",
+    ),
+    (wrong("bound-other", INTEGER, draws=[0], bounds=[11]), "draw 0: bound 10, expected 11"),
+    (wrong("bound-unexpected", INTEGER, draws=[0], bounds=[]), "draw 0: bound 10, none expected"),
+    (
+        wrong("bound-of-a-gap", "e801 a242 6842 0000 0400 0500", draws=[0, 0], bounds=[20, 20]),
+        "draw 0: bound 21, expected 20",
+    ),
+    (
+        wrong("random-calls-fewer", INTEGER, draws=[0, 0], bounds=[10, 10]),
+        "1 calls of random, expected 2",
+    ),
+    (
+        wrong("draw-without-member", INTEGER, bounds=[]),
+        "ended as done with fault unsupported, expected done with fault none",
+    ),
+    (
+        wrong("draw-member", INTEGER, draws=[0], end="done unsupported"),
         "ended as done with fault none, expected done with fault unsupported",
     ),
 )

@@ -34,6 +34,7 @@
 #define VM_CHECK_WAITS       (1U << 11)
 #define VM_CHECK_HANDLERS    (1U << 12)
 #define VM_CHECK_LOCK_SAVES  (1U << 13)
+#define VM_CHECK_BOUNDS      (1U << 14)
 
 /* How a run ends. */
 enum vm_check_end {
@@ -95,6 +96,11 @@ struct vm_check_case {
 	/* The events that the caller delivers, and its requests, in the order of their times. */
 	const struct vm_check_event *events;
 	uint32_t event_count;
+	/* The port has the random member: the case has draws, if only an empty list. */
+	bool port_random;
+	/* The numbers that the port's random member gives, one for each call, in order. */
+	const uint32_t *draws;
+	uint32_t draw_count;
 	/* Which of the expectations below the case has. */
 	uint16_t checks;
 	/* How the run ends: an enum vm_check_end and an enum pnp_vm_fault. */
@@ -142,6 +148,9 @@ struct vm_check_case {
 	uint32_t handler_count;
 	/* The number of calls of the port's lock_save member. */
 	uint32_t lock_saves;
+	/* The bounds that the calls of the port's random member ask for, in order. */
+	const uint32_t *bounds;
+	uint32_t bound_count;
 };
 
 /* The cases, and a buffer of the size of their largest image for the image of a run. */

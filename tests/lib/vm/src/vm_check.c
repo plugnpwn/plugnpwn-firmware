@@ -79,6 +79,7 @@ struct vm_check {
 	uint32_t waits;
 	uint32_t handlers;
 	uint32_t lock_saves;
+	uint32_t draws;
 };
 
 /* Keeps the first difference of a run: it is the one worth reading. */
@@ -487,6 +488,48 @@ static void vm_check_port_lock_save(void *ctx)
 	check->lock_saves++;
 }
 
+/* The bounds that the port's contract allows. */
+#define VM_CHECK_BOUND_MAX 65536U
+
+/*
+ * Gives the case's next number. A number that the case lacks, or one that is
+ * not below the bound, fails the case: a vector gives the numbers that its
+ * expectations were worked out from, so the machine must ask for exactly them.
+ */
+static uint32_t vm_check_port_random(void *ctx, uint32_t bound)
+{
+	struct vm_check *check = ctx;
+	const struct vm_check_case *c = check->c;
+	uint32_t n = check->draws++;
+
+	if (bound == 0U || bound > VM_CHECK_BOUND_MAX) {
+		vm_check_fail(check, "draw %u: bound %u, which is not from 1 to %u",
+			      (unsigned int)n, (unsigned int)bound, VM_CHECK_BOUND_MAX);
+	} else if ((c->checks & VM_CHECK_BOUNDS) != 0U) {
+		if (n >= c->bound_count) {
+			vm_check_fail(check, "draw %u: bound %u, none expected", (unsigned int)n,
+				      (unsigned int)bound);
+		} else if (c->bounds[n] != bound) {
+			vm_check_fail(check, "draw %u: bound %u, expected %u", (unsigned int)n,
+				      (unsigned int)bound, (unsigned int)c->bounds[n]);
+		}
+	}
+
+	if (n >= c->draw_count) {
+		vm_check_fail(check, "draw %u: no number left for the bound %u", (unsigned int)n,
+			      (unsigned int)bound);
+		return 0U;
+	}
+
+	if (c->draws[n] >= bound) {
+		vm_check_fail(check, "draw %u: %u, not below the bound %u", (unsigned int)n,
+			      (unsigned int)c->draws[n], (unsigned int)bound);
+		return 0U;
+	}
+
+	return c->draws[n];
+}
+
 /* The members of the port that every case has; vm_check_run() adds those of the case. */
 static const struct pnp_vm_port vm_check_port = {
 	.report = vm_check_port_report,
@@ -673,6 +716,7 @@ static void vm_check_end(struct vm_check *check, const struct pnp_vm *vm, uint8_
 		       c->handler_count);
 	vm_check_count(check, VM_CHECK_LOCK_SAVES, "calls of lock_save", check->lock_saves,
 		       c->lock_saves);
+	vm_check_count(check, VM_CHECK_BOUNDS, "calls of random", check->draws, c->bound_count);
 
 	if (end == VM_CHECK_REFUSED) {
 		return;
@@ -865,6 +909,11 @@ bool vm_check_run(const struct vm_check_case *c, char message[VM_CHECK_MESSAGE_S
 
 	if (c->port_lock_save) {
 		port.lock_save = vm_check_port_lock_save;
+	}
+
+	/* A case with draws, if only an empty list, gives the port random. */
+	if (c->port_random) {
+		port.random = vm_check_port_random;
 	}
 
 	if (pnp_vm_init(vm, &port, &check, image, c->size) != 0) {

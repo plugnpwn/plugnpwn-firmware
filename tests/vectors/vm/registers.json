@@ -1,5 +1,5 @@
 {
- "about": "Registers, operand slots, assignments with their operators, the delay and the keystroke of a variable, the store of the reserved variables, and the random values, which only the caller supplies.",
+ "about": "Registers, operand slots, assignments with their operators, the delay and the keystroke of a variable, the store of the reserved variables, and the random values that the caller supplies or that nobody draws.",
  "cases": [
   {
    "name": "compute/copy",

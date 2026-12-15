@@ -2772,6 +2772,230 @@ static bool vm_check_lock_reads(char message[VM_CHECK_MESSAGE_SIZE])
 		       "the strokes of a restore are not traced with the unit of the restore");
 }
 
+/* The bounds of the random integer, whose values the machine keeps. */
+#define VM_CHECK_ID_RANDOM_MIN 0x42F0U
+#define VM_CHECK_ID_RANDOM_MAX 0x42F1U
+
+/* The most calls of random whose bounds the port below keeps. */
+#define VM_CHECK_DRAWS 4U
+
+/* What the port below saw of the draws, and of the reads of reserved variables. */
+struct vm_check_drawer {
+	/* A call gives the largest number below its bound, and with this the bound more. */
+	bool beyond;
+	/* The calls of random, and the bounds that the first ones asked for. */
+	uint32_t calls;
+	uint32_t bounds[VM_CHECK_DRAWS];
+	/* The calls of reserved_get, and those for a value that a draw uses. */
+	uint32_t asked;
+	uint32_t asked_kept;
+};
+
+static uint32_t vm_check_drawer_random(void *ctx, uint32_t bound)
+{
+	struct vm_check_drawer *drawer = ctx;
+
+	if (drawer->calls < VM_CHECK_DRAWS) {
+		drawer->bounds[drawer->calls] = bound;
+	}
+
+	drawer->calls++;
+
+	return (bound - 1U) + (drawer->beyond ? bound : 0U);
+}
+
+/* Supplies no value, and counts what it is asked for. */
+static bool vm_check_drawer_get(void *ctx, uint16_t id, uint16_t *value)
+{
+	struct vm_check_drawer *drawer = ctx;
+
+	(void)value;
+	drawer->asked++;
+	if (id == VM_CHECK_ID_RANDOM_MIN || id == VM_CHECK_ID_RANDOM_MAX) {
+		drawer->asked_kept++;
+	}
+
+	return false;
+}
+
+static const struct pnp_vm_port vm_check_drawing_port = {
+	.reserved_get = vm_check_drawer_get,
+	.random = vm_check_drawer_random,
+};
+
+/*
+ * Without the port's random member a read of a random value that the caller
+ * does not supply ends the payload as unsupported and lets every key go: with
+ * no port, and with a port that lacks the member.
+ */
+static bool vm_check_draw_unsupported(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	static const struct pnp_vm_port *const ports[] = {NULL, &vm_check_counting_port};
+	static const char *const names[] = {"without a port", "with a port without random"};
+	struct pnp_vm *vm = &vm_check_machine;
+
+	for (size_t i = 0U; i < VM_CHECK_ARRAY_SIZE(ports); i++) {
+		struct vm_check_counter counter = {0};
+		/* A pool of one register, a held key, then the random integer to the register. */
+		uint8_t draw[18] = {0xE8, 0xE8, 0x00, 0x00, 0xE8, 0xE8, 0xFF, 0xF8, 0x04,
+				    0x00, 0xE8, 0x01, 0x00, 0x01, 0xA8, 0x42, 0x00, 0x00};
+		const char *wrong = NULL;
+
+		if (pnp_vm_init(vm, ports[i], &counter, draw, sizeof(draw)) != 0) {
+			wrong = "refuses a good image";
+		} else if (pnp_vm_step(vm, 0) != PNP_VM_RUNNING ||
+			   pnp_vm_step(vm, 0) != PNP_VM_DONE ||
+			   pnp_vm_fault(vm) != PNP_VM_FAULT_UNSUPPORTED) {
+			wrong = "does not end the payload at a random value as unsupported";
+		} else if (counter.reports != ((ports[i] != NULL) ? 2U : 0U)) {
+			wrong = "does not let the keys go at a random value";
+		}
+
+		if (wrong != NULL) {
+			(void)snprintf(message, VM_CHECK_MESSAGE_SIZE, "a machine %s %s", names[i],
+				       wrong);
+			return false;
+		}
+	}
+
+	return true;
+}
+
+/* A drawn id, the bound that a read of it asks for, and its value for the largest number. */
+struct vm_check_drawn {
+	uint16_t id;
+	uint32_t bound;
+	uint16_t last;
+};
+
+/*
+ * The last values are those of the image below, whose map holds in slot s
+ * the usage 04 + s with Left Shift: the key of z is slot 25, usage 1D, and the
+ * key of 0 slot 35, usage 27.
+ */
+static const struct vm_check_drawn vm_check_drawns[] = {
+	/* The random integer, between the bounds that it starts with, 0 and 9. */
+	{0x42A8U, 10U, 9U},
+	{0x42F3U, 65536U, 0xFFFFU},
+	/* z, Z, Z, 9, ) and ). */
+	{0x42F4U, 26U, 0x7AU},
+	{0x42F5U, 26U, 0x5AU},
+	{0x42F6U, 52U, 0x5AU},
+	{0x42F7U, 10U, 0x39U},
+	{0x42F8U, 10U, 0x29U},
+	{0x42F9U, 72U, 0x29U},
+	/* The keys of z and 0, with Shift cleared or as stored. */
+	{0x42FAU, 26U, 0x001DU},
+	{0x42FBU, 26U, 0x021DU},
+	{0x42FCU, 10U, 0x0027U},
+	{0x42FDU, 10U, 0x0227U},
+	{0x42FEU, 72U, 0x0227U},
+	{0x42FFU, 52U, 0x021DU},
+};
+
+/* The units of the image below: two brackets, 38 registers and an assignment. */
+#define VM_CHECK_DRAW_UNITS 44U
+
+/*
+ * An image that assigns a drawn id to its first register. After that register
+ * the pool holds the word that a compiler writes before the map of the random
+ * keys, and the 36 slots of the map.
+ */
+static void vm_check_draw_image(uint8_t image[2U * VM_CHECK_DRAW_UNITS], uint16_t id)
+{
+	static const uint8_t head[] = {0xE8, 0xE8, 0x00, 0x00, 0xEE, 0xEE};
+	/* The closing bracket, then the assignment of the id to register 1. */
+	uint8_t tail[] = {0xE8, 0xE8, 0xE8, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00};
+	size_t at = sizeof(head);
+
+	memcpy(image, head, sizeof(head));
+	for (uint32_t slot = 0U; slot < 36U; slot++) {
+		image[at++] = (uint8_t)(0x04U + slot);
+		image[at++] = 0x02U;
+	}
+
+	/* The id is a word: its low byte first. */
+	tail[6] = (uint8_t)id;
+	tail[7] = (uint8_t)(id >> 8);
+	memcpy(&image[at], tail, sizeof(tail));
+}
+
+/*
+ * A read of each drawn id asks the caller first, then calls random once with
+ * the bound of the id's class, and the largest number below the bound gives
+ * the last value of the class. A number that the port must not give, the
+ * largest one and the bound more, gives the same value: no read leaves the
+ * class or the map.
+ */
+static bool vm_check_draw_bounds(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	/* What a wrong value means, for the largest number and for one beyond the bound. */
+	static const char *const values[] = {
+		"the largest number does not give the last value of",
+		"a number beyond the bound leaves the class of",
+	};
+	struct pnp_vm *vm = &vm_check_machine;
+	uint8_t image[2U * VM_CHECK_DRAW_UNITS];
+
+	for (size_t i = 0U; i < VM_CHECK_ARRAY_SIZE(vm_check_drawns); i++) {
+		const struct vm_check_drawn *drawn = &vm_check_drawns[i];
+
+		for (size_t beyond = 0U; beyond < VM_CHECK_ARRAY_SIZE(values); beyond++) {
+			struct vm_check_drawer drawer = {.beyond = (beyond != 0U)};
+			const char *wrong = NULL;
+
+			vm_check_draw_image(image, drawn->id);
+			if (pnp_vm_init(vm, &vm_check_drawing_port, &drawer, image,
+					sizeof(image)) != 0) {
+				wrong = "pnp_vm_init() refuses the image of";
+			} else if (pnp_vm_step(vm, 0) != PNP_VM_RUNNING ||
+				   pnp_vm_fault(vm) != PNP_VM_FAULT_NONE) {
+				wrong = "an assignment does not run for";
+			} else if (drawer.asked != 1U) {
+				wrong = "the caller is not asked once for";
+			} else if (drawer.calls != 1U || drawer.bounds[0] != drawn->bound) {
+				wrong = "random is not called once with the bound of";
+			} else if (vm_check_word(image, 1U) != drawn->last) {
+				wrong = values[beyond];
+			}
+
+			if (wrong != NULL) {
+				(void)snprintf(message, VM_CHECK_MESSAGE_SIZE, "%s %x", wrong,
+					       (unsigned int)drawn->id);
+				return false;
+			}
+		}
+	}
+
+	return true;
+}
+
+/*
+ * A draw takes the values that the machine keeps: the caller is asked for the
+ * random integer, and not for its bounds.
+ */
+static bool vm_check_draw_kept(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	struct vm_check_drawer drawer = {0};
+	/* A pool of one register; the random integer to the register. */
+	uint8_t image[14] = {0xE8, 0xE8, 0x00, 0x00, 0xE8, 0xE8, 0xE8,
+			     0x01, 0x00, 0x01, 0xA8, 0x42, 0x00, 0x00};
+	int64_t now = 0;
+
+	return vm_check_expect(
+		       message,
+		       pnp_vm_init(vm, &vm_check_drawing_port, &drawer, image, sizeof(image)) == 0,
+		       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message,
+			       vm_check_to_end(vm, &now) && pnp_vm_fault(vm) == PNP_VM_FAULT_NONE,
+			       "a payload that draws does not end") &&
+	       vm_check_expect(message, drawer.calls == 1U && drawer.bounds[0] == 10U,
+			       "the integer does not draw from the kept values") &&
+	       vm_check_expect(message, drawer.asked == 1U && drawer.asked_kept == 0U,
+			       "the caller is asked for a value that a draw takes");
+}
+
 bool vm_check_interface(char message[VM_CHECK_MESSAGE_SIZE])
 {
 	message[0] = '\0';
@@ -2787,5 +3011,7 @@ bool vm_check_interface(char message[VM_CHECK_MESSAGE_SIZE])
 	       vm_check_request_in_wait(message) && vm_check_request_in_trace(message) &&
 	       vm_check_handler_depth(message) && vm_check_handler_traced(message) &&
 	       vm_check_handler_marks(message) && vm_check_handler_drops(message) &&
-	       vm_check_lock_unsupported(message) && vm_check_lock_reads(message);
+	       vm_check_lock_unsupported(message) && vm_check_lock_reads(message) &&
+	       vm_check_draw_unsupported(message) && vm_check_draw_bounds(message) &&
+	       vm_check_draw_kept(message);
 }

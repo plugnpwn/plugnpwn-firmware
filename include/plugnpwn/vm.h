@@ -184,8 +184,9 @@ enum pnp_vm_fault {
 	 * The machine cannot carry out the instruction: it needs a part of the
 	 * device that is not built, it waits for an event and the port has no
 	 * wait member, it saves or restores the host's lock state and the port
-	 * has no lock_save member, or it needs a random value that nobody
-	 * supplies. The machine lets every key go, as for #PNP_VM_FAULT_STACK.
+	 * has no lock_save member, or it needs a random value that the caller
+	 * does not supply and the machine cannot draw. The machine lets every
+	 * key go, as for #PNP_VM_FAULT_STACK.
 	 */
 	PNP_VM_FAULT_UNSUPPORTED,
 };
@@ -282,8 +283,9 @@ enum pnp_vm_trace {
  * Every member may be NULL: the effect then does not happen, and a read of a
  * reserved variable takes the value that the machine keeps. Three things end
  * the payload with #PNP_VM_FAULT_UNSUPPORTED instead: a read of a random
- * value, which the machine does not keep, a wait for an event while wait is
- * NULL, and a save or a restore of the lock state while lock_save is NULL.
+ * value, which the machine does not keep, while random is NULL and
+ * reserved_get gives no value; a wait for an event while wait is NULL; and a
+ * save or a restore of the lock state while lock_save is NULL.
  *
  * The machine calls these functions only from inside pnp_vm_step(). A
  * function of the port must not call pnp_vm_init() or pnp_vm_step() on the
@@ -318,9 +320,14 @@ struct pnp_vm_port {
 	 * vendor id and product id: when this function gives no value, such a
 	 * variable reads its start value, zero.
 	 *
+	 * A draw is no such read: for the bounds of the random integer, 0x42F0
+	 * and 0x42F1, the machine uses the values that it keeps and does not
+	 * call this function.
+	 *
 	 * @retval true @p value holds the variable's value.
 	 * @retval false The machine uses the value it keeps. It keeps none for
-	 *               a random value, 0x42A8 and 0x42F3 to 0x42FF: there the
+	 *               a random value, 0x42A8 and 0x42F3 to 0x42FF: such a
+	 *               value is drawn with random, and without random the
 	 *               payload ends with #PNP_VM_FAULT_UNSUPPORTED. The seed,
 	 *               0x42F2, is a kept value like any other: without a value
 	 *               from the caller it reads 0 and does not end the payload.
@@ -371,6 +378,28 @@ struct pnp_vm_port {
 	 * save or restore it, and the payload must not run on as if it had.
 	 */
 	void (*lock_save)(void *ctx);
+	/**
+	 * @brief Draw a number from 0 to @p bound - 1, each equally likely.
+	 *
+	 * @p bound is from 1 to 65,536. Called once for each read of a random
+	 * value, 0x42A8 or 0x42F3 to 0x42FF, that reserved_get does not supply.
+	 * Each call is a new draw. The machine turns the number into the value:
+	 * an integer between the kept values of 0x42F0 and 0x42F1, in either
+	 * order; 16 bits; a character; or a key from the map of the random
+	 * keys, the last 36 registers of the register pool. A read of a key
+	 * from a pool of fewer than 36 registers calls nothing and ends the
+	 * payload with #PNP_VM_FAULT_UNSUPPORTED.
+	 *
+	 * The number must be below @p bound: the machine takes any other
+	 * number modulo @p bound, so that it reads nothing outside the map of
+	 * the random keys and its own tables.
+	 *
+	 * Without this function a read of a random value that reserved_get does
+	 * not supply ends the payload with #PNP_VM_FAULT_UNSUPPORTED.
+	 *
+	 * @return The number drawn.
+	 */
+	uint32_t (*random)(void *ctx, uint32_t bound);
 };
 
 /** One call frame. */
@@ -410,7 +439,10 @@ struct pnp_vm {
 	uint8_t fault;
 	/* The modifier flag. */
 	bool flag;
-	/* An operand of the present instruction reads a random value that nobody supplies. */
+	/*
+	 * An operand of the present instruction reads a random value that nobody
+	 * supplies or draws.
+	 */
 	bool unsupported;
 	/* The hold table. */
 	uint8_t held_modifiers;
@@ -640,8 +672,8 @@ enum pnp_vm_fault pnp_vm_fault(const struct pnp_vm *vm);
  * this function returns false, the caller presents the keyboard,
  * #PNP_VM_MODE_HID, before the first step. When it returns true, the first
  * step carries out the statement through the port, or ends the payload when
- * the statement needs a random value that nobody supplies. A later attack
- * mode statement changes the mode in either case.
+ * the statement needs a random value that nobody supplies or draws. A later
+ * attack mode statement changes the mode in either case.
  *
  * The answer belongs to the image: it does not change while the payload
  * runs, a restart included. The function changes nothing and calls no

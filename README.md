@@ -91,7 +91,10 @@ A library under `lib/usb_device/` holds the device's one context of the USB devi
 presents a set of functions to the USB host: the keyboard, a drive, or both, with vendor and
 product ids and strings that are set at each presentation. Each presentation starts the
 device stack afresh, and a removal takes the device off the bus. The drive is the mass
-storage class's one logical unit, on a disk that the image names. It has run only in
+storage class's one logical unit, on a disk that the image names. The library counts the
+commands that the host sends to the drive, the reads and writes among them, and the time
+of the latest, and tells a listener of each command; the device's own calls of the disk
+do not count, and the application does not read the counts yet. It has run only in
 emulation, in QEMU on Zephyr's virtual USB controllers. It builds for the device's board,
 with the drive as well, but has not run there.
 

@@ -38,7 +38,8 @@
  * pnp_usb_keyboard_init() has completed. The drive function
  * (CONFIG_PNP_USB_DEVICE_DRIVE) is the mass storage class's only logical unit,
  * on the disk that CONFIG_PNP_USB_DEVICE_DISK names, with INQUIRY texts that
- * each presentation sets.
+ * each presentation sets. With it, the library counts the command blocks that
+ * the host sends to the drive.
  *
  * pnp_usb_device_init(), pnp_usb_device_present() and pnp_usb_device_remove()
  * are called from one thread at a time, and never at the same time as
@@ -292,6 +293,69 @@ int pnp_usb_device_wait_event(k_timeout_t timeout);
  * @param cb The listener, or NULL.
  */
 void pnp_usb_device_set_listener(void (*cb)(const struct usbd_msg *msg));
+
+/**
+ * @brief What the host has asked of the drive.
+ *
+ * A command block is one SCSI command of the host to the drive, as the mass
+ * storage class takes it from a command block wrapper: one that moves no data,
+ * such as TEST UNIT READY, and one that the class refuses count as well. A
+ * wrapper that the class rejects whole, as not valid or not meaningful, carries
+ * no command block. The counts begin at boot, nothing resets them, not even a
+ * new presentation, and each wraps to 0 after 2^32 - 1.
+ */
+struct pnp_usb_device_storage_stats {
+	/** Command blocks of every kind. */
+	uint32_t commands;
+	/**
+	 * Of those, the READ (10) and WRITE (10) command blocks, refused ones
+	 * included, at 10 bytes or padded to 12, as the class takes them. A block
+	 * with the operation code of either at another length is no read or write.
+	 */
+	uint32_t read_writes;
+	/** Uptime in milliseconds when the last command block came; 0 before the first. */
+	int64_t last_ms;
+};
+
+/**
+ * @brief Read what the host has asked of the drive.
+ *
+ * The class hands each command block to its SCSI layer once, in its own
+ * thread, and the library counts it there, before the class acts on it. The
+ * device's own calls of the drive's disk, or of a disk below it, do not pass
+ * through the class and never count. The three values are read under one lock,
+ * as one command block left them.
+ *
+ * A NULL @p stats breaks the contract. With the default run-time checks
+ * (CONFIG_RUNTIME_ERROR_CHECKS) the call then returns at once.
+ *
+ * Available with CONFIG_PNP_USB_DEVICE_DRIVE.
+ *
+ * @param[out] stats The counts, and the uptime of the last command block.
+ */
+void pnp_usb_device_storage_stats(struct pnp_usb_device_storage_stats *stats);
+
+/**
+ * @brief Set the function that hears of each command block of the host.
+ *
+ * There is one listener; a second call replaces it, and NULL removes it. It is
+ * called once for each command block that pnp_usb_device_storage_stats()
+ * counts, after the counts include it and before the class acts on it, with
+ * @p read_write true for a READ (10) or a WRITE (10). It runs in the mass
+ * storage class's thread, usbd_msc, which goes on with the command only once
+ * the listener returns: the listener must not block, and must not call
+ * pnp_usb_device_present() or pnp_usb_device_remove(). It may call
+ * pnp_usb_device_storage_stats().
+ *
+ * A command block that the class hands on after this function has returned
+ * reaches @p cb. The listener that @p cb replaces may still be called, even
+ * after the return, for a command block that the class handed on before.
+ *
+ * Available with CONFIG_PNP_USB_DEVICE_DRIVE.
+ *
+ * @param cb The listener, or NULL.
+ */
+void pnp_usb_device_storage_listener(void (*cb)(bool read_write));
 
 /** @} */
 

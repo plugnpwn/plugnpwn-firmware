@@ -1921,9 +1921,10 @@ def what_a_trace_says(lines: list[str]) -> dict[str, Any]:
     "instructions" is the I lines, "handler" the H lines, and "delivered" the T lines: the
     time and the name of each event that the run delivered, and whether it ended a wait, or
     for a request for the handler whether the machine took it. "handlers" is the answers to
-    the requests alone, and "lock_saves" counts the K lines.
+    the requests alone, "lock_saves" counts the K lines, "bounds" is the bounds of the N
+    lines and "draws" the numbers that they give, None for a call that went wrong.
     """
-    events: dict[str, list[list[str]]] = {kind: [] for kind in "BIHDSRLXAWPTKGVE"}
+    events: dict[str, list[list[str]]] = {kind: [] for kind in "BIHDSRLXAWPTKNGVE"}
     for line in lines[1:-1]:
         kind, _, rest = line.partition(" ")
         events[kind].append(rest.split())
@@ -1947,6 +1948,8 @@ def what_a_trace_says(lines: list[str]) -> dict[str, Any]:
         ),
         "handler": [(int(unit), {"0": 0, "1": 1}[value]) for unit, value in events["H"]],
         "lock_saves": len(events["K"]),
+        "bounds": tuple(int(bound) for bound, _ in events["N"]),
+        "draws": tuple(None if number == "-" else int(number) for _, number in events["N"]),
         "boundaries": None,
         "registers": None,
         "reserved": {},
@@ -2098,14 +2101,26 @@ class TraceTest(unittest.TestCase):
             (f"event {2**63} button", "x: bad event", done),
             # Ten times a number that fits, which wraps around to 4 in 64 bits.
             ("event 18446744073709551620 button", "x: bad event", done),
+            # A draw that cannot be read gives the port no random member.
+            ("draw", "x: bad draw", done),
+            ("draw x", "x: bad draw", done),
+            ("draw -1", "x: bad draw", done),
+            ("draw +1", "x: bad draw", done),
+            ("draw 1.5", "x: bad draw", done),
+            ("draw 0x5", "x: bad draw", done),
+            ("draw 1 2", "x: bad draw", done),
+            ("draw  1", "x: bad draw", done),
+            (f"draw {2**32}", "x: bad draw", done),
             ("stop", "unknown command: stop", done),
-            # The message gives the line whole; run, events and lock_save take no
-            # argument, and a line of a space is not empty.
+            # The message gives the line whole; run, events, lock_save and draws take
+            # no argument, and a line of a space is not empty.
             ("stop now", "unknown command: stop now", done),
             ("run now", "unknown command: run now", done),
             ("events now", "unknown command: events now", done),
             ("lock_save now", "unknown command: lock_save now", done),
             ("lock_saves", "unknown command: lock_saves", done),
+            ("draws now", "unknown command: draws now", done),
+            ("bounds", "unknown command: bounds", done),
             (" run", "unknown command:  run", done),
             (" ", "unknown command:  ", done),
         ):
@@ -2260,6 +2275,92 @@ class TraceTest(unittest.TestCase):
             ["E done none 0 2", "E done unsupported 0 1"],
         )
 
+    # A pool of two registers, and a random integer to each: two calls of random with the
+    # bound 10, which the integer has until the payload writes its bounds.
+    TWO_INTEGERS = "image e8e800000000e8e8e8010001a8420000e8010002a8420000\n"
+
+    def test_draws_of_a_run(self) -> None:
+        # Every run starts from the first draw of the job.
+        result = self.trace(f"job one\n{self.TWO_INTEGERS}draw 7\ndraw 0\nrun\nrun\n")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        first, again = traces(result.stdout)
+        self.assertEqual(
+            [line for line in first if not line.startswith("V ")],
+            [
+                "# one",
+                "B 4 8 12",
+                "I 4 1e8",
+                "N 10 7",
+                "I 8 1e8",
+                "N 10 0",
+                "G 7 0",
+                "E done none 0 3",
+                ".",
+            ],
+        )
+        self.assertEqual(again, first)
+        said = what_a_trace_says(first)
+        self.assertEqual((said["bounds"], said["draws"]), ((10, 10), (7, 0)))
+        # Jitter on, then three keystrokes: each gap is drawn from 0 to 20, the last one also
+        # when no press follows.
+        result = self.trace(
+            "job gaps\nimage e801a24268420000040005000600\ndraw 3\ndraw 20\ndraw 0\nrun\n"
+        )
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        said = what_a_trace_says(traces(result.stdout)[0])
+        self.assertEqual((said["bounds"], said["draws"]), ((21, 21, 21), (3, 20, 0)))
+        self.assertEqual([time for time, _ in said["reports"]], [0, 5, 8, 13, 33, 38])
+
+    def test_draws_that_go_wrong(self) -> None:
+        # A call with no number left, and a call whose number is not below the bound: each
+        # gives 0 and prints - for the number, and the run goes on.
+        missing = "no number left for the bound 10"
+        for draws, lines, message, registers in (
+            ("draw 3\n", ["N 10 3", "N 10 -"], f"x: draw 1: {missing}", (3, 0)),
+            ("draws\n", ["N 10 -", "N 10 -"], f"x: draw 0: {missing}", (0, 0)),
+            # The number that is not below its bound is taken: the next call takes the next.
+            (
+                "draw 10\ndraw 4\n",
+                ["N 10 -", "N 10 4"],
+                "x: draw 0: 10, not below the bound 10",
+                (0, 4),
+            ),
+        ):
+            with self.subTest(draws=draws):
+                result = self.trace(f"job x\n{self.TWO_INTEGERS}{draws}run\n")
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stderr.splitlines()[0], message)
+                (run,) = traces(result.stdout)
+                self.assertEqual([line for line in run if line.startswith("N ")], lines)
+                said = what_a_trace_says(run)
+                self.assertEqual((said["end"], said["fault"]), ("done", "none"))
+                self.assertEqual(said["registers"], registers)
+        # Each call that goes wrong is reported.
+        result = self.trace(f"job x\n{self.TWO_INTEGERS}draws\nrun\n")
+        self.assertEqual(
+            result.stderr,
+            "x: draw 0: no number left for the bound 10\n"
+            "x: draw 1: no number left for the bound 10\n",
+        )
+
+    def test_draws_of_a_job(self) -> None:
+        # A job starts without the draws and the random member of the job before it.
+        result = self.trace(
+            f"job one\n{self.TWO_INTEGERS}draw 1\ndraw 2\nrun\njob two\n{self.TWO_INTEGERS}run\n"
+        )
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(
+            [run[-2] for run in traces(result.stdout)],
+            ["E done none 0 3", "E done unsupported 0 1"],
+        )
+
+    def test_most_draws(self) -> None:
+        # A job holds 64 draws: the next one is refused.
+        result = self.trace(f"job x\n{self.TWO_INTEGERS}" + "draw 1\n" * 65 + "run\n")
+        self.assertEqual((result.returncode, result.stderr), (1, "x: bad draw\n"))
+        said = what_a_trace_says(traces(result.stdout)[0])
+        self.assertEqual((said["draws"], said["registers"]), ((1, 1), (1, 1)))
+
     def test_events_out_of_order(self) -> None:
         # An event before the event before it is refused, one at the same time is not.
         result = self.trace(
@@ -2313,6 +2414,8 @@ class TraceTest(unittest.TestCase):
                 jobs += ["events", *(f"event {time} {name}" for time, name in case.events)]
             if case.lock_save:
                 jobs.append("lock_save")
+            if case.draws is not None:
+                jobs += ["draws", *(f"draw {number}" for number in case.draws)]
             jobs += [f"steps {case.steps}", f"restarts {case.restarts}", "run", "run"]
             jobs += ["steps 1", "run"]
         result = self.trace("\n".join(jobs) + "\n")
@@ -2341,6 +2444,7 @@ class TraceTest(unittest.TestCase):
                     "waits",
                     "handlers",
                     "lock_saves",
+                    "bounds",
                 ):
                     if getattr(case, member) is not None:
                         self.assertEqual(said[member], getattr(case, member), member)

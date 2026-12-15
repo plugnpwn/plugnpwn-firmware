@@ -7,9 +7,9 @@
  * Prints what the virtual machine does with an image: the tool to look at one
  * payload, step by step. Jobs come on standard input, one command per line:
  *
- *   job <name>            starts a job: no image, no input, no event, the
- *                         default limits, and a port without wait and
- *                         without lock_save
+ *   job <name>            starts a job: no image, no input, no event, no
+ *                         draw, the default limits, and a port without wait,
+ *                         lock_save and random
  *   image <hex>           the image: hexadecimal digits without white space
  *   input <id> <value>    a reserved variable that the caller supplies, as the
  *                         inputs of a vector do: the machine takes the value
@@ -26,11 +26,17 @@
  *                         instead; implies events
  *   lock_save             the job's port has the member lock_save, as the
  *                         port of a vector whose lock_save is true has
+ *   draws                 the job's port has the member random, as the port
+ *                         of a vector with draws has
+ *   draw <n>              the number that the next call of random gives, as
+ *                         the draws of a vector: decimal, from 0 to
+ *                         4294967295; implies draws
  *   steps <n>             the most steps to run, decimal (default 200000)
  *   restarts <n>          the most restarts of the payload to follow, decimal
  *                         (default 0)
  *   run                   runs the job and prints its trace; every run starts
- *                         from the image as the job read it
+ *                         from the image as the job read it, and from its
+ *                         first draw
  *
  * An empty line is passed over. A line that is not one of these, or whose
  * argument cannot be read, is reported on standard error, and the exit status
@@ -61,6 +67,12 @@
  *                         handler, the run asked for the handler: 1 when the
  *                         machine took the request
  *   K                     the machine called lock_save
+ *   N <bound> <number>    the machine called random with the bound, and the
+ *                         call gave the job's next number (both decimal). A
+ *                         call for which the job has no number left, or whose
+ *                         number is not below the bound, gives 0 and prints -
+ *                         for the number; it is reported on standard error,
+ *                         and the exit status is then 1
  *   G <value>...          the registers at the end
  *   V <id>=<value>...     the values that the machine keeps of the reserved
  *                         variables at the end
@@ -93,6 +105,7 @@
 
 #define MAX_INPUTS    64
 #define MAX_EVENTS    64
+#define MAX_DRAWS     64
 #define DEFAULT_STEPS 200000U
 #define LINE_MAX_SIZE (2 * PNP_VM_IMAGE_MAX + 64)
 
@@ -121,6 +134,16 @@ struct job {
 	size_t delivered;
 	/* The port has lock_save. */
 	bool has_lock_save;
+	/*
+	 * The port has random; the numbers that it gives, how many calls a run
+	 * has made, and whether a call of the run lacked its number or got one
+	 * that was not below its bound.
+	 */
+	bool has_random;
+	uint32_t draws[MAX_DRAWS];
+	size_t draw_count;
+	size_t drawn;
+	bool bad_draw;
 	uint32_t steps;
 	uint32_t restarts;
 	int64_t now;
@@ -275,6 +298,35 @@ static void port_lock_save(void *ctx)
 	printf("K\n");
 }
 
+static uint32_t port_random(void *ctx, uint32_t bound)
+{
+	struct job *job = ctx;
+	/* Every call counts, also one that finds no number left or a number too large. */
+	size_t n = job->drawn++;
+	uint32_t number;
+
+	if (n >= job->draw_count) {
+		printf("N %" PRIu32 " -\n", bound);
+		fprintf(stderr, "%s: draw %zu: no number left for the bound %" PRIu32 "\n",
+			job->name, n, bound);
+		job->bad_draw = true;
+		return 0U;
+	}
+
+	number = job->draws[n];
+	if (number >= bound) {
+		printf("N %" PRIu32 " -\n", bound);
+		fprintf(stderr, "%s: draw %zu: %" PRIu32 ", not below the bound %" PRIu32 "\n",
+			job->name, n, number, bound);
+		job->bad_draw = true;
+		return 0U;
+	}
+
+	printf("N %" PRIu32 " %" PRIu32 "\n", bound, number);
+
+	return number;
+}
+
 /* The members of the port that every job has; run() adds those of the job. */
 static const struct pnp_vm_port port = {
 	.report = port_report,
@@ -368,6 +420,12 @@ static bool run(struct job *job)
 		members.lock_save = port_lock_save;
 	}
 
+	if (job->has_random) {
+		members.random = port_random;
+	}
+
+	job->drawn = 0;
+	job->bad_draw = false;
 	if (pnp_vm_init(&vm, &members, job, image, job->size) != 0) {
 		printf("E refused none 0 0\n.\n");
 		free(image);
@@ -660,6 +718,22 @@ static bool read_count(const char *text, uint32_t *count)
 	return true;
 }
 
+/* Reads the number that the next call of random gives. The job's port then has random. */
+static bool read_draw(struct job *job, const char *argument)
+{
+	uint32_t number;
+
+	if (job->draw_count == MAX_DRAWS || !read_count(argument, &number)) {
+		return false;
+	}
+
+	job->draws[job->draw_count] = number;
+	job->draw_count++;
+	job->has_random = true;
+
+	return true;
+}
+
 int trace_main(void)
 {
 	static struct job job;
@@ -698,6 +772,8 @@ int trace_main(void)
 			job.has_wait = false;
 			job.event_count = 0;
 			job.has_lock_save = false;
+			job.has_random = false;
+			job.draw_count = 0;
 			job.steps = DEFAULT_STEPS;
 			job.restarts = 0U;
 		} else if (strcmp(line, "image") == 0) {
@@ -719,6 +795,13 @@ int trace_main(void)
 			}
 		} else if (strcmp(line, "lock_save") == 0 && *argument == '\0') {
 			job.has_lock_save = true;
+		} else if (strcmp(line, "draws") == 0 && *argument == '\0') {
+			job.has_random = true;
+		} else if (strcmp(line, "draw") == 0) {
+			if (!read_draw(&job, argument)) {
+				fprintf(stderr, "%s: bad draw\n", job.name);
+				status = EXIT_FAILURE;
+			}
 		} else if (strcmp(line, "steps") == 0) {
 			if (!read_count(argument, &job.steps)) {
 				fprintf(stderr, "%s: bad steps\n", job.name);
@@ -732,6 +815,9 @@ int trace_main(void)
 		} else if (strcmp(line, "run") == 0 && *argument == '\0') {
 			if (!run(&job)) {
 				fprintf(stderr, "%s: no memory for the image\n", job.name);
+				status = EXIT_FAILURE;
+			} else if (job.bad_draw) {
+				/* Each call of random that went wrong was reported when it came. */
 				status = EXIT_FAILURE;
 			}
 		} else {

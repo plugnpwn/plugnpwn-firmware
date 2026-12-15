@@ -26,11 +26,15 @@
  * strings are set each time the keyboard is presented to the host. The
  * keyboard can be removed and presented again, with the same identity or
  * another; each presentation starts the device stack afresh. It sends 8-byte
- * reports, one at a time, and keeps the LED byte that the host sets.
+ * reports, one at a time, keeps the LED byte that the host sets and hands each
+ * output report to a listener.
  *
  * Every function but pnp_usb_keyboard_is_presented(), pnp_usb_keyboard_ready(),
  * pnp_usb_keyboard_suspended() and pnp_usb_keyboard_leds() is called from one
  * thread at a time. Those four may be called from any thread.
+ * pnp_usb_keyboard_leds_listener() too is called from one thread at a time, at
+ * any time, before or after pnp_usb_keyboard_init(). The listener that it sets
+ * runs in the device stack's thread, must not block, and may call those four.
  * pnp_usb_keyboard_init(), pnp_usb_keyboard_present() and
  * pnp_usb_keyboard_remove() are never called at the same time as
  * pnp_usb_device_init(), pnp_usb_device_present() or pnp_usb_device_remove().
@@ -134,10 +138,11 @@ int pnp_usb_keyboard_present(const struct pnp_usb_keyboard_identity *id);
  * Removes the keyboard set with pnp_usb_device_remove(): it disables the
  * device stack, and the device leaves the bus. A report in flight is
  * cancelled; its completion comes from the stack's thread, and
- * pnp_usb_keyboard_wait_sent() takes it. Once the stack is disabled, whatever
- * it reported, the identity is no longer presented; a refusal changes nothing.
- * A set that holds the drive as well is not removed here, but with
- * pnp_usb_device_remove(), after the disk is taken away from the drive.
+ * pnp_usb_keyboard_wait_sent() takes it and returns -ECANCELED. Once the stack
+ * is disabled, whatever it reported, the identity is no longer presented; a
+ * refusal changes nothing. A set that holds the drive as well is not removed
+ * here, but with pnp_usb_device_remove(), after the disk is taken away from
+ * the drive.
  *
  * @retval 0 The device has left the bus.
  * @retval -EALREADY No set is presented.
@@ -222,13 +227,29 @@ int pnp_usb_keyboard_send(const uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE]);
 /**
  * @brief Wait until the report in flight has finished.
  *
- * A report finishes when the host has taken it or when its transfer was
- * cancelled, for example by pnp_usb_keyboard_remove(); the class does not tell
- * which.
+ * A report finishes when the host has taken it, or when the device stack has
+ * cancelled its transfer before the host took it. The HID class completes both
+ * alike, so a report that is still queued when the interface leaves the active
+ * configuration counts as cancelled: at a bus reset or a Set Configuration of
+ * the host, which the class reports, and as pnp_usb_keyboard_remove() starts.
+ * A cancelled report stays the one that a GET_REPORT of the host returns: the
+ * keys that it holds are still the keyboard's state.
+ *
+ * A report that the host takes while pnp_usb_keyboard_remove() runs, before the
+ * stack has stopped the endpoint, is reported cancelled, and so may be a report
+ * that is queued while the stack handles a Set Configuration of the host, which
+ * the host then takes. Two cancellations are reported as taken: a Set Interface
+ * of the host restarts the endpoint while the interface stays in the
+ * configuration, which the class does not report; and pnp_usb_device_remove(),
+ * which removes a set with the drive, does not pass through this library, so
+ * the stack may complete the report before the class reports that the
+ * interface left.
  *
  * @param timeout How long to wait.
  *
- * @retval 0 Nothing is in flight.
+ * @retval 0 The host took the report, or nothing is in flight.
+ * @retval -ECANCELED The report was cancelled before the host took it; nothing
+ *         is in flight any more.
  * @retval -EAGAIN The report is still in flight after @p timeout.
  */
 int pnp_usb_keyboard_wait_sent(k_timeout_t timeout);
@@ -242,6 +263,38 @@ int pnp_usb_keyboard_wait_sent(k_timeout_t timeout);
  *         bit 4 Kana.
  */
 uint8_t pnp_usb_keyboard_leds(void);
+
+/**
+ * @brief A listener of the host's output reports.
+ *
+ * Runs in the device stack's thread and must not block. Of this library it may
+ * call only the four functions that any thread may call.
+ *
+ * @param leds The report's first byte, which pnp_usb_keyboard_leds() already
+ *        returns.
+ * @param user_data The argument that was set with the listener.
+ */
+typedef void (*pnp_usb_keyboard_leds_cb_t)(uint8_t leds, void *user_data);
+
+/**
+ * @brief Set the one listener of output reports; NULL removes it.
+ *
+ * The listener is called for every output report of at least one byte that the
+ * host sends, through a SET_REPORT of the output report with report ID 0 or
+ * through the interrupt OUT endpoint, in the order in which the reports arrive,
+ * each time after the report's first byte is stored. Two equal reports are two
+ * calls; a report of no byte is none. A report that the stack handles after
+ * this function has returned goes to the new listener, and to none after NULL.
+ *
+ * The listener and its argument are stored and read together under the
+ * library's lock, and the listener is called outside the lock. The function may
+ * be called at any time, before or after pnp_usb_keyboard_init().
+ *
+ * @param cb The listener, or NULL for none. It runs in the device stack's
+ *        thread and must not block.
+ * @param user_data Passed to @p cb with each report.
+ */
+void pnp_usb_keyboard_leds_listener(pnp_usb_keyboard_leds_cb_t cb, void *user_data);
 
 /** @} */
 

@@ -86,7 +86,7 @@ static void report_finish(void)
 {
 	int64_t from = k_uptime_get();
 
-	while (pnp_usb_keyboard_wait_sent(K_MSEC(SLICE_MS)) != 0) {
+	while (pnp_usb_keyboard_wait_sent(K_MSEC(SLICE_MS)) == -EAGAIN) {
 		const int64_t now = k_uptime_get();
 
 		if (pnp_usb_keyboard_suspended()) {
@@ -101,7 +101,7 @@ static void report_finish(void)
 
 		/* The reconnect, or the give-up, cancels the transfer; the next report waits. */
 		(void)start_keyboard_timeout(START_WAIT_REPORT, &report_timeouts);
-		if (pnp_usb_keyboard_wait_sent(K_MSEC(CANCEL_MS)) != 0) {
+		if (pnp_usb_keyboard_wait_sent(K_MSEC(CANCEL_MS)) == -EAGAIN) {
 			LOG_ERR("cancelled report did not complete");
 		}
 

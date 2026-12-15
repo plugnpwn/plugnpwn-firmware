@@ -10,7 +10,7 @@
  * and presents the keyboard set through the device library. The callbacks of
  * the HID class run on the stack's thread, except iface_ready(false) in a
  * removal, which usbd_disable() calls on the caller's thread. They only store,
- * copy and give semaphores.
+ * copy, give semaphores and call the listener of output reports.
  */
 
 #include <errno.h>
@@ -110,10 +110,20 @@ static const struct device *const hid_dev = DEVICE_DT_GET_ONE(zephyr_hid_device)
 
 /* Guards the state below it, which the stack's thread and any caller share. */
 static struct k_spinlock keyboard_lock;
+/* The listener of output reports and its argument, set and read together. */
+static pnp_usb_keyboard_leds_cb_t leds_cb;
+static void *leds_user_data;
 /* The latest report that send() queued; GET_REPORT returns it. */
 static uint8_t last_report[PNP_USB_KEYBOARD_REPORT_SIZE];
 static bool iface_active;
 static int64_t iface_active_ms;
+/*
+ * The class completes a report that the host took and one that the stack
+ * cancelled alike. Leaving the configuration cancels a queued report, so a
+ * report still queued at that moment is marked cancelled.
+ */
+static bool report_queued;
+static bool report_cancelled;
 
 static atomic_t keyboard_state;
 static atomic_t leds_byte;
@@ -121,6 +131,14 @@ static atomic_t leds_byte;
 /* Given by each iface_ready() and by each finished IN transfer. */
 static K_SEM_DEFINE(ready_sem, 0, 1);
 static K_SEM_DEFINE(sent_sem, 0, 1);
+
+/* Marks the queued report, if any, as cancelled; called with keyboard_lock held. */
+static void report_cancel_queued(void)
+{
+	if (report_queued) {
+		report_cancelled = true;
+	}
+}
 
 static void keyboard_iface_ready(const struct device *dev, const bool ready)
 {
@@ -132,6 +150,9 @@ static void keyboard_iface_ready(const struct device *dev, const bool ready)
 	iface_active = ready;
 	if (ready) {
 		iface_active_ms = k_uptime_get();
+	} else {
+		/* At a bus reset or a new configuration the completion comes after this. */
+		report_cancel_queued();
 	}
 
 	k_spin_unlock(&keyboard_lock, key);
@@ -191,6 +212,26 @@ static int keyboard_get_report(const struct device *dev, const uint8_t type, con
 	}
 }
 
+/* Stores the LED byte of an output report, then hands it to the listener. */
+static void leds_report(const uint8_t leds)
+{
+	pnp_usb_keyboard_leds_cb_t cb;
+	void *user_data;
+	k_spinlock_key_t key;
+
+	(void)atomic_set(&leds_byte, leds);
+
+	key = k_spin_lock(&keyboard_lock);
+	cb = leds_cb;
+	user_data = leds_user_data;
+	k_spin_unlock(&keyboard_lock, key);
+
+	/* Called outside the lock, so that the listener may call this library. */
+	if (cb != NULL) {
+		cb(leds, user_data);
+	}
+}
+
 static int keyboard_set_report(const struct device *dev, const uint8_t type, const uint8_t id,
 			       const uint16_t len, const uint8_t *const buf)
 {
@@ -206,7 +247,7 @@ static int keyboard_set_report(const struct device *dev, const uint8_t type, con
 	}
 
 	if (len > 0U) {
-		(void)atomic_set(&leds_byte, buf[0]);
+		leds_report(buf[0]);
 	}
 
 	return 0;
@@ -236,11 +277,17 @@ static void keyboard_set_protocol(const struct device *dev, const uint8_t proto)
 	ARG_UNUSED(proto);
 }
 
-/* Called for every finished IN transfer, a cancelled one included. */
+/* Called for every finished IN transfer, a cancelled one included, without its result. */
 static void keyboard_input_report_done(const struct device *dev, const uint8_t *const report)
 {
+	k_spinlock_key_t key;
+
 	ARG_UNUSED(dev);
 	ARG_UNUSED(report);
+
+	key = k_spin_lock(&keyboard_lock);
+	report_queued = false;
+	k_spin_unlock(&keyboard_lock, key);
 
 	k_sem_give(&sent_sem);
 }
@@ -252,7 +299,7 @@ static void keyboard_output_report(const struct device *dev, const uint16_t len,
 	ARG_UNUSED(dev);
 
 	if (len > 0U) {
-		(void)atomic_set(&leds_byte, buf[0]);
+		leds_report(buf[0]);
 	}
 }
 
@@ -360,6 +407,7 @@ int pnp_usb_keyboard_present(const struct pnp_usb_keyboard_identity *id)
 
 int pnp_usb_keyboard_remove(void)
 {
+	k_spinlock_key_t key;
 	uint32_t functions;
 
 	/* Refused first, as the device library does, so that -EALREADY keeps its one meaning. */
@@ -380,7 +428,15 @@ int pnp_usb_keyboard_remove(void)
 		return -EBUSY;
 	}
 
-	/* Configuration 0 cancels a report in flight; the stack's thread completes it. */
+	/*
+	 * Configuration 0 cancels a report in flight. The stack's thread may
+	 * complete it before the class reports that the interface left the
+	 * configuration, so the report is marked here, before the removal starts.
+	 */
+	key = k_spin_lock(&keyboard_lock);
+	report_cancel_queued();
+	k_spin_unlock(&keyboard_lock, key);
+
 	return pnp_usb_device_remove();
 }
 
@@ -446,8 +502,19 @@ int pnp_usb_keyboard_send(const uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE])
 	}
 
 	memcpy(tx_buf, report, PNP_USB_KEYBOARD_REPORT_SIZE);
+
+	/* Set first: the completion may come before the submission returns. */
+	key = k_spin_lock(&keyboard_lock);
+	report_queued = true;
+	report_cancelled = false;
+	k_spin_unlock(&keyboard_lock, key);
+
 	err = hid_device_submit_report(hid_dev, PNP_USB_KEYBOARD_REPORT_SIZE, tx_buf);
 	if (err != 0) {
+		/* A report that the class refused gets no completion. */
+		key = k_spin_lock(&keyboard_lock);
+		report_queued = false;
+		k_spin_unlock(&keyboard_lock, key);
 		return err;
 	}
 
@@ -462,6 +529,9 @@ int pnp_usb_keyboard_send(const uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE])
 
 int pnp_usb_keyboard_wait_sent(k_timeout_t timeout)
 {
+	k_spinlock_key_t key;
+	bool cancelled;
+
 	if (!atomic_test_bit(&keyboard_state, STATE_IN_FLIGHT)) {
 		return 0;
 	}
@@ -471,12 +541,27 @@ int pnp_usb_keyboard_wait_sent(k_timeout_t timeout)
 		return -EAGAIN;
 	}
 
+	key = k_spin_lock(&keyboard_lock);
+	cancelled = report_cancelled;
+	report_cancelled = false;
+	k_spin_unlock(&keyboard_lock, key);
+
 	atomic_clear_bit(&keyboard_state, STATE_IN_FLIGHT);
 
-	return 0;
+	return cancelled ? -ECANCELED : 0;
 }
 
 uint8_t pnp_usb_keyboard_leds(void)
 {
 	return (uint8_t)atomic_get(&leds_byte);
+}
+
+void pnp_usb_keyboard_leds_listener(pnp_usb_keyboard_leds_cb_t cb, void *user_data)
+{
+	k_spinlock_key_t key;
+
+	key = k_spin_lock(&keyboard_lock);
+	leds_cb = cb;
+	leds_user_data = user_data;
+	k_spin_unlock(&keyboard_lock, key);
 }

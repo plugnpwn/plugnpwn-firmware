@@ -104,7 +104,9 @@ device's board but has not run there.
 A library under `lib/usb_keyboard/` is the keyboard function of `lib/usb_device/`: it
 presents the device to the USB host as a keyboard. Its vendor and product ids and its strings
 are set each time it is presented, and it can be removed and presented again with another
-identity. It has run only in emulation, in QEMU on Zephyr's virtual USB controllers. It
+identity. It sends one report at a time and tells whether the host took it or the device
+stack cancelled it first, at a bus reset, a new configuration or the keyboard's own
+removal. It has run only in emulation, in QEMU on Zephyr's virtual USB controllers. It
 builds for the device's board but has not run there.
 
 ## Building

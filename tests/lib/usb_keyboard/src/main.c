@@ -690,7 +690,8 @@ ZTEST(usb_keyboard, test_05_never_polled)
 
 	/* The removal cancels the transfer; its completion comes from the stack's thread. */
 	keyboard_down();
-	zassert_ok(pnp_usb_keyboard_wait_sent(K_SECONDS(1)));
+	zassert_equal(pnp_usb_keyboard_wait_sent(K_SECONDS(1)), -ECANCELED,
+		      "the removal did not cancel the report");
 	zassert_ok(pnp_usb_keyboard_wait_sent(K_NO_WAIT));
 }
 
@@ -924,6 +925,7 @@ ZTEST(usb_keyboard, test_10_reset_with_report_queued)
 {
 	uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE];
 	uint8_t setup[8];
+	size_t len;
 
 	keyboard_up(&identity_a);
 	/* The configuration's change, taken so that the next one is the reset's. */
@@ -941,7 +943,8 @@ ZTEST(usb_keyboard, test_10_reset_with_report_queued)
 	zassert_equal(atomic_get(&req_queued), 0, "a transfer is queued before the bus reset");
 	zassert_ok(uhc_bus_reset(uhc));
 	test_udev.addr = 0U;
-	zassert_ok(pnp_usb_keyboard_wait_sent(K_SECONDS(1)), "no completion after the bus reset");
+	zassert_equal(pnp_usb_keyboard_wait_sent(K_SECONDS(1)), -ECANCELED,
+		      "the bus reset did not cancel the report");
 	zassert_ok(pnp_usb_keyboard_wait_change(K_SECONDS(1)), "no change at the bus reset");
 	zassert_false(pnp_usb_keyboard_ready(NULL), "ready after the bus reset");
 	zassert_equal(pnp_usb_keyboard_send(report_release), -EACCES);
@@ -952,6 +955,38 @@ ZTEST(usb_keyboard, test_10_reset_with_report_queued)
 	test_udev.addr = TEST_ADDRESS;
 	host_set_configuration();
 	zassert_true(pnp_usb_keyboard_ready(NULL), "not ready after Set Configuration");
+
+	/* The cancelled report holds the keyboard's keys: GET_REPORT returns it. */
+	zassert_ok(host_class_request(REQTYPE_CLASS_IFACE_IN, USB_HID_GET_REPORT,
+				      (uint16_t)(HID_REPORT_TYPE_INPUT << 8), report,
+				      sizeof(report), &len));
+	zassert_equal(len, sizeof(report));
+	zassert_mem_equal(report, report_press, sizeof(report));
+
+	/*
+	 * The host sets the configuration again with a report queued and not
+	 * polled: the stack leaves the configuration, which cancels the report,
+	 * and enters it again. The keyboard is ready at once, and the report goes
+	 * when it is sent again.
+	 */
+	zassert_ok(pnp_usb_keyboard_send(report_press));
+	zassert_equal(pnp_usb_keyboard_wait_sent(K_MSEC(100)), -EAGAIN);
+	host_set_configuration();
+	zassert_equal(pnp_usb_keyboard_wait_sent(K_SECONDS(1)), -ECANCELED,
+		      "Set Configuration did not cancel the report");
+	zassert_ok(pnp_usb_keyboard_wait_sent(K_NO_WAIT), "a report is in flight after its cancel");
+	zassert_true(pnp_usb_keyboard_ready(NULL), "not ready after Set Configuration");
+	zassert_ok(pnp_usb_keyboard_send(report_press));
+	host_poll_report(report);
+	zassert_mem_equal(report, report_press, sizeof(report));
+
+	/*
+	 * This time the host took the report before it set the configuration
+	 * again, and the keyboard waits only after that: the report was taken.
+	 */
+	host_set_configuration();
+	zassert_ok(pnp_usb_keyboard_wait_sent(K_SECONDS(1)),
+		   "a report taken was reported cancelled");
 
 	zassert_ok(pnp_usb_keyboard_send(report_high));
 	host_poll_report(report);

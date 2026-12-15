@@ -134,10 +134,11 @@ int pnp_usb_keyboard_present(const struct pnp_usb_keyboard_identity *id);
  * Removes the keyboard set with pnp_usb_device_remove(): it disables the
  * device stack, and the device leaves the bus. A report in flight is
  * cancelled; its completion comes from the stack's thread, and
- * pnp_usb_keyboard_wait_sent() takes it. Once the stack is disabled, whatever
- * it reported, the identity is no longer presented; a refusal changes nothing.
- * A set that holds the drive as well is not removed here, but with
- * pnp_usb_device_remove(), after the disk is taken away from the drive.
+ * pnp_usb_keyboard_wait_sent() takes it and returns -ECANCELED. Once the stack
+ * is disabled, whatever it reported, the identity is no longer presented; a
+ * refusal changes nothing. A set that holds the drive as well is not removed
+ * here, but with pnp_usb_device_remove(), after the disk is taken away from
+ * the drive.
  *
  * @retval 0 The device has left the bus.
  * @retval -EALREADY No set is presented.
@@ -222,13 +223,29 @@ int pnp_usb_keyboard_send(const uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE]);
 /**
  * @brief Wait until the report in flight has finished.
  *
- * A report finishes when the host has taken it or when its transfer was
- * cancelled, for example by pnp_usb_keyboard_remove(); the class does not tell
- * which.
+ * A report finishes when the host has taken it, or when the device stack has
+ * cancelled its transfer before the host took it. The HID class completes both
+ * alike, so a report that is still queued when the interface leaves the active
+ * configuration counts as cancelled: at a bus reset or a Set Configuration of
+ * the host, which the class reports, and as pnp_usb_keyboard_remove() starts.
+ * A cancelled report stays the one that a GET_REPORT of the host returns: the
+ * keys that it holds are still the keyboard's state.
+ *
+ * A report that the host takes while pnp_usb_keyboard_remove() runs, before the
+ * stack has stopped the endpoint, is reported cancelled, and so may be a report
+ * that is queued while the stack handles a Set Configuration of the host, which
+ * the host then takes. Two cancellations are reported as taken: a Set Interface
+ * of the host restarts the endpoint while the interface stays in the
+ * configuration, which the class does not report; and pnp_usb_device_remove(),
+ * which removes a set with the drive, does not pass through this library, so
+ * the stack may complete the report before the class reports that the
+ * interface left.
  *
  * @param timeout How long to wait.
  *
- * @retval 0 Nothing is in flight.
+ * @retval 0 The host took the report, or nothing is in flight.
+ * @retval -ECANCELED The report was cancelled before the host took it; nothing
+ *         is in flight any more.
  * @retval -EAGAIN The report is still in flight after @p timeout.
  */
 int pnp_usb_keyboard_wait_sent(k_timeout_t timeout);

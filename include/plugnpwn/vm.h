@@ -55,8 +55,10 @@ extern "C" {
 #endif
 
 /**
- * Time between a release and the next press, in milliseconds. It counts from
- * the time given to the step that lets go: see pnp_vm_step().
+ * Time between a release and the next press while jitter is off or the port
+ * has no random member, in milliseconds. It counts from the time given to the
+ * step that lets go: see pnp_vm_step(). While jitter is on and the port has
+ * random, a draw takes its place: see #PNP_VM_ID_JITTER_ENABLED.
  */
 #ifdef CONFIG_PNP_VM_KEY_GAP_MS
 #define PNP_VM_KEY_GAP_MS CONFIG_PNP_VM_KEY_GAP_MS
@@ -87,16 +89,17 @@ extern "C" {
 /** The device shows its own states on the LED. */
 #define PNP_VM_ID_SYSTEM_LEDS_ENABLED 0x4286U
 /**
- * While this variable is not 0, the gap before every key press is to be a
- * random time of at most the value of #PNP_VM_ID_JITTER_MAX, in
- * milliseconds, in place of the fixed gap. The machine keeps the value and
- * does not vary the gap yet.
+ * While this variable is not 0 and the port has a random member, the gap
+ * before every key press is a random time from 0 to the value of
+ * #PNP_VM_ID_JITTER_MAX milliseconds, both included, in place of
+ * #PNP_VM_KEY_GAP_MS: one draw for each gap, made in the step that lets go.
+ * The machine uses the value that it keeps and does not ask reserved_get.
  */
 #define PNP_VM_ID_JITTER_ENABLED      0x42A2U
 /**
- * The most that the gap before a key press is to last while
- * #PNP_VM_ID_JITTER_ENABLED is not 0, in milliseconds. The machine keeps the
- * value and does not vary the gap yet.
+ * The longest gap before a key press while #PNP_VM_ID_JITTER_ENABLED is not
+ * 0 and the port has a random member, in milliseconds. The machine uses the
+ * value that it keeps and does not ask reserved_get.
  */
 #define PNP_VM_ID_JITTER_MAX          0x42A3U
 /** @} */
@@ -285,7 +288,8 @@ enum pnp_vm_trace {
  * the payload with #PNP_VM_FAULT_UNSUPPORTED instead: a read of a random
  * value, which the machine does not keep, while random is NULL and
  * reserved_get gives no value; a wait for an event while wait is NULL; and a
- * save or a restore of the lock state while lock_save is NULL.
+ * save or a restore of the lock state while lock_save is NULL. While random
+ * is NULL, the gap before a key press stays #PNP_VM_KEY_GAP_MS.
  *
  * The machine calls these functions only from inside pnp_vm_step(). A
  * function of the port must not call pnp_vm_init() or pnp_vm_step() on the
@@ -321,8 +325,8 @@ struct pnp_vm_port {
 	 * variable reads its start value, zero.
 	 *
 	 * A draw is no such read: for the bounds of the random integer, 0x42F0
-	 * and 0x42F1, the machine uses the values that it keeps and does not
-	 * call this function.
+	 * and 0x42F1, and for the two variables of jitter, the machine uses the
+	 * values that it keeps and does not call this function.
 	 *
 	 * @retval true @p value holds the variable's value.
 	 * @retval false The machine uses the value it keeps. It keeps none for
@@ -382,20 +386,22 @@ struct pnp_vm_port {
 	 * @brief Draw a number from 0 to @p bound - 1, each equally likely.
 	 *
 	 * @p bound is from 1 to 65,536. Called once for each read of a random
-	 * value, 0x42A8 or 0x42F3 to 0x42FF, that reserved_get does not supply.
-	 * Each call is a new draw. The machine turns the number into the value:
-	 * an integer between the kept values of 0x42F0 and 0x42F1, in either
-	 * order; 16 bits; a character; or a key from the map of the random
-	 * keys, the last 36 registers of the register pool. A read of a key
-	 * from a pool of fewer than 36 registers calls nothing and ends the
-	 * payload with #PNP_VM_FAULT_UNSUPPORTED.
+	 * value, 0x42A8 or 0x42F3 to 0x42FF, that reserved_get does not supply,
+	 * and once for each gap before a key press while jitter is on: see
+	 * #PNP_VM_ID_JITTER_ENABLED. Each call is a new draw. The machine turns
+	 * the number into the value: an integer between the kept values of
+	 * 0x42F0 and 0x42F1, in either order; 16 bits; a character; or a key from
+	 * the map of the random keys, the last 36 registers of the register pool.
+	 * A read of a key from a pool of fewer than 36 registers calls nothing
+	 * and ends the payload with #PNP_VM_FAULT_UNSUPPORTED.
 	 *
 	 * The number must be below @p bound: the machine takes any other
 	 * number modulo @p bound, so that it reads nothing outside the map of
 	 * the random keys and its own tables.
 	 *
 	 * Without this function a read of a random value that reserved_get does
-	 * not supply ends the payload with #PNP_VM_FAULT_UNSUPPORTED.
+	 * not supply ends the payload with #PNP_VM_FAULT_UNSUPPORTED, and the gap
+	 * before a key press stays #PNP_VM_KEY_GAP_MS.
 	 *
 	 * @return The number drawn.
 	 */

@@ -2811,7 +2811,8 @@ static bool vm_check_drawer_get(void *ctx, uint16_t id, uint16_t *value)
 
 	(void)value;
 	drawer->asked++;
-	if (id == VM_CHECK_ID_RANDOM_MIN || id == VM_CHECK_ID_RANDOM_MAX) {
+	if (id == VM_CHECK_ID_RANDOM_MIN || id == VM_CHECK_ID_RANDOM_MAX ||
+	    id == PNP_VM_ID_JITTER_ENABLED || id == PNP_VM_ID_JITTER_MAX) {
 		drawer->asked_kept++;
 	}
 
@@ -2825,8 +2826,9 @@ static const struct pnp_vm_port vm_check_drawing_port = {
 
 /*
  * Without the port's random member a read of a random value that the caller
- * does not supply ends the payload as unsupported and lets every key go: with
- * no port, and with a port that lacks the member.
+ * does not supply ends the payload as unsupported and lets every key go, and
+ * the gap stays fixed while jitter is on: with no port, and with a port that
+ * lacks the member.
  */
 static bool vm_check_draw_unsupported(char message[VM_CHECK_MESSAGE_SIZE])
 {
@@ -2839,6 +2841,9 @@ static bool vm_check_draw_unsupported(char message[VM_CHECK_MESSAGE_SIZE])
 		/* A pool of one register, a held key, then the random integer to the register. */
 		uint8_t draw[18] = {0xE8, 0xE8, 0x00, 0x00, 0xE8, 0xE8, 0xFF, 0xF8, 0x04,
 				    0x00, 0xE8, 0x01, 0x00, 0x01, 0xA8, 0x42, 0x00, 0x00};
+		/* Jitter on, then two keystrokes. */
+		uint8_t gap[12] = {0xE8, 0x01, 0xA2, 0x42, 0x68, 0x42,
+				   0x00, 0x00, 0x04, 0x00, 0x05, 0x00};
 		const char *wrong = NULL;
 
 		if (pnp_vm_init(vm, ports[i], &counter, draw, sizeof(draw)) != 0) {
@@ -2849,6 +2854,15 @@ static bool vm_check_draw_unsupported(char message[VM_CHECK_MESSAGE_SIZE])
 			wrong = "does not end the payload at a random value as unsupported";
 		} else if (counter.reports != ((ports[i] != NULL) ? 2U : 0U)) {
 			wrong = "does not let the keys go at a random value";
+		} else if (pnp_vm_init(vm, ports[i], &counter, gap, sizeof(gap)) != 0) {
+			wrong = "refuses a good image";
+		} else if (pnp_vm_step(vm, 0) != PNP_VM_RUNNING ||
+			   pnp_vm_reserved(vm, PNP_VM_ID_JITTER_ENABLED) != 1U ||
+			   pnp_vm_step(vm, 0) != PNP_VM_WAITING ||
+			   pnp_vm_step(vm, PNP_VM_KEY_DOWN_MS) != PNP_VM_RUNNING ||
+			   pnp_vm_step(vm, PNP_VM_KEY_DOWN_MS) != PNP_VM_WAITING ||
+			   pnp_vm_deadline(vm) != PNP_VM_KEY_DOWN_MS + PNP_VM_KEY_GAP_MS) {
+			wrong = "does not keep the fixed gap while jitter is on";
 		}
 
 		if (wrong != NULL) {
@@ -2972,15 +2986,16 @@ static bool vm_check_draw_bounds(char message[VM_CHECK_MESSAGE_SIZE])
 
 /*
  * A draw takes the values that the machine keeps: the caller is asked for the
- * random integer, and not for its bounds.
+ * random integer, and neither for its bounds nor for the two values of jitter.
  */
 static bool vm_check_draw_kept(char message[VM_CHECK_MESSAGE_SIZE])
 {
 	struct pnp_vm *vm = &vm_check_machine;
 	struct vm_check_drawer drawer = {0};
-	/* A pool of one register; the random integer to the register. */
-	uint8_t image[14] = {0xE8, 0xE8, 0x00, 0x00, 0xE8, 0xE8, 0xE8,
-			     0x01, 0x00, 0x01, 0xA8, 0x42, 0x00, 0x00};
+	/* A pool of one register; jitter on; the random integer to the register; two keystrokes. */
+	uint8_t image[26] = {0xE8, 0xE8, 0x00, 0x00, 0xE8, 0xE8, 0xE8, 0x01, 0xA2,
+			     0x42, 0x68, 0x42, 0x00, 0x00, 0xE8, 0x01, 0x00, 0x01,
+			     0xA8, 0x42, 0x00, 0x00, 0x04, 0x00, 0x05, 0x00};
 	int64_t now = 0;
 
 	return vm_check_expect(
@@ -2990,8 +3005,10 @@ static bool vm_check_draw_kept(char message[VM_CHECK_MESSAGE_SIZE])
 	       vm_check_expect(message,
 			       vm_check_to_end(vm, &now) && pnp_vm_fault(vm) == PNP_VM_FAULT_NONE,
 			       "a payload that draws does not end") &&
-	       vm_check_expect(message, drawer.calls == 1U && drawer.bounds[0] == 10U,
-			       "the integer does not draw from the kept values") &&
+	       vm_check_expect(message,
+			       drawer.calls == 3U && drawer.bounds[0] == 10U &&
+				       drawer.bounds[1] == 21U && drawer.bounds[2] == 21U,
+			       "the integer and the gaps do not draw from the kept values") &&
 	       vm_check_expect(message, drawer.asked == 1U && drawer.asked_kept == 0U,
 			       "the caller is asked for a value that a draw takes");
 }

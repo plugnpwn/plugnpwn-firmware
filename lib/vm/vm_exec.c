@@ -201,6 +201,25 @@ static int64_t vm_after(int64_t now, int64_t ms)
 }
 
 /*
+ * Starts the gap before the next press, in the step that lets go. While the
+ * payload has jitter on and the port draws, the gap is one draw from 0 to the
+ * jitter maximum, both included; otherwise it is the fixed gap. Both values
+ * are the ones that the machine keeps: the caller is not asked for them.
+ */
+static void vm_gap(struct pnp_vm *vm, int64_t now)
+{
+	int64_t gap = PNP_VM_KEY_GAP_MS;
+
+	if (pnp_vm_reserved(vm, PNP_VM_ID_JITTER_ENABLED) != 0U && vm_can_draw(vm)) {
+		uint32_t most = pnp_vm_reserved(vm, PNP_VM_ID_JITTER_MAX);
+
+		gap = (int64_t)vm_draw(vm, most + 1U);
+	}
+
+	vm->next_press = vm_after(now, gap);
+}
+
+/*
  * Starts a keystroke: its key and modifiers go down on top of the hold table.
  * A key that comes with modifiers that are not held yet goes down after them,
  * and its release lets it go before them. The modifier flag stays as it is.
@@ -292,7 +311,7 @@ static void vm_table_let_go(struct pnp_vm *vm, int64_t now, uint8_t usage, uint8
 
 	vm_kbd_let_go(vm, usage, modifiers);
 	vm_kbd_report(vm, 0U, 0U);
-	vm->next_press = vm_after(now, PNP_VM_KEY_GAP_MS);
+	vm_gap(vm, now);
 }
 
 /* The events that end the wait of an instruction word; a wait for a change takes either. */
@@ -588,7 +607,7 @@ static enum pnp_vm_status vm_execute(struct pnp_vm *vm, int64_t now)
 	case VM_RESET:
 		vm->flag = false;
 		vm_kbd_reset(vm);
-		vm->next_press = vm_after(now, PNP_VM_KEY_GAP_MS);
+		vm_gap(vm, now);
 		return PNP_VM_RUNNING;
 	case VM_ASSIGN:
 		value = vm_slot_read(vm, at + 2U);
@@ -848,7 +867,7 @@ enum pnp_vm_status pnp_vm_step(struct pnp_vm *vm, int64_t now_ms)
 
 		/* Back to the hold table alone. */
 		vm_kbd_report(vm, 0U, 0U);
-		vm->next_press = vm_after(now_ms, PNP_VM_KEY_GAP_MS);
+		vm_gap(vm, now_ms);
 		/* A restore of the lock state goes on with its next stroke, if it has one left. */
 		vm->state = (vm->restore_locks != 0U) ? VM_RESTORING : VM_READY;
 		return PNP_VM_RUNNING;

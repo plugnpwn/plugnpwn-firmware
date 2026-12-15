@@ -40,6 +40,7 @@ config PNP_VM_KEY_GAP_MS
 	  instruction that presses a key or a modifier. Each of them starts
 	  the wait, also when it lets nothing go. The wait counts from the
 	  time given to the step that lets go, also when its reports took
-	  time.
+	  time. While a payload has jitter on and the caller draws random
+	  numbers, a random wait takes the place of this one.
 
 endif # PNP_VM

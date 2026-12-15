@@ -137,12 +137,12 @@ void vm_reserved_init(struct pnp_vm *vm)
 	}
 }
 
-static bool vm_can_draw(const struct pnp_vm *vm)
+bool vm_can_draw(const struct pnp_vm *vm)
 {
 	return vm->port != NULL && vm->port->random != NULL;
 }
 
-static uint32_t vm_draw(struct pnp_vm *vm, uint32_t bound)
+uint32_t vm_draw(struct pnp_vm *vm, uint32_t bound)
 {
 	/*
 	 * A number that is not below the bound breaks the port's contract. It is

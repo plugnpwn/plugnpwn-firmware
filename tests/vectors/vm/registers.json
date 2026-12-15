@@ -436,7 +436,7 @@
   },
   {
    "name": "reserved/jitter-keeps-the-gap",
-   "what": "$_JITTER_ENABLED and $_JITTER_MAX keep what the payload writes, and the gap between two keystrokes stays as it is: the machine keeps the two values and does not vary the gap yet.",
+   "what": "$_JITTER_ENABLED and $_JITTER_MAX keep what the payload writes, and without the port's random member the gap between two keystrokes stays as it is.",
    "image": "e8e8 6400 e8e8 e801 a242 6842 0000 e801 a342 0001 0000 0400 0500",
    "expect": {
     "end": "done none",

@@ -166,5 +166,11 @@ size_t bot_cb_read_format_capacities(uint8_t cb[BOT_CB_MAX], uint16_t length);
 size_t bot_cb_read_capacity(uint8_t cb[BOT_CB_MAX]);
 size_t bot_cb_read(uint8_t cb[BOT_CB_MAX], uint32_t lba, uint16_t blocks);
 size_t bot_cb_write(uint8_t cb[BOT_CB_MAX], uint32_t lba, uint16_t blocks);
+/* READ (10) padded with zeros to 12 bytes, which the mass storage class takes as well. */
+size_t bot_cb_read_padded(uint8_t cb[BOT_CB_MAX], uint32_t lba, uint16_t blocks);
+/* The first 6 bytes of READ (10) of block 0: the mass storage class takes no READ (10) so short. */
+size_t bot_cb_read_cut(uint8_t cb[BOT_CB_MAX]);
+/* SYNCHRONIZE CACHE (10), which the mass storage class does not take. */
+size_t bot_cb_synchronize_cache(uint8_t cb[BOT_CB_MAX]);
 
 #endif /* TEST_LIB_USB_DEVICE_BOT_H_ */

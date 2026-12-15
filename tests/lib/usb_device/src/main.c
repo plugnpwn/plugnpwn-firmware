@@ -18,9 +18,10 @@
  *
  * In an image with the drive, the test's RAM disk carries the drive's name,
  * and the host talks to the drive through the Bulk-Only Transport of bot.c
- * over its bulk pipes. The image without the drive checks the refusal of a
- * set with it, and the image with a second logical unit a presentation that
- * fails.
+ * over its bulk pipes. The last cases read what the library counts of the
+ * host's command blocks and tells its listener. The image without the drive
+ * checks the refusal of a set with it, and the image with a second logical
+ * unit a presentation that fails.
  */
 
 #include <errno.h>
@@ -35,6 +36,7 @@
 #include <zephyr/drivers/usb/uhc.h>
 #include <zephyr/kernel.h>
 #include <zephyr/net_buf.h>
+#include <zephyr/storage/disk_access.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
@@ -1572,6 +1574,296 @@ ZTEST(usb_device, test_13_failed_presentation)
 	device_down();
 }
 
+/* The class's thread, which the class defines with K_THREAD_DEFINE() under this name. */
+extern const k_tid_t usbd_msc;
+
+/*
+ * What the two storage listeners heard: for each, its calls and those for a
+ * READ (10) or WRITE (10). And the command count that the latest call read, and
+ * whether a call ran outside the class's thread.
+ */
+static atomic_t storage_calls[2];
+static atomic_t storage_read_writes[2];
+static atomic_t storage_seen_commands;
+static atomic_t storage_elsewhere;
+
+/* Runs in the class's thread: it only records. */
+static void storage_record(const size_t listener, const bool read_write)
+{
+	struct pnp_usb_device_storage_stats stats;
+
+	if (k_current_get() != usbd_msc) {
+		(void)atomic_set(&storage_elsewhere, 1);
+	}
+
+	pnp_usb_device_storage_stats(&stats);
+	(void)atomic_set(&storage_seen_commands, (atomic_val_t)stats.commands);
+	(void)atomic_inc(&storage_calls[listener]);
+	if (read_write) {
+		(void)atomic_inc(&storage_read_writes[listener]);
+	}
+}
+
+static void storage_listener_a(bool read_write)
+{
+	storage_record(0U, read_write);
+}
+
+static void storage_listener_b(bool read_write)
+{
+	storage_record(1U, read_write);
+}
+
+/*
+ * What the counts added since @p last, which then takes them: @p commands
+ * command blocks, @p read_writes of them READ (10) or WRITE (10), the latest
+ * between @p start and now. A step without a command block leaves the uptime of
+ * the latest as it was.
+ */
+static void storage_check(struct pnp_usb_device_storage_stats *const last, const uint32_t commands,
+			  const uint32_t read_writes, const int64_t start, const char *const step)
+{
+	struct pnp_usb_device_storage_stats now;
+	const int64_t end = k_uptime_get();
+
+	pnp_usb_device_storage_stats(&now);
+	zassert_equal(now.commands - last->commands, commands, "%s: %u command blocks", step,
+		      (unsigned int)(now.commands - last->commands));
+	zassert_equal(now.read_writes - last->read_writes, read_writes, "%s: %u reads and writes",
+		      step, (unsigned int)(now.read_writes - last->read_writes));
+
+	if (commands == 0U) {
+		zassert_equal(now.last_ms, last->last_ms, "%s: the uptime of the latest moved",
+			      step);
+	} else {
+		zassert_true((now.last_ms >= start) && (now.last_ms <= end),
+			     "%s: the latest command block came outside the step", step);
+	}
+
+	*last = now;
+}
+
+/* What each listener heard in all: its calls, and those for a READ (10) or WRITE (10). */
+static void storage_heard(const atomic_val_t a_calls, const atomic_val_t a_read_writes,
+			  const atomic_val_t b_calls, const atomic_val_t b_read_writes,
+			  const char *const step)
+{
+	zassert_equal(atomic_get(&storage_calls[0]), a_calls, "%s: listener a called %ld times",
+		      step, (long)atomic_get(&storage_calls[0]));
+	zassert_equal(atomic_get(&storage_read_writes[0]), a_read_writes,
+		      "%s: listener a heard %ld reads and writes", step,
+		      (long)atomic_get(&storage_read_writes[0]));
+	zassert_equal(atomic_get(&storage_calls[1]), b_calls, "%s: listener b called %ld times",
+		      step, (long)atomic_get(&storage_calls[1]));
+	zassert_equal(atomic_get(&storage_read_writes[1]), b_read_writes,
+		      "%s: listener b heard %ld reads and writes", step,
+		      (long)atomic_get(&storage_read_writes[1]));
+}
+
+/* SYNCHRONIZE CACHE (10), sent without a data stage: the class refuses it. */
+static void drive_unknown_command(struct bot_lun *const lun)
+{
+	struct bot_result res;
+	uint8_t cb[BOT_CB_MAX];
+	const size_t cb_len = bot_cb_synchronize_cache(cb);
+
+	zassert_ok(bot_command(lun, cb, cb_len, BOT_DIR_NONE, NULL, 0U, &res),
+		   "SYNCHRONIZE CACHE (10): no valid status");
+	zassert_equal(res.status, BOT_STATUS_FAILED, "SYNCHRONIZE CACHE (10): status %u",
+		      res.status);
+}
+
+/* READ (10) cut to 6 bytes, sent without a data stage: the class refuses the block. */
+static void drive_read_cut(struct bot_lun *const lun)
+{
+	struct bot_result res;
+	uint8_t cb[BOT_CB_MAX];
+	const size_t cb_len = bot_cb_read_cut(cb);
+
+	zassert_ok(bot_command(lun, cb, cb_len, BOT_DIR_NONE, NULL, 0U, &res),
+		   "READ (10) of 6 bytes: no valid status");
+	zassert_equal(res.status, BOT_STATUS_FAILED, "READ (10) of 6 bytes: status %u", res.status);
+}
+
+/* READ (10) of the whole disk padded to 12 bytes: the command passes and moves every byte. */
+static void drive_read_padded(struct bot_lun *const lun)
+{
+	struct bot_result res;
+	uint8_t cb[BOT_CB_MAX];
+	const size_t cb_len = bot_cb_read_padded(cb, 0U, DISK_BLOCKS);
+
+	zassert_ok(bot_command(lun, cb, cb_len, BOT_DIR_IN, drive_data, sizeof(drive_data), &res),
+		   "READ (10) of 12 bytes: no valid status");
+	zassert_equal(res.status, BOT_STATUS_PASSED, "READ (10) of 12 bytes: status %u",
+		      res.status);
+	zassert_equal(res.moved, sizeof(drive_data), "READ (10) of 12 bytes: %zu bytes", res.moved);
+}
+
+/* Presents the drive set; the host enumerates and configures it. */
+static struct bot_lun *storage_drive_up(void)
+{
+	struct usb_device_descriptor desc;
+
+	set_attach(PNP_USB_FN_DRIVE, &identity_a, &drive_texts, &desc);
+	(void)host_read_config();
+	host_set_configuration();
+
+	return drive_on(DRIVE_EP_IN, DRIVE_EP_OUT);
+}
+
+ZTEST(usb_device, test_14_storage_counts)
+{
+	struct pnp_usb_device_storage_stats last;
+	struct bot_lun *lun;
+	uint32_t sectors;
+	int64_t before;
+	int64_t start;
+
+	Z_TEST_SKIP_IFDEF(CONFIG_TEST_USB_DEVICE_SECOND_LUN);
+
+	/* The counts run on from the cases before: each step checks what it added. */
+	pnp_usb_device_storage_stats(&last);
+
+	/* Enumeration, configuration and the class's request count nothing. */
+	start = k_uptime_get();
+	lun = storage_drive_up();
+	zassert_equal(host_get_max_lun(DRIVE_IFACE), 0U, "more than one logical unit");
+	storage_check(&last, 0U, 0U, start, "enumeration");
+
+	/* TEST UNIT READY moves no data: a command block, but no read or write. */
+	start = k_uptime_get();
+	zassert_equal(drive_test_unit_ready(lun), BOT_STATUS_PASSED, "not ready with a medium");
+	storage_check(&last, 1U, 0U, start, "TEST UNIT READY");
+
+	/* READ (10) and WRITE (10) count as both. */
+	start = k_uptime_get();
+	drive_read(lun);
+	storage_check(&last, 1U, 1U, start, "READ (10)");
+	start = k_uptime_get();
+	drive_write(lun);
+	storage_check(&last, 1U, 1U, start, "WRITE (10)");
+
+	/* A command that the class refuses counts too. */
+	start = k_uptime_get();
+	drive_unknown_command(lun);
+	storage_check(&last, 1U, 0U, start, "SYNCHRONIZE CACHE (10)");
+
+	/* So do READ (10) and WRITE (10) that find no medium, each as a read or write. */
+	ram_disk_set_status(DISK_STATUS_NOMEDIA);
+	start = k_uptime_get();
+	drive_check_no_medium(lun, BOT_DIR_IN);
+	drive_check_no_medium(lun, BOT_DIR_OUT);
+	zassert_equal(drive_test_unit_ready(lun), BOT_STATUS_FAILED, "ready without a medium");
+	storage_check(&last, 3U, 2U, start, "without a medium");
+	ram_disk_set_status(DISK_STATUS_OK);
+
+	/*
+	 * The class takes READ (10) at 10 bytes, or padded to 12. Cut to 6 bytes,
+	 * the block is a command that the class refuses, and no read.
+	 */
+	start = k_uptime_get();
+	drive_read_cut(lun);
+	storage_check(&last, 1U, 0U, start, "READ (10) of 6 bytes");
+	start = k_uptime_get();
+	drive_read_padded(lun);
+	storage_check(&last, 1U, 1U, start, "READ (10) of 12 bytes");
+
+	/* After a sleep of a tick at least, the next command block has a later uptime. */
+	before = last.last_ms;
+	k_msleep(1);
+	start = k_uptime_get();
+	zassert_equal(drive_test_unit_ready(lun), BOT_STATUS_PASSED, "not ready, medium back");
+	storage_check(&last, 1U, 0U, start, "TEST UNIT READY after a sleep");
+	zassert_true(last.last_ms > before, "the uptime of the latest did not move");
+
+	/*
+	 * The device's own calls of the disk do not pass through the class: none
+	 * counts. The sector goes through drive_data, as the test's stack is small.
+	 */
+	start = k_uptime_get();
+	zassert_equal(disk_access_status(CONFIG_PNP_USB_DEVICE_DISK), DISK_STATUS_OK);
+	zassert_ok(disk_access_ioctl(CONFIG_PNP_USB_DEVICE_DISK, DISK_IOCTL_GET_SECTOR_COUNT,
+				     &sectors));
+	zassert_ok(disk_access_read(CONFIG_PNP_USB_DEVICE_DISK, drive_data, 0U, 1U));
+	zassert_ok(disk_access_write(CONFIG_PNP_USB_DEVICE_DISK, drive_data, 0U, 1U));
+	zassert_ok(disk_access_ioctl(CONFIG_PNP_USB_DEVICE_DISK, DISK_IOCTL_CTRL_SYNC, NULL));
+	storage_check(&last, 0U, 0U, start, "the device's calls");
+
+	/* Nothing resets the counts: a removal and a new presentation add nothing. */
+	device_down();
+	lun = storage_drive_up();
+	storage_check(&last, 0U, 0U, start, "a new presentation");
+	start = k_uptime_get();
+	drive_read(lun);
+	storage_check(&last, 1U, 1U, start, "READ (10) after it");
+
+	device_down();
+}
+
+ZTEST(usb_device, test_15_storage_listener)
+{
+	struct pnp_usb_device_storage_stats last;
+	struct bot_lun *lun;
+	int64_t start;
+
+	Z_TEST_SKIP_IFDEF(CONFIG_TEST_USB_DEVICE_SECOND_LUN);
+
+	for (size_t i = 0U; i < ARRAY_SIZE(storage_calls); i++) {
+		(void)atomic_clear(&storage_calls[i]);
+		(void)atomic_clear(&storage_read_writes[i]);
+	}
+
+	(void)atomic_clear(&storage_elsewhere);
+	lun = storage_drive_up();
+
+	/*
+	 * One call for each command block, refused or not, which tells a READ (10)
+	 * or WRITE (10) from the others. It comes after the counts include the
+	 * block.
+	 */
+	pnp_usb_device_storage_listener(storage_listener_a);
+	pnp_usb_device_storage_stats(&last);
+	zassert_equal(drive_test_unit_ready(lun), BOT_STATUS_PASSED, "not ready with a medium");
+	storage_heard(1, 0, 0, 0, "TEST UNIT READY");
+	zassert_equal((uint32_t)atomic_get(&storage_seen_commands), last.commands + 1U,
+		      "the listener read the counts without its command block");
+	drive_read(lun);
+	storage_heard(2, 1, 0, 0, "READ (10)");
+	drive_write(lun);
+	storage_heard(3, 2, 0, 0, "WRITE (10)");
+	drive_unknown_command(lun);
+	storage_heard(4, 2, 0, 0, "SYNCHRONIZE CACHE (10)");
+	pnp_usb_device_storage_stats(&last);
+	zassert_equal((uint32_t)atomic_get(&storage_seen_commands), last.commands,
+		      "the listener read the counts without its command block");
+
+	/* A second listener replaces the first. */
+	pnp_usb_device_storage_listener(storage_listener_b);
+	zassert_equal(drive_test_unit_ready(lun), BOT_STATUS_PASSED, "not ready with a medium");
+	drive_read(lun);
+	storage_heard(4, 2, 2, 1, "after the replacement");
+
+	/* Removed, no listener hears the command blocks, which still count. */
+	pnp_usb_device_storage_listener(NULL);
+	pnp_usb_device_storage_stats(&last);
+	start = k_uptime_get();
+	zassert_equal(drive_test_unit_ready(lun), BOT_STATUS_PASSED, "not ready with a medium");
+	drive_write(lun);
+	storage_check(&last, 2U, 1U, start, "without a listener");
+	storage_heard(4, 2, 2, 1, "without a listener");
+
+	/* A listener set again hears the command blocks after it. */
+	pnp_usb_device_storage_listener(storage_listener_a);
+	drive_read(lun);
+	storage_heard(5, 3, 2, 1, "the first listener again");
+
+	zassert_equal(atomic_get(&storage_elsewhere), 0,
+		      "a listener ran outside the class's thread");
+
+	pnp_usb_device_storage_listener(NULL);
+	device_down();
+}
+
 #endif /* CONFIG_PNP_USB_DEVICE_DRIVE */
 
 /* The host controller is on before any connect: before uhc_init() it drops the connect event. */
@@ -1640,9 +1932,10 @@ static void usb_device_after(void *fixture)
 
 #if defined(CONFIG_PNP_USB_DEVICE_DRIVE)
 	/*
-	 * A case that failed may have left the disk without its medium. Only an
-	 * image with the drive builds the disk.
+	 * A case that failed may have left a storage listener set, or the disk
+	 * without its medium. Only an image with the drive builds either.
 	 */
+	pnp_usb_device_storage_listener(NULL);
 	ram_disk_set_status(DISK_STATUS_OK);
 #endif
 }

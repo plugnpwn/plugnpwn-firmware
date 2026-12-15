@@ -42,8 +42,10 @@
 #define OP_READ_CAPACITY          0x25U
 #define OP_READ                   0x28U
 #define OP_WRITE                  0x2AU
+#define OP_SYNCHRONIZE_CACHE      0x35U
 #define CB6_LEN                   6U
 #define CB10_LEN                  10U
+#define CB12_LEN                  12U
 
 /* Byte 4 of START STOP UNIT, with the power condition 0: LOEJ and START. */
 #define SSU_LOAD_EJECT 0x02U
@@ -260,4 +262,27 @@ size_t bot_cb_read(uint8_t cb[BOT_CB_MAX], uint32_t lba, uint16_t blocks)
 size_t bot_cb_write(uint8_t cb[BOT_CB_MAX], uint32_t lba, uint16_t blocks)
 {
 	return cb_rw(cb, OP_WRITE, lba, blocks);
+}
+
+size_t bot_cb_read_padded(uint8_t cb[BOT_CB_MAX], uint32_t lba, uint16_t blocks)
+{
+	/* cb_rw() cleared the whole block, so bytes 10 and 11 are the padding's zeros. */
+	(void)cb_rw(cb, OP_READ, lba, blocks);
+
+	return CB12_LEN;
+}
+
+size_t bot_cb_read_cut(uint8_t cb[BOT_CB_MAX])
+{
+	(void)cb_rw(cb, OP_READ, 0U, 0U);
+
+	return CB6_LEN;
+}
+
+size_t bot_cb_synchronize_cache(uint8_t cb[BOT_CB_MAX])
+{
+	memset(cb, 0, BOT_CB_MAX);
+	cb[0] = OP_SYNCHRONIZE_CACHE;
+
+	return CB10_LEN;
 }

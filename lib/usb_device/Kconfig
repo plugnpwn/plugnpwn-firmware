@@ -22,6 +22,7 @@ if PNP_USB_DEVICE
 config PNP_USB_DEVICE_DRIVE
 	bool "Drive function"
 	depends on USBD_MSC_CLASS
+	depends on !LTO
 	help
 	  The drive function: the mass storage class's logical unit on the disk
 	  that PNP_USB_DEVICE_DISK names, with INQUIRY texts that are set at
@@ -33,6 +34,11 @@ config PNP_USB_DEVICE_DRIVE
 	  while the front disk is lent: the class's thread may then be inside a
 	  call of the card, and the device stack cannot wait for it. The drive
 	  is withdrawn first.
+
+	  The library counts the command blocks that the host sends to the
+	  drive: it intercepts the class's scsi_cmd() at link time. With
+	  link-time optimisation the class's call may be resolved without the
+	  interception.
 
 config PNP_USB_DEVICE_DISK
 	string "Disk of the drive function"

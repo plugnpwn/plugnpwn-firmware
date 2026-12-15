@@ -34,6 +34,13 @@ west build -b plugnpwn/rp2350a/m33_0 -d build/boot_marker bringup/boot_marker
 The image to program is `zephyr/zephyr.uf2` in the build directory.
 `west twister -T bringup --integration` builds every image for the boards it names.
 
+For one diagnostic measurement, the snippet `clk-sys-125mhz` runs the PlugnPwn board's
+system clock at 125 MHz instead of 150 MHz: add `-S clk-sys-125mhz` to the build command of
+any image, with a build directory of its own or with `-p always`, because a build directory
+keeps the snippets of its first build. It is diagnostic only: such an image is never the one
+that the board's emission measurements describe, and it is never shipped.
+[Its page](../snippets/clk-sys-125mhz/README.md) says what it changes and what to look at.
+
 ## Console
 
 The console is UART0 at 115200 baud, as the board sets it. For PlugnPwn, its pins and how

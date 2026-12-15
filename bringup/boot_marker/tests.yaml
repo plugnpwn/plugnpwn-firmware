@@ -15,3 +15,15 @@ tests:
     integration_platforms:
       - plugnpwn/rp2350a/m33_0
       - rpi_pico2/rp2350a/m33_0
+  bringup.boot_marker.clk_sys_125mhz:
+    # The image with the system clock at 125 MHz. The snippet has settings for
+    # this board only.
+    build_only: true
+    tags:
+      - bringup
+    extra_args:
+      - SNIPPET=clk-sys-125mhz
+    platform_allow:
+      - plugnpwn/rp2350a/m33_0
+    integration_platforms:
+      - plugnpwn/rp2350a/m33_0

@@ -11,8 +11,35 @@
 
 /* The payload cannot write the variable. */
 #define VM_READ_ONLY 0x01U
-/* Every read is a new random draw, which the caller must supply. */
+/* Every read is a new random value: the caller supplies it, or the port's random draws it. */
 #define VM_DRAWN     0x02U
+
+/* The bounds of the random integer, which may come in either order. */
+#define VM_ID_RANDOM_MIN 0x42F0U
+#define VM_ID_RANDOM_MAX 0x42F1U
+
+/*
+ * The characters that a draw picks from, in their order: the lower-case
+ * letters, the upper-case letters, the digits, then the special characters.
+ */
+#define VM_LETTERS    26U
+#define VM_DIGITS     10U
+#define VM_SPECIALS   10U
+#define VM_CHARACTERS (2U * VM_LETTERS + VM_DIGITS + VM_SPECIALS)
+
+static const uint8_t vm_specials[VM_SPECIALS] = {'!', '@', '#', '$', '%', '^', '&', '*', '(', ')'};
+
+/*
+ * The map of the random keys: the last registers of the pool, one slot for
+ * the key of each letter, a to z, then one for each digit, 1 to 9 and 0. A
+ * slot is a usage with its modifiers in the high byte; a compiler stores
+ * every slot with Left Shift, the bit below.
+ */
+#define VM_MAP_SLOTS (VM_LETTERS + VM_DIGITS)
+#define VM_MAP_SHIFT 0x0200U
+
+/* The low byte of the first drawn id that is a key: the keys are the last ones. */
+#define VM_FIRST_KEY 0xFAU
 
 struct vm_reserved {
 	/* The low byte of the id; the high byte is the reserved page. */
@@ -110,6 +137,131 @@ void vm_reserved_init(struct pnp_vm *vm)
 	}
 }
 
+bool vm_can_draw(const struct pnp_vm *vm)
+{
+	return vm->port != NULL && vm->port->random != NULL;
+}
+
+uint32_t vm_draw(struct pnp_vm *vm, uint32_t bound)
+{
+	/*
+	 * A number that is not below the bound breaks the port's contract. It is
+	 * brought below the bound all the same, so that a value stays in its
+	 * class and nothing outside the map and the tables is read.
+	 */
+	return vm->port->random(vm->ctx, bound) % bound;
+}
+
+/* The random integer, between the two bounds that the machine keeps, in either order. */
+static uint16_t vm_integer(struct pnp_vm *vm)
+{
+	uint16_t first = pnp_vm_reserved(vm, VM_ID_RANDOM_MIN);
+	uint16_t second = pnp_vm_reserved(vm, VM_ID_RANDOM_MAX);
+	uint16_t low = (first < second) ? first : second;
+	uint16_t high = (first < second) ? second : first;
+
+	return (uint16_t)(low + vm_draw(vm, (uint32_t)high - low + 1U));
+}
+
+/* The character at a place in the order of the characters that a draw picks from. */
+static uint16_t vm_character(uint32_t place)
+{
+	if (place < VM_LETTERS) {
+		return (uint16_t)('a' + place);
+	}
+
+	place -= VM_LETTERS;
+	if (place < VM_LETTERS) {
+		return (uint16_t)('A' + place);
+	}
+
+	place -= VM_LETTERS;
+	if (place < VM_DIGITS) {
+		return (uint16_t)('0' + place);
+	}
+
+	return vm_specials[place - VM_DIGITS];
+}
+
+/*
+ * The key in a slot of the map, with Shift as the slot has it or cleared.
+ * The machine never sets a bit. Slot s is unit n - 35 + s of a pool of n
+ * registers: the map is the end of the pool, wherever a compiler put the
+ * word that it writes before it.
+ */
+static uint16_t vm_key(const struct pnp_vm *vm, uint32_t slot, bool shift)
+{
+	uint16_t key = vm_word(vm, vm->registers - (VM_MAP_SLOTS - 1U) + slot);
+
+	return shift ? key : (uint16_t)(key & ~VM_MAP_SHIFT);
+}
+
+/*
+ * The value of a read of a drawn id: one call of the port's random member,
+ * whose number becomes a value of the id's class. A key needs the map: a pool
+ * too small to hold one asks for no draw, and the value cannot be had.
+ */
+static bool vm_reserved_draw(struct pnp_vm *vm, uint8_t low, uint16_t *value)
+{
+	uint32_t number;
+
+	if (low >= VM_FIRST_KEY && vm->registers < VM_MAP_SLOTS) {
+		return false;
+	}
+
+	switch (low) {
+	case 0xA8U:
+		*value = vm_integer(vm);
+		break;
+	case 0xF3U:
+		/* 16 bits: any value, 0 among them. */
+		*value = (uint16_t)vm_draw(vm, 0x10000U);
+		break;
+	case 0xF4U:
+		*value = vm_character(vm_draw(vm, VM_LETTERS));
+		break;
+	case 0xF5U:
+		*value = vm_character(VM_LETTERS + vm_draw(vm, VM_LETTERS));
+		break;
+	case 0xF6U:
+		*value = vm_character(vm_draw(vm, 2U * VM_LETTERS));
+		break;
+	case 0xF7U:
+		*value = vm_character(2U * VM_LETTERS + vm_draw(vm, VM_DIGITS));
+		break;
+	case 0xF8U:
+		*value = vm_character(2U * VM_LETTERS + VM_DIGITS + vm_draw(vm, VM_SPECIALS));
+		break;
+	case 0xF9U:
+		*value = vm_character(vm_draw(vm, VM_CHARACTERS));
+		break;
+	case 0xFAU:
+		*value = vm_key(vm, vm_draw(vm, VM_LETTERS), false);
+		break;
+	case 0xFBU:
+		*value = vm_key(vm, vm_draw(vm, VM_LETTERS), true);
+		break;
+	case 0xFCU:
+		*value = vm_key(vm, VM_LETTERS + vm_draw(vm, VM_DIGITS), false);
+		break;
+	case 0xFDU:
+		*value = vm_key(vm, VM_LETTERS + vm_draw(vm, VM_DIGITS), true);
+		break;
+	case 0xFEU:
+		/* Any key: each slot with Shift cleared, then each with Shift as stored. */
+		number = vm_draw(vm, 2U * VM_MAP_SLOTS);
+		*value = vm_key(vm, number % VM_MAP_SLOTS, number >= VM_MAP_SLOTS);
+		break;
+	default:
+		/* 0xFF, a letter key: each letter with Shift cleared, then with Shift as stored. */
+		number = vm_draw(vm, 2U * VM_LETTERS);
+		*value = vm_key(vm, number % VM_LETTERS, number >= VM_LETTERS);
+		break;
+	}
+
+	return true;
+}
+
 uint16_t vm_reserved_read(struct pnp_vm *vm, uint16_t id)
 {
 	uint16_t value;
@@ -133,9 +285,13 @@ uint16_t vm_reserved_read(struct pnp_vm *vm, uint16_t id)
 	}
 
 	if ((vm_reserved[i].flags & VM_DRAWN) != 0U) {
-		/* Nobody draws the value: the instruction cannot run. */
-		vm->unsupported = true;
-		return 0U;
+		if (!vm_can_draw(vm) || !vm_reserved_draw(vm, vm_reserved[i].low, &value)) {
+			/* Nobody supplies or draws the value: the instruction cannot run. */
+			vm->unsupported = true;
+			return 0U;
+		}
+
+		return value;
 	}
 
 	return vm->reserved[i];

@@ -1,0 +1,326 @@
+{
+ "about": "Random values that the port's random member draws, and jitter: the bound that each read asks for, how the machine turns the number drawn into an integer, a character or a key of the map of the random keys, where that map lies in the pool, and the gap before a key press while jitter is on. The draws are the numbers that the calls of random give, in order.",
+ "cases": [
+  {
+   "name": "random/key-classes",
+   "what": "Each class of random key asks for its bound and takes the key of its slot in the map: a letter key and a digit key with Shift cleared or as stored, then any key and any letter key, with Shift cleared for the lower half of the numbers and as stored for the upper half.",
+   "ruling": "R37",
+   "image": "e8e8 eeee 0402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 1002 1102 1202 1302 1402 1502 1602 1702 1802 1902 1a02 1b02 1c02 1d02 1e02 1f02 2002 2102 2202 2302 2402 2502 2602 2702 e8e8 e9e9 fa42 e9e9 fb42 e9e9 fc42 e9e9 fd42 e9e9 fe42 e9e9 fe42 e9e9 ff42 e9e9 ff42",
+   "draws": [3, 3, 0, 9, 35, 36, 25, 26],
+   "expect": {
+    "end": "done none",
+    "time": 75,
+    "strokes": ["0007", "0207", "001e", "0227", "0027", "0204", "001d", "0204"],
+    "bounds": [26, 26, 10, 10, 72, 72, 52, 52]
+   }
+  },
+  {
+   "name": "random/map-without-its-word",
+   "what": "The map is the last 36 registers of the pool also when the word that a compiler writes before it is missing.",
+   "ruling": "R23",
+   "image": "e8e8 0402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 1002 1102 1202 1302 1402 1502 1602 1702 1802 1902 1a02 1b02 1c02 1d02 1e02 1f02 2002 2102 2202 2302 2402 2502 2602 2702 e8e8 e9e9 fa42",
+   "draws": [25],
+   "expect": {
+    "end": "done none",
+    "strokes": ["001d"],
+    "bounds": [26]
+   }
+  },
+  {
+   "name": "random/map-after-registers",
+   "what": "The registers of the payload come before the map, which is the end of the pool: the last slot is the last register.",
+   "ruling": "R23",
+   "image": "e8e8 0000 0100 eeee 0402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 1002 1102 1202 1302 1402 1502 1602 1702 1802 1902 1a02 1b02 1c02 1d02 1e02 1f02 2002 2102 2202 2302 2402 2502 2602 2702 e8e8 e9e9 fc42",
+   "draws": [9],
+   "expect": {
+    "end": "done none",
+    "strokes": ["0027"],
+    "bounds": [10]
+   }
+  },
+  {
+   "name": "random/map-word-elsewhere",
+   "what": "The word that a compiler writes before the map is not looked for: with another register between that word and the map, the map is still the end of the pool.",
+   "ruling": "R23",
+   "image": "e8e8 eeee 1234 0402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 1002 1102 1202 1302 1402 1502 1602 1702 1802 1902 1a02 1b02 1c02 1d02 1e02 1f02 2002 2102 2202 2302 2402 2502 2602 2702 e8e8 e9e9 fa42",
+   "draws": [0],
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004"],
+    "bounds": [26]
+   }
+  },
+  {
+   "name": "random/no-map",
+   "what": "A pool of 35 registers holds no map: a random key is not drawn, and the payload ends as unsupported.",
+   "ruling": "R23",
+   "image": "e8e8 0402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 1002 1102 1202 1302 1402 1502 1602 1702 1802 1902 1a02 1b02 1c02 1d02 1e02 1f02 2002 2102 2202 2302 2402 2502 2602 e8e8 e9e9 fa42",
+   "draws": [],
+   "expect": {
+    "end": "done unsupported",
+    "time": 0,
+    "reports": ["0 0000000000000000"],
+    "bounds": []
+   }
+  },
+  {
+   "name": "random/no-pool",
+   "what": "An image without a pool has no map either: a random key ends the payload without a draw.",
+   "ruling": "R23",
+   "image": "e9e9 fa42",
+   "draws": [],
+   "expect": {
+    "end": "done unsupported",
+    "bounds": []
+   }
+  },
+  {
+   "name": "random/key-kept-by-a-register",
+   "what": "An assignment from a random key stores the finished key: both keystrokes of the register strike the same key, from one draw.",
+   "ruling": "R23",
+   "image": "e8e8 0000 eeee 0402 0502 0602 0702 0802 0902 0a02 0b02 0c02 0d02 0e02 0f02 1002 1102 1202 1302 1402 1502 1602 1702 1802 1902 1a02 1b02 1c02 1d02 1e02 1f02 2002 2102 2202 2302 2402 2502 2602 2702 e8e8 e801 0001 fb42 0000 e9e9 0001 e9e9 0001",
+   "draws": [4],
+   "expect": {
+    "end": "done none",
+    "strokes": ["0208", "0208"],
+    "bounds": [26]
+   }
+  },
+  {
+   "name": "random/integer-in-its-bounds",
+   "what": "The random integer asks for a number below the size of its range and adds the lower bound: from 20 to 40, the number 20 gives 40.",
+   "ruling": "R37",
+   "image": "e8e8 1400 2800 0000 e8e8 e801 f042 0001 0000 e801 f142 0002 0000 e801 0003 a842 0000",
+   "draws": [20],
+   "expect": {
+    "end": "done none",
+    "registers": ["14", "28", "28"],
+    "writes": ["42f0 14", "42f1 28"],
+    "bounds": [21]
+   }
+  },
+  {
+   "name": "random/integer-bounds-in-either-order",
+   "what": "The bounds of the random integer may come in either order: from 40 to 20 the range is the same, and the number 0 gives 20.",
+   "ruling": "R37",
+   "image": "e8e8 2800 1400 0000 e8e8 e801 f042 0001 0000 e801 f142 0002 0000 e801 0003 a842 0000",
+   "draws": [0],
+   "expect": {
+    "end": "done none",
+    "registers": ["28", "14", "14"],
+    "bounds": [21]
+   }
+  },
+  {
+   "name": "random/integer-default-bounds",
+   "what": "Until the payload writes its bounds, the random integer is from 0 to 9.",
+   "ruling": "R37",
+   "image": "e8e8 0000 e8e8 e801 0001 a842 0000",
+   "draws": [9],
+   "expect": {
+    "end": "done none",
+    "registers": ["9"],
+    "bounds": [10]
+   }
+  },
+  {
+   "name": "random/integer-whole-range",
+   "what": "The bounds 0 and FFFF ask for the largest bound, 65536, and its largest number gives FFFF.",
+   "ruling": "R37",
+   "image": "e8e8 ffff 0000 e8e8 e801 f142 0001 0000 e801 0002 a842 0000",
+   "draws": [65535],
+   "expect": {
+    "end": "done none",
+    "registers": ["ffff", "ffff"],
+    "bounds": [65536]
+   }
+  },
+  {
+   "name": "random/characters",
+   "what": "Each class of random character asks for its bound and gives its character: 16 bits as drawn, a lower-case letter, an upper-case letter, a letter, a digit, a special character, and a character of any of these classes.",
+   "ruling": "R37",
+   "image": "e8e8 0000 0000 0000 0000 0000 0000 0000 e8e8 e801 0001 f342 0000 e801 0002 f442 0000 e801 0003 f542 0000 e801 0004 f642 0000 e801 0005 f742 0000 e801 0006 f842 0000 e801 0007 f942 0000",
+   "draws": [4660, 25, 0, 26, 9, 1, 62],
+   "expect": {
+    "end": "done none",
+    "registers": ["1234", "7a", "41", "41", "39", "40", "21"],
+    "bounds": [65536, 26, 26, 52, 10, 10, 72]
+   }
+  },
+  {
+   "name": "random/special-characters",
+   "what": "The special characters come in the order !@#$%^&*(): the numbers 0 to 9 give them as a special character, and the numbers 62 to 71, after the letters and the digits, as a character of any class.",
+   "ruling": "R37",
+   "image": "e8e8 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 e8e8 e801 0001 f842 0000 e801 0002 f842 0000 e801 0003 f842 0000 e801 0004 f842 0000 e801 0005 f842 0000 e801 0006 f842 0000 e801 0007 f842 0000 e801 0008 f842 0000 e801 0009 f842 0000 e801 000a f842 0000 e801 000b f942 0000 e801 000c f942 0000 e801 000d f942 0000 e801 000e f942 0000 e801 000f f942 0000 e801 0010 f942 0000 e801 0011 f942 0000 e801 0012 f942 0000 e801 0013 f942 0000 e801 0014 f942 0000",
+   "draws": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71],
+   "expect": {
+    "end": "done none",
+    "registers": [
+     "21", "40", "23", "24", "25", "5e", "26", "2a", "28", "29",
+     "21", "40", "23", "24", "25", "5e", "26", "2a", "28", "29"
+    ],
+    "bounds": [10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 72, 72, 72, 72, 72, 72, 72, 72, 72, 72]
+   }
+  },
+  {
+   "name": "random/supplied-value-first",
+   "what": "A random value that the caller supplies is used as it is: nothing is drawn, and a key needs no map.",
+   "ruling": "R28",
+   "image": "e9e9 fa42",
+   "inputs": {
+    "42fa": "4"
+   },
+   "draws": [],
+   "expect": {
+    "end": "done none",
+    "strokes": ["0004"],
+    "bounds": []
+   }
+  },
+  {
+   "name": "random/supplied-before-a-draw",
+   "what": "A random integer that the caller supplies is used as it is, also while the port could draw it: random is not called.",
+   "ruling": "R28",
+   "image": "e8e8 0000 e8e8 e801 0001 a842 0000",
+   "inputs": {
+    "42a8": "7"
+   },
+   "draws": [],
+   "expect": {
+    "end": "done none",
+    "registers": ["7"],
+    "bounds": []
+   }
+  },
+  {
+   "name": "random/identifiers",
+   "what": "Random identifiers of an attack mode statement are drawn one by one: the vendor id and the product id as 16 bits, then each character of the strings in its class.",
+   "ruling": "R37",
+   "image": "f1f1 f5f5 f342 f6f6 f342 f9f9 f542 f542 f9f9 fbfb f742 fbfb f1f1",
+   "draws": [4660, 43981, 0, 25, 9],
+   "expect": {
+    "end": "done none",
+    "attackmodes": ["1 vid=1234 pid=abcd man=41,5a serial=39"],
+    "bounds": [65536, 65536, 26, 26, 10]
+   }
+  },
+  {
+   "name": "random/integer-uses-the-kept-bounds",
+   "what": "The random integer takes its bounds from the values that the machine keeps: values that the caller supplies for them are not used.",
+   "ruling": "R37",
+   "image": "e8e8 0000 e8e8 e801 0001 a842 0000",
+   "inputs": {
+    "42f0": "5",
+    "42f1": "6"
+   },
+   "draws": [9],
+   "expect": {
+    "end": "done none",
+    "registers": ["9"],
+    "bounds": [10]
+   }
+  },
+  {
+   "name": "jitter/draws-the-gap",
+   "what": "While jitter is on, each gap is one draw from 0 to the jitter maximum, both included: here 7, 0 and 100 milliseconds. The last gap is drawn when the last key goes up, although no press follows.",
+   "ruling": "R38",
+   "image": "e8e8 6400 e8e8 e801 a242 6842 0000 e801 a342 0001 0000 0400 0500 0600",
+   "draws": [7, 0, 100],
+   "expect": {
+    "end": "done none",
+    "time": 22,
+    "reports": [
+     "0 0000040000000000", "5 0000000000000000", "12 0000050000000000", "17 0000000000000000",
+     "17 0000060000000000", "22 0000000000000000"
+    ],
+    "bounds": [101, 101, 101]
+   }
+  },
+  {
+   "name": "jitter/off",
+   "what": "While jitter is off the gap is the fixed one, and random is not called.",
+   "ruling": "R38",
+   "image": "0400 0500",
+   "draws": [],
+   "expect": {
+    "end": "done none",
+    "reports": [
+     "0 0000040000000000", "5 0000000000000000", "10 0000050000000000", "15 0000000000000000"
+    ],
+    "bounds": []
+   }
+  },
+  {
+   "name": "jitter/maximum-zero",
+   "what": "A jitter maximum of 0 asks for the bound 1, and a gap of 0 lets the next key go down in the same millisecond.",
+   "ruling": "R38",
+   "image": "e801 a242 6842 0000 e801 a342 6742 0000 0400 0500",
+   "draws": [0, 0],
+   "expect": {
+    "end": "done none",
+    "time": 10,
+    "reports": [
+     "0 0000040000000000", "5 0000000000000000", "5 0000050000000000", "10 0000000000000000"
+    ],
+    "bounds": [1, 1]
+   }
+  },
+  {
+   "name": "jitter/every-gap",
+   "what": "Each place where a gap starts draws it: the release of a held key, the end of a keystroke and the keyboard reset. The jitter maximum is 20 until the payload writes it.",
+   "ruling": "R38",
+   "image": "e801 a242 6842 0000 fff8 0400 eee8 0400 0500 04ed 0600",
+   "draws": [3, 4, 5, 6],
+   "expect": {
+    "end": "done none",
+    "time": 18,
+    "reports": [
+     "0 0000040000000000", "0 0000000000000000", "3 0000050000000000", "8 0000000000000000",
+     "8 0000000000000000", "13 0000060000000000", "18 0000000000000000"
+    ],
+    "bounds": [21, 21, 21, 21]
+   }
+  },
+  {
+   "name": "jitter/uses-the-kept-values",
+   "what": "Jitter follows the values that the machine keeps: values that the caller supplies for the two variables do not turn it on.",
+   "ruling": "R38",
+   "image": "0400 0500",
+   "inputs": {
+    "42a2": "1",
+    "42a3": "0"
+   },
+   "draws": [],
+   "expect": {
+    "end": "done none",
+    "time": 15,
+    "reports": [
+     "0 0000040000000000", "5 0000000000000000", "10 0000050000000000", "15 0000000000000000"
+    ],
+    "bounds": []
+   }
+  },
+  {
+   "name": "jitter/restore-strokes",
+   "what": "Each stroke of a restore of the lock state draws the gap after it, as a keystroke does.",
+   "ruling": "R38",
+   "image": "e801 a242 6842 0000 ebeb 0000 0000 0000 0400",
+   "inputs": {
+    "4290": "1",
+    "4291": "1"
+   },
+   "lock_save": true,
+   "draws": [2, 3, 0],
+   "expect": {
+    "end": "done none",
+    "time": 20,
+    "strokes": ["0039", "0053", "0004"],
+    "reports": [
+     "0 0000390000000000", "5 0000000000000000", "7 0000530000000000", "12 0000000000000000",
+     "15 0000040000000000", "20 0000000000000000"
+    ],
+    "bounds": [21, 21, 21]
+   }
+  }
+ ]
+}

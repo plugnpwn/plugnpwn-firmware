@@ -109,6 +109,8 @@ uint16_t vm_reserved_read(struct pnp_vm *vm, uint16_t id);
 void vm_reserved_write(struct pnp_vm *vm, uint16_t id, uint16_t value);
 uint16_t vm_slot_read(struct pnp_vm *vm, uint32_t at);
 void vm_slot_write(struct pnp_vm *vm, uint32_t at, uint16_t value);
+bool vm_can_draw(const struct pnp_vm *vm);
+uint32_t vm_draw(struct pnp_vm *vm, uint32_t bound);
 
 /* vm_kbd.c */
 void vm_kbd_report(struct pnp_vm *vm, uint8_t usage, uint8_t modifiers);

@@ -25,10 +25,11 @@ A vector file::
 
 Numbers that an image can hold (the words of keystrokes, register values,
 exfiltrated values, ids and values of reserved variables) are strings of
-hexadecimal digits. Times, counts, unit indices and LED commands are JSON
-numbers written as integers, without a fraction or an exponent; the time of a
-report, of an event and of a wait is decimal digits inside its string. White
-space in an image is ignored. An object that gives a member twice is refused.
+hexadecimal digits. Times, counts, unit indices, LED commands, draws and
+bounds are JSON numbers written as integers, without a fraction or an
+exponent; the time of a report, of an event and of a wait is decimal digits
+inside its string. White space in an image is ignored. An object that gives a
+member twice is refused.
 
 Members of a case, all but ``name``, ``image`` and ``expect`` optional:
 
@@ -66,6 +67,13 @@ Members of a case, all but ``name``, ``image`` and ``expect`` optional:
     ``lock_save``, which counts its calls; with ``false``, as without the
     member, the port has none, and the save and the restore of the lock
     state end the payload as unsupported.
+``draws``
+    The numbers that the port's member ``random`` gives, in order: each
+    call takes the next one. A case with this member, even with an empty
+    list, gives the machine a port with the member ``random``; without it
+    the port has none, and a random value that ``inputs`` do not supply ends
+    the payload as unsupported. A number that is not below the bound that
+    the call asks for, and a call after the last number, fail the case.
 
 The clock of a run starts at 0. Before each step every event whose time is
 not after the clock is delivered, in order, and a request for the handler is
@@ -133,6 +141,9 @@ not compared:
     when the machine takes the request, ``false`` when it drops it.
 ``lock_saves``
     The number of calls of the port's member ``lock_save``.
+``bounds``
+    The bounds that the calls of the port's member ``random`` ask for, in
+    order, each from 1 to 65536.
 
 Usage::
 
@@ -213,6 +224,11 @@ INPUT_MAX = 0xFFFF
 # The most characters of an attack mode statement: the comparison builds the
 # text of a statement in 560 bytes.
 STATEMENT_MAX = 559
+# The largest number that the port's random can give, and the bounds that the
+# machine can ask of it.
+DRAW_MAX = 0xFFFFFFFF
+BOUND_MIN = 1
+BOUND_MAX = 0x10000
 
 # How a run ends and the faults, by the words of a vector and the names in C.
 ENDS = {
@@ -261,6 +277,7 @@ CASE_MEMBERS = frozenset(
         "restarts",
         "events",
         "lock_save",
+        "draws",
         "expect",
     }
 )
@@ -281,6 +298,7 @@ EXPECT_MEMBERS = frozenset(
         "waits",
         "handlers",
         "lock_saves",
+        "bounds",
     }
 )
 
@@ -333,6 +351,9 @@ class Case:
     events: tuple[tuple[int, str], ...] | None = None
     # The port has the member lock_save.
     lock_save: bool = False
+    # The numbers that the port's member random gives; None gives the machine a port without
+    # random.
+    draws: tuple[int, ...] | None = None
     time: int | None = None
     delay_ms: int | None = None
     strokes: tuple[int, ...] | None = None
@@ -347,6 +368,7 @@ class Case:
     waits: tuple[tuple[int, tuple[str, ...]], ...] | None = None
     handlers: tuple[bool, ...] | None = None
     lock_saves: int | None = None
+    bounds: tuple[int, ...] | None = None
 
 
 def _word(text: Any, what: str) -> int:
@@ -359,13 +381,13 @@ def _word(text: Any, what: str) -> int:
     return value
 
 
-def _count(value: Any, what: str, maximum: int) -> int:
-    """A JSON number written as an integer, from 0 to a maximum."""
+def _count(value: Any, what: str, maximum: int, minimum: int = 0) -> int:
+    """A JSON number written as an integer, from a minimum, 0 unless given, to a maximum."""
     if isinstance(value, float):
         # JSON can write 5 as 5.0 or 5e0 as well; only 5 is taken.
         raise VectorError(f"{what}: {value!r} is not written as an integer")
-    if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= maximum:
-        raise VectorError(f"{what}: {value!r} is not a whole number from 0 to {maximum}")
+    if not isinstance(value, int) or isinstance(value, bool) or not minimum <= value <= maximum:
+        raise VectorError(f"{what}: {value!r} is not a whole number from {minimum} to {maximum}")
     return value
 
 
@@ -482,6 +504,14 @@ def _handlers(value: Any) -> tuple[bool, ...]:
     return tuple(_boolean(answer, "handlers") for answer in _list(value, "handlers"))
 
 
+def _draws(value: Any) -> tuple[int, ...]:
+    return tuple(_count(number, "draws", DRAW_MAX) for number in _list(value, "draws"))
+
+
+def _bounds(value: Any) -> tuple[int, ...]:
+    return tuple(_count(bound, "bounds", BOUND_MAX, BOUND_MIN) for bound in _list(value, "bounds"))
+
+
 def _write(text: Any) -> tuple[int, int]:
     words = text.split() if isinstance(text, str) else []
     if len(words) != 2:
@@ -580,6 +610,7 @@ def parse_case(document: Any, file_inputs: Mapping[int, int]) -> Case:
         fault=fault,
         events=_events(document["events"]) if "events" in document else None,
         lock_save=_boolean(document.get("lock_save", False), "lock_save"),
+        draws=_draws(document["draws"]) if "draws" in document else None,
         time=optional("time", lambda value: _count(value, "time", TIME_MAX)),
         delay_ms=optional("delay_ms", lambda value: _count(value, "delay_ms", 2**64 - 1)),
         strokes=optional("strokes", lambda value: _words(value, "strokes")),
@@ -601,6 +632,7 @@ def parse_case(document: Any, file_inputs: Mapping[int, int]) -> Case:
         waits=optional("waits", lambda value: tuple(_wait(item) for item in _list(value, "waits"))),
         handlers=optional("handlers", _handlers),
         lock_saves=optional("lock_saves", lambda value: _count(value, "lock_saves", 0xFFFFFFFF)),
+        bounds=optional("bounds", _bounds),
     )
 
 
@@ -738,6 +770,9 @@ def _case_members(index: int, case: Case) -> _Members:
         entry.array("struct vm_check_event", "events", "event_count", _event_items(case.events), 2)
     if case.lock_save:
         entry.add("port_lock_save", "true")
+    if case.draws is not None:
+        entry.add("port_random", "true")
+        entry.array("uint32_t", "draws", "draw_count", [f"{number}U" for number in case.draws], 10)
     entry.add("end", ENDS[case.end])
     entry.add("fault", FAULTS[case.fault])
     if case.time is not None:
@@ -841,6 +876,14 @@ def _case_members(index: int, case: Case) -> _Members:
     if case.lock_saves is not None:
         entry.checks.append("VM_CHECK_LOCK_SAVES")
         entry.add("lock_saves", f"{case.lock_saves}U")
+    entry.expectation(
+        "VM_CHECK_BOUNDS",
+        "uint32_t",
+        "bounds",
+        "bound_count",
+        items(case.bounds, lambda bounds: [f"{bound}U" for bound in bounds]),
+        10,
+    )
     entry.add("checks", " | ".join(entry.checks) if entry.checks else "0U")
     return entry
 

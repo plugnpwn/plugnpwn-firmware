@@ -1,0 +1,11 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+name: clk-sys-125mhz
+description: Diagnostic only. Runs the system clock of the PlugnPwn board at 125 MHz.
+
+# The values belong to this board's crystal and limits: no other board gets them.
+boards:
+  plugnpwn/rp2350a/m33_0:
+    append:
+      EXTRA_DTC_OVERLAY_FILE: boards/plugnpwn_rp2350a_m33_0.overlay

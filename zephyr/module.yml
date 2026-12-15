@@ -13,7 +13,7 @@ build:
   # Zephyr build system. The `.` is the root of this repository.
   cmake: .
   settings:
-    # Additional roots for boards and DTS files. Zephyr will use the
+    # Additional roots for boards, DTS files and snippets. Zephyr will use the
     # `<board_root>/boards` for additional boards. The `.` is the root of this
     # repository.
     board_root: .
@@ -21,3 +21,6 @@ build:
     # `<dts_root>/dts/bindings` for additional dts binding files. The `.` is
     # the root of this repository.
     dts_root: .
+    # Zephyr will use the `snippet.yml` files under `<snippet_root>/snippets`
+    # for additional snippets. The `.` is the root of this repository.
+    snippet_root: .

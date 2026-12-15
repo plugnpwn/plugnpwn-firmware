@@ -158,10 +158,11 @@ pull request.
 | Path | Content |
 |---|---|
 | `west.yml` | The manifest: the Zephyr revision and the modules the firmware needs |
-| `zephyr/module.yml` | Makes the repository a Zephyr module, so that Zephyr finds its boards, bindings and drivers |
+| `zephyr/module.yml` | Makes the repository a Zephyr module, so that Zephyr finds its boards, bindings, drivers and snippets |
 | `app/` | The application: the start-up flow, which reads the payload from the card and runs it as a keyboard |
 | `bringup/` | Bring-up images: small applications for the first power-up of a board |
 | `boards/` | Board definitions |
+| `snippets/` | Snippets, settings that a build adds with `-S <name>`: so far one, diagnostic only, that runs the PlugnPwn board's system clock at 125 MHz instead of 150 MHz |
 | `drivers/`, `dts/bindings/` | Drivers and their devicetree bindings |
 | `lib/` | Libraries: the PnP Script virtual machine, the card's files, the card's front disk, the generator of seeded pseudo-random numbers, the status LED, the supervisor (start cause, watchdog and restart), the USB device, its keyboard function and the early connect of the USB device |
 | `include/plugnpwn/` | Public headers of the board and the libraries |

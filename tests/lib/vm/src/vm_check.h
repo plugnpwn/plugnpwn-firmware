@@ -20,21 +20,23 @@
 #include <plugnpwn/vm.h>
 
 /* The expectations that a case can have, as bits of its member checks. */
-#define VM_CHECK_TIME        (1U << 0)
-#define VM_CHECK_STROKES     (1U << 1)
-#define VM_CHECK_DELAY       (1U << 2)
-#define VM_CHECK_REPORTS     (1U << 3)
-#define VM_CHECK_REGISTERS   (1U << 4)
-#define VM_CHECK_BOUNDARIES  (1U << 5)
-#define VM_CHECK_RESERVED    (1U << 6)
-#define VM_CHECK_WRITES      (1U << 7)
-#define VM_CHECK_LEDS        (1U << 8)
-#define VM_CHECK_EXFIL       (1U << 9)
-#define VM_CHECK_ATTACKMODES (1U << 10)
-#define VM_CHECK_WAITS       (1U << 11)
-#define VM_CHECK_HANDLERS    (1U << 12)
-#define VM_CHECK_LOCK_SAVES  (1U << 13)
-#define VM_CHECK_BOUNDS      (1U << 14)
+#define VM_CHECK_TIME          (1U << 0)
+#define VM_CHECK_STROKES       (1U << 1)
+#define VM_CHECK_DELAY         (1U << 2)
+#define VM_CHECK_REPORTS       (1U << 3)
+#define VM_CHECK_REGISTERS     (1U << 4)
+#define VM_CHECK_BOUNDARIES    (1U << 5)
+#define VM_CHECK_RESERVED      (1U << 6)
+#define VM_CHECK_WRITES        (1U << 7)
+#define VM_CHECK_LEDS          (1U << 8)
+#define VM_CHECK_EXFIL         (1U << 9)
+#define VM_CHECK_ATTACKMODES   (1U << 10)
+#define VM_CHECK_WAITS         (1U << 11)
+#define VM_CHECK_HANDLERS      (1U << 12)
+#define VM_CHECK_LOCK_SAVES    (1U << 13)
+#define VM_CHECK_BOUNDS        (1U << 14)
+#define VM_CHECK_PAYLOAD_FILES (1U << 15)
+#define VM_CHECK_MODE_SLOTS    (1U << 16)
 
 /* How a run ends. */
 enum vm_check_end {
@@ -78,6 +80,13 @@ struct vm_check_wait {
 	uint32_t events;
 };
 
+/* A call of the port's payload_file or mode_slot member: its time, and what it asks for. */
+struct vm_check_call {
+	int64_t time;
+	/* An enum pnp_vm_payload_file or an enum pnp_vm_mode_slot. */
+	uint8_t what;
+};
+
 struct vm_check_case {
 	const char *name;
 	/* The image; NULL when it has no byte. */
@@ -98,11 +107,17 @@ struct vm_check_case {
 	uint32_t event_count;
 	/* The port has the random member: the case has draws, if only an empty list. */
 	bool port_random;
+	/*
+	 * The port has the payload_file member, and the mode_slot member. They
+	 * fill the padding after port_random, so that a case does not grow.
+	 */
+	bool port_payload_file;
+	bool port_mode_slot;
 	/* The numbers that the port's random member gives, one for each call, in order. */
 	const uint32_t *draws;
 	uint32_t draw_count;
 	/* Which of the expectations below the case has. */
-	uint16_t checks;
+	uint32_t checks;
 	/* How the run ends: an enum vm_check_end and an enum pnp_vm_fault. */
 	uint8_t end;
 	uint8_t fault;
@@ -151,6 +166,11 @@ struct vm_check_case {
 	/* The bounds that the calls of the port's random member ask for, in order. */
 	const uint32_t *bounds;
 	uint32_t bound_count;
+	/* The calls of the port's payload_file member, and those of its mode_slot member. */
+	const struct vm_check_call *payload_files;
+	uint32_t payload_file_count;
+	const struct vm_check_call *mode_slots;
+	uint32_t mode_slot_count;
 };
 
 /* The cases, and a buffer of the size of their largest image for the image of a run. */

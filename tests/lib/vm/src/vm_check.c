@@ -80,6 +80,8 @@ struct vm_check {
 	uint32_t handlers;
 	uint32_t lock_saves;
 	uint32_t draws;
+	uint32_t payload_files;
+	uint32_t mode_slots;
 };
 
 /* Keeps the first difference of a run: it is the one worth reading. */
@@ -530,6 +532,63 @@ static uint32_t vm_check_port_random(void *ctx, uint32_t bound)
 	return c->draws[n];
 }
 
+/* The word of a vector for a value of a call of payload_file or mode_slot; ? for none. */
+static const char *vm_check_call_word(const char *const words[2], uint8_t what)
+{
+	return (what < 2U) ? words[what] : "?";
+}
+
+/*
+ * Compares call n of the member that a case lists the calls of, payload_file
+ * or mode_slot: what it asks for, as the word of a vector, and the time of the
+ * step. want is the case's call n, or NULL when the case lists fewer.
+ */
+static void vm_check_compare_call(struct vm_check *check, const char *member,
+				  const char *const words[2], uint32_t n, uint8_t what,
+				  const struct vm_check_call *want)
+{
+	char at[VM_CHECK_DECIMAL_SIZE];
+	char due[VM_CHECK_DECIMAL_SIZE];
+
+	if (want == NULL) {
+		vm_check_fail(check, "%s %u: %s at %s ms, none expected", member, (unsigned int)n,
+			      vm_check_call_word(words, what),
+			      vm_check_decimal((uint64_t)check->now, at));
+	} else if (want->time != check->now || want->what != what) {
+		vm_check_fail(check, "%s %u: %s at %s ms, expected %s at %s ms", member,
+			      (unsigned int)n, vm_check_call_word(words, what),
+			      vm_check_decimal((uint64_t)check->now, at),
+			      vm_check_call_word(words, want->what),
+			      vm_check_decimal((uint64_t)want->time, due));
+	}
+}
+
+static void vm_check_port_payload_file(void *ctx, enum pnp_vm_payload_file what)
+{
+	static const char *const words[] = {"hide", "restore"};
+	struct vm_check *check = ctx;
+	const struct vm_check_case *c = check->c;
+	uint32_t n = check->payload_files++;
+
+	if ((c->checks & VM_CHECK_PAYLOAD_FILES) != 0U) {
+		vm_check_compare_call(check, "payload_file", words, n, (uint8_t)what,
+				      (n < c->payload_file_count) ? &c->payload_files[n] : NULL);
+	}
+}
+
+static void vm_check_port_mode_slot(void *ctx, enum pnp_vm_mode_slot what)
+{
+	static const char *const words[] = {"save", "restore"};
+	struct vm_check *check = ctx;
+	const struct vm_check_case *c = check->c;
+	uint32_t n = check->mode_slots++;
+
+	if ((c->checks & VM_CHECK_MODE_SLOTS) != 0U) {
+		vm_check_compare_call(check, "mode_slot", words, n, (uint8_t)what,
+				      (n < c->mode_slot_count) ? &c->mode_slots[n] : NULL);
+	}
+}
+
 /* The members of the port that every case has; vm_check_run() adds those of the case. */
 static const struct pnp_vm_port vm_check_port = {
 	.report = vm_check_port_report,
@@ -645,7 +704,7 @@ static const char *vm_check_fault_name(uint8_t fault)
 	}
 }
 
-static void vm_check_count(struct vm_check *check, uint16_t which, const char *what, uint32_t got,
+static void vm_check_count(struct vm_check *check, uint32_t which, const char *what, uint32_t got,
 			   uint32_t want)
 {
 	if ((check->c->checks & which) != 0U && got != want) {
@@ -717,6 +776,10 @@ static void vm_check_end(struct vm_check *check, const struct pnp_vm *vm, uint8_
 	vm_check_count(check, VM_CHECK_LOCK_SAVES, "calls of lock_save", check->lock_saves,
 		       c->lock_saves);
 	vm_check_count(check, VM_CHECK_BOUNDS, "calls of random", check->draws, c->bound_count);
+	vm_check_count(check, VM_CHECK_PAYLOAD_FILES, "calls of payload_file", check->payload_files,
+		       c->payload_file_count);
+	vm_check_count(check, VM_CHECK_MODE_SLOTS, "calls of mode_slot", check->mode_slots,
+		       c->mode_slot_count);
 
 	if (end == VM_CHECK_REFUSED) {
 		return;
@@ -914,6 +977,14 @@ bool vm_check_run(const struct vm_check_case *c, char message[VM_CHECK_MESSAGE_S
 	/* A case with draws, if only an empty list, gives the port random. */
 	if (c->port_random) {
 		port.random = vm_check_port_random;
+	}
+
+	if (c->port_payload_file) {
+		port.payload_file = vm_check_port_payload_file;
+	}
+
+	if (c->port_mode_slot) {
+		port.mode_slot = vm_check_port_mode_slot;
 	}
 
 	if (pnp_vm_init(vm, &port, &check, image, c->size) != 0) {

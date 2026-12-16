@@ -113,8 +113,18 @@ static struct k_spinlock keyboard_lock;
 /* The listener of output reports and its argument, set and read together. */
 static pnp_usb_keyboard_leds_cb_t leds_cb;
 static void *leds_user_data;
-/* The latest report that send() queued; GET_REPORT returns it. */
+/*
+ * The latest report that send() kept since the interface joined the active
+ * configuration, all bytes 0 before the first; GET_REPORT returns it.
+ */
 static uint8_t last_report[PNP_USB_KEYBOARD_REPORT_SIZE];
+/*
+ * Set by send() as it marks a report queued, and cleared when the interface
+ * leaves the configuration: a report that send() is still queueing then
+ * belongs to the configuration left, so it does not replace the empty report
+ * of the join that follows.
+ */
+static bool report_keep;
 static bool iface_active;
 static int64_t iface_active_ms;
 /*
@@ -150,7 +160,13 @@ static void keyboard_iface_ready(const struct device *dev, const bool ready)
 	iface_active = ready;
 	if (ready) {
 		iface_active_ms = k_uptime_get();
+		/*
+		 * The host reads no key of the time before the join, from a
+		 * report that it took or one that was cancelled.
+		 */
+		memset(last_report, 0, sizeof(last_report));
 	} else {
+		report_keep = false;
 		/* At a bus reset or a new configuration the completion comes after this. */
 		report_cancel_queued();
 	}
@@ -503,10 +519,14 @@ int pnp_usb_keyboard_send(const uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE])
 
 	memcpy(tx_buf, report, PNP_USB_KEYBOARD_REPORT_SIZE);
 
-	/* Set first: the completion may come before the submission returns. */
+	/*
+	 * Set first: the completion may come before the submission returns, and
+	 * the interface may leave the configuration before the report is kept.
+	 */
 	key = k_spin_lock(&keyboard_lock);
 	report_queued = true;
 	report_cancelled = false;
+	report_keep = true;
 	k_spin_unlock(&keyboard_lock, key);
 
 	err = hid_device_submit_report(hid_dev, PNP_USB_KEYBOARD_REPORT_SIZE, tx_buf);
@@ -520,8 +540,12 @@ int pnp_usb_keyboard_send(const uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE])
 
 	atomic_set_bit(&keyboard_state, STATE_IN_FLIGHT);
 
+	/* Kept only if the interface has not left the configuration since it was marked queued. */
 	key = k_spin_lock(&keyboard_lock);
-	memcpy(last_report, report, PNP_USB_KEYBOARD_REPORT_SIZE);
+	if (report_keep) {
+		memcpy(last_report, report, PNP_USB_KEYBOARD_REPORT_SIZE);
+	}
+
 	k_spin_unlock(&keyboard_lock, key);
 
 	return 0;

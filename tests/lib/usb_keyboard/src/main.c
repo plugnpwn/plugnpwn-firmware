@@ -460,6 +460,17 @@ static void host_poll_report(uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE])
 	zassert_ok(host_free());
 }
 
+/* Reads the input report with a GET_REPORT: the keys that the host reads as down. */
+static void host_get_keys(uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE])
+{
+	size_t len;
+
+	zassert_ok(host_class_request(REQTYPE_CLASS_IFACE_IN, USB_HID_GET_REPORT,
+				      (uint16_t)(HID_REPORT_TYPE_INPUT << 8), report,
+				      PNP_USB_KEYBOARD_REPORT_SIZE, &len));
+	zassert_equal(len, PNP_USB_KEYBOARD_REPORT_SIZE, "input report of %zu bytes", len);
+}
+
 /* One output report through the interrupt OUT endpoint. */
 static void host_send_leds(const uint8_t leds)
 {
@@ -982,14 +993,30 @@ ZTEST(usb_keyboard, test_08_off_and_back)
 	uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE];
 
 	keyboard_up(&identity_a);
+
+	/* A key down, queued and returned by GET_REPORT, then cancelled by the removal. */
+	zassert_ok(pnp_usb_keyboard_send(report_press));
+	host_get_keys(report);
+	zassert_mem_equal(report, report_press, sizeof(report));
 	keyboard_down();
+	zassert_equal(pnp_usb_keyboard_wait_sent(K_SECONDS(1)), -ECANCELED);
 
 	/* The same identity again: the host sees the device come back and enumerates it. */
 	keyboard_up(&identity_a);
+
+	/* Until the first report of this presentation GET_REPORT returns the empty report. */
+	host_get_keys(report);
+	zassert_mem_equal(report, report_release, sizeof(report), "a key of the last presentation");
+
+	/* A report queued after the join is returned, before the host takes it and after. */
 	zassert_ok(pnp_usb_keyboard_send(report_high));
+	host_get_keys(report);
+	zassert_mem_equal(report, report_high, sizeof(report));
 	host_poll_report(report);
 	zassert_mem_equal(report, report_high, sizeof(report));
 	zassert_ok(pnp_usb_keyboard_wait_sent(K_SECONDS(1)));
+	host_get_keys(report);
+	zassert_mem_equal(report, report_high, sizeof(report));
 
 	keyboard_down();
 }
@@ -1064,12 +1091,12 @@ ZTEST(usb_keyboard, test_10_reset_with_report_queued)
 	host_set_configuration();
 	zassert_true(pnp_usb_keyboard_ready(NULL), "not ready after Set Configuration");
 
-	/* The cancelled report holds the keyboard's keys: GET_REPORT returns it. */
+	/* After the join GET_REPORT returns the empty report, not the cancelled one. */
 	zassert_ok(host_class_request(REQTYPE_CLASS_IFACE_IN, USB_HID_GET_REPORT,
 				      (uint16_t)(HID_REPORT_TYPE_INPUT << 8), report,
 				      sizeof(report), &len));
 	zassert_equal(len, sizeof(report));
-	zassert_mem_equal(report, report_press, sizeof(report));
+	zassert_mem_equal(report, report_release, sizeof(report));
 
 	/*
 	 * The host sets the configuration again with a report queued and not

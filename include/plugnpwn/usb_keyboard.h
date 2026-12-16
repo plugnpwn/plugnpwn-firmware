@@ -211,7 +211,8 @@ bool pnp_usb_keyboard_suspended(void);
  * Copies the report into the library's transmit buffer and queues it on the
  * interrupt IN endpoint. The report is then in flight until
  * pnp_usb_keyboard_wait_sent() takes its completion. Only a report that this
- * function queued becomes the one that a GET_REPORT of the host returns.
+ * function queued since the interface joined the active configuration becomes
+ * the one that a GET_REPORT of the host returns.
  *
  * @param report The modifier byte, a reserved byte and six key usages.
  *
@@ -232,8 +233,11 @@ int pnp_usb_keyboard_send(const uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE]);
  * alike, so a report that is still queued when the interface leaves the active
  * configuration counts as cancelled: at a bus reset or a Set Configuration of
  * the host, which the class reports, and as pnp_usb_keyboard_remove() starts.
- * A cancelled report stays the one that a GET_REPORT of the host returns: the
- * keys that it holds are still the keyboard's state.
+ * A GET_REPORT of the host returns the last report queued since the interface
+ * joined the active configuration, and the empty report, all bytes 0, before
+ * the first one. It never returns a report that pnp_usb_keyboard_send() was
+ * still queueing when the interface left the configuration, even one that the
+ * host then takes.
  *
  * A report that the host takes while pnp_usb_keyboard_remove() runs, before the
  * stack has stopped the endpoint, is reported cancelled, and so may be a report

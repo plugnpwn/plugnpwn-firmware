@@ -9,7 +9,7 @@
  *
  *   job <name>            starts a job: no image, no input, no event, no
  *                         draw, the default limits, and a port without wait,
- *                         lock_save and random
+ *                         lock_save, random, payload_file and mode_slot
  *   image <hex>           the image: hexadecimal digits without white space
  *   input <id> <value>    a reserved variable that the caller supplies, as the
  *                         inputs of a vector do: the machine takes the value
@@ -31,6 +31,10 @@
  *   draw <n>              the number that the next call of random gives, as
  *                         the draws of a vector: decimal, from 0 to
  *                         4294967295; implies draws
+ *   payload_file          the job's port has the member payload_file, as the
+ *                         port of a vector whose payload_file is true has
+ *   mode_slot             the job's port has the member mode_slot, as the
+ *                         port of a vector whose mode_slot is true has
  *   steps <n>             the most steps to run, decimal (default 200000)
  *   restarts <n>          the most restarts of the payload to follow, decimal
  *                         (default 0)
@@ -73,6 +77,12 @@
  *                         number is not below the bound, gives 0 and prints -
  *                         for the number; it is reported on standard error,
  *                         and the exit status is then 1
+ *   F <time> <what>       the machine called payload_file, with the time
+ *                         (decimal) and hide or restore: an entry of the
+ *                         payload_files of a vector
+ *   M <time> <what>       the machine called mode_slot, with the time
+ *                         (decimal) and save or restore: an entry of the
+ *                         mode_slots of a vector
  *   G <value>...          the registers at the end
  *   V <id>=<value>...     the values that the machine keeps of the reserved
  *                         variables at the end
@@ -144,6 +154,9 @@ struct job {
 	size_t draw_count;
 	size_t drawn;
 	bool bad_draw;
+	/* The port has payload_file, and mode_slot. */
+	bool has_payload_file;
+	bool has_mode_slot;
 	uint32_t steps;
 	uint32_t restarts;
 	int64_t now;
@@ -160,6 +173,17 @@ static const char *const event_names[] = {
 	[PNP_VM_EVENT_NUM_OFF] = "num_off",
 	[PNP_VM_EVENT_SCROLL_ON] = "scroll_on",
 	[PNP_VM_EVENT_SCROLL_OFF] = "scroll_off",
+};
+
+/* What payload_file and mode_slot are asked for, as jobs and traces write it. */
+static const char *const payload_file_words[] = {
+	[PNP_VM_PAYLOAD_FILE_HIDE] = "hide",
+	[PNP_VM_PAYLOAD_FILE_RESTORE] = "restore",
+};
+
+static const char *const mode_slot_words[] = {
+	[PNP_VM_MODE_SLOT_SAVE] = "save",
+	[PNP_VM_MODE_SLOT_RESTORE] = "restore",
 };
 
 static const uint16_t reserved_ids[PNP_VM_RESERVED_COUNT] = {
@@ -327,6 +351,26 @@ static uint32_t port_random(void *ctx, uint32_t bound)
 	return number;
 }
 
+/* The word of a value of payload_file or mode_slot; ? for a value that has none. */
+static const char *call_word(const char *const words[2], unsigned int what)
+{
+	return (what < 2U) ? words[what] : "?";
+}
+
+static void port_payload_file(void *ctx, enum pnp_vm_payload_file what)
+{
+	const struct job *job = ctx;
+
+	printf("F %" PRId64 " %s\n", job->now, call_word(payload_file_words, (unsigned int)what));
+}
+
+static void port_mode_slot(void *ctx, enum pnp_vm_mode_slot what)
+{
+	const struct job *job = ctx;
+
+	printf("M %" PRId64 " %s\n", job->now, call_word(mode_slot_words, (unsigned int)what));
+}
+
 /* The members of the port that every job has; run() adds those of the job. */
 static const struct pnp_vm_port port = {
 	.report = port_report,
@@ -422,6 +466,14 @@ static bool run(struct job *job)
 
 	if (job->has_random) {
 		members.random = port_random;
+	}
+
+	if (job->has_payload_file) {
+		members.payload_file = port_payload_file;
+	}
+
+	if (job->has_mode_slot) {
+		members.mode_slot = port_mode_slot;
 	}
 
 	job->drawn = 0;
@@ -774,6 +826,8 @@ int trace_main(void)
 			job.has_lock_save = false;
 			job.has_random = false;
 			job.draw_count = 0;
+			job.has_payload_file = false;
+			job.has_mode_slot = false;
 			job.steps = DEFAULT_STEPS;
 			job.restarts = 0U;
 		} else if (strcmp(line, "image") == 0) {
@@ -802,6 +856,10 @@ int trace_main(void)
 				fprintf(stderr, "%s: bad draw\n", job.name);
 				status = EXIT_FAILURE;
 			}
+		} else if (strcmp(line, "payload_file") == 0 && *argument == '\0') {
+			job.has_payload_file = true;
+		} else if (strcmp(line, "mode_slot") == 0 && *argument == '\0') {
+			job.has_mode_slot = true;
 		} else if (strcmp(line, "steps") == 0) {
 			if (!read_count(argument, &job.steps)) {
 				fprintf(stderr, "%s: bad steps\n", job.name);

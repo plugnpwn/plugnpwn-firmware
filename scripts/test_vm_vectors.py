@@ -2138,8 +2138,9 @@ def what_a_trace_says(lines: list[str]) -> dict[str, Any]:
     for a request for the handler whether the machine took it. "handlers" is the answers to
     the requests alone, "lock_saves" counts the K lines, "bounds" is the bounds of the N
     lines and "draws" the numbers that they give, None for a call that went wrong.
+    "payload_files" and "mode_slots" are the F and the M lines.
     """
-    events: dict[str, list[list[str]]] = {kind: [] for kind in "BIHDSRLXAWPTKNGVE"}
+    events: dict[str, list[list[str]]] = {kind: [] for kind in "BIHDSRLXAWPTKNFMGVE"}
     for line in lines[1:-1]:
         kind, _, rest = line.partition(" ")
         events[kind].append(rest.split())
@@ -2165,6 +2166,8 @@ def what_a_trace_says(lines: list[str]) -> dict[str, Any]:
         "lock_saves": len(events["K"]),
         "bounds": tuple(int(bound) for bound, _ in events["N"]),
         "draws": tuple(None if number == "-" else int(number) for _, number in events["N"]),
+        "payload_files": tuple((int(time), word) for time, word in events["F"]),
+        "mode_slots": tuple((int(time), word) for time, word in events["M"]),
         "boundaries": None,
         "registers": None,
         "reserved": {},
@@ -2327,8 +2330,9 @@ class TraceTest(unittest.TestCase):
             ("draw  1", "x: bad draw", done),
             (f"draw {2**32}", "x: bad draw", done),
             ("stop", "unknown command: stop", done),
-            # The message gives the line whole; run, events, lock_save and draws take
-            # no argument, and a line of a space is not empty.
+            # The message gives the line whole; run, events, lock_save, draws,
+            # payload_file and mode_slot take no argument, and a line of a space is not
+            # empty.
             ("stop now", "unknown command: stop now", done),
             ("run now", "unknown command: run now", done),
             ("events now", "unknown command: events now", done),
@@ -2336,6 +2340,10 @@ class TraceTest(unittest.TestCase):
             ("lock_saves", "unknown command: lock_saves", done),
             ("draws now", "unknown command: draws now", done),
             ("bounds", "unknown command: bounds", done),
+            ("payload_file now", "unknown command: payload_file now", done),
+            ("payload_files", "unknown command: payload_files", done),
+            ("mode_slot 1", "unknown command: mode_slot 1", done),
+            ("mode_slots", "unknown command: mode_slots", done),
             (" run", "unknown command:  run", done),
             (" ", "unknown command:  ", done),
         ):
@@ -2569,6 +2577,63 @@ class TraceTest(unittest.TestCase):
             ["E done none 0 3", "E done unsupported 0 1"],
         )
 
+    def test_payload_file_and_mode_slot_of_a_run(self) -> None:
+        # A keystroke, then the four statements: each call with the time of its step.
+        result = self.trace("job one\nimage 0400f8e9eae9f9e9ebe9\npayload_file\nmode_slot\nrun\n")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(
+            [line for line in result.stdout.splitlines() if not line.startswith("V ")],
+            [
+                "# one",
+                "B 0 1 2 3 4 5",
+                "I 0 4",
+                "S 4",
+                "R 0 0000040000000000",
+                "R 5 0000000000000000",
+                "I 1 e9f8",
+                "F 5 hide",
+                "I 2 e9ea",
+                "M 5 save",
+                "I 3 e9f9",
+                "F 5 restore",
+                "I 4 e9eb",
+                "M 5 restore",
+                "G",
+                "E done none 5 7",
+                ".",
+            ],
+        )
+        said = what_a_trace_says(traces(result.stdout)[0])
+        self.assertEqual(
+            (said["payload_files"], said["mode_slots"]),
+            (((5, "hide"), (5, "restore")), ((5, "save"), (5, "restore"))),
+        )
+
+    def test_payload_file_and_mode_slot_of_a_job(self) -> None:
+        # A job starts without the members of the job before it, and one member does not
+        # stand for the other.
+        result = self.trace(
+            "job both\nimage f8e9eae9\npayload_file\nmode_slot\nrun\n"
+            "job none\nimage f8e9eae9\nrun\n"
+            "job file\nimage f8e9eae9\npayload_file\nrun\n"
+            "job slot\nimage eae9f8e9\nmode_slot\nrun\n"
+        )
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        runs = traces(result.stdout)
+        self.assertEqual(
+            [run[-2] for run in runs],
+            [
+                "E done none 0 3",
+                "E done unsupported 0 1",
+                "E done unsupported 0 2",
+                "E done unsupported 0 2",
+            ],
+        )
+        self.assertEqual(
+            [[line for line in run if line[0] in "FM"] for run in runs],
+            [["F 0 hide", "M 0 save"], [], ["F 0 hide"], ["M 0 save"]],
+        )
+
     def test_most_draws(self) -> None:
         # A job holds 64 draws: the next one is refused.
         result = self.trace(f"job x\n{self.TWO_INTEGERS}" + "draw 1\n" * 65 + "run\n")
@@ -2631,6 +2696,10 @@ class TraceTest(unittest.TestCase):
                 jobs.append("lock_save")
             if case.draws is not None:
                 jobs += ["draws", *(f"draw {number}" for number in case.draws)]
+            if case.payload_file:
+                jobs.append("payload_file")
+            if case.mode_slot:
+                jobs.append("mode_slot")
             jobs += [f"steps {case.steps}", f"restarts {case.restarts}", "run", "run"]
             jobs += ["steps 1", "run"]
         result = self.trace("\n".join(jobs) + "\n")
@@ -2660,6 +2729,8 @@ class TraceTest(unittest.TestCase):
                     "handlers",
                     "lock_saves",
                     "bounds",
+                    "payload_files",
+                    "mode_slots",
                 ):
                     if getattr(case, member) is not None:
                         self.assertEqual(said[member], getattr(case, member), member)

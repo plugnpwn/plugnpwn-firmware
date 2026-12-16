@@ -38,11 +38,13 @@ The machine checks an image and frames every instruction of the format. It execu
   character or a key of the map of the random keys (R23, R28, R37)
 - jitter, with the same function: while `$_JITTER_ENABLED` is not 0, the gap before every
   key press is a random time of at most `$_JITTER_MAX` milliseconds (R38)
+- hiding and restoring the payload's file when the caller has a `payload_file` function in
+  its port, and saving and restoring the attack mode when it has a `mode_slot` function:
+  each statement is one call of the function that serves it, and the machine keeps nothing
+  of it (R43)
 
 An instruction that the machine does not execute ends the payload with the fault
 `PNP_VM_FAULT_UNSUPPORTED`; the payload never runs on as if the instruction had no effect.
-Not built yet: the instructions that need the device: hiding and restoring the payload,
-saving and restoring the attack mode.
 
 The machine has run on a host and in QEMU, against the test vectors below. The application
 under `app/` runs payloads with it: that has run only in emulation, in QEMU on Zephyr's
@@ -129,12 +131,14 @@ available waits for a press at `PNP_VM_DONE` instead of leaving the loop.
 `port` is a `struct pnp_vm_port`: the functions that send a keyboard report, set the LED,
 take an exfiltrated value, carry out an attack mode statement, supply or learn the value of
 a reserved variable, follow the execution for tests and diagnosis, learn that a wait for an
-event began, copy the host's lock state to the saved one, and draw a random number. Every
-member may be `NULL`: its effect then does not happen, with three exceptions that end the
-payload as unsupported: a wait for an event without `wait` (R32), a save or a restore of the
-lock state without `lock_save` (R36), and a read of a random value that `reserved_get` does
-not supply without `random` (R28). Without `random` the gap before a key press stays fixed,
-also while jitter is on (R38).
+event began, copy the host's lock state to the saved one, draw a random number, hide or
+restore the payload's file, and save or restore the attack mode. Every member may be
+`NULL`: its effect then does not happen, with five exceptions that end the payload as
+unsupported: a wait for an event without `wait` (R32), a save or a restore of the lock
+state without `lock_save` (R36), a read of a random value that `reserved_get` does not
+supply without `random` (R28), a hide or a restore of the payload's file without
+`payload_file`, and a save or a restore of the attack mode without `mode_slot` (R43).
+Without `random` the gap before a key press stays fixed, also while jitter is on (R38).
 Keystroke reflection (`$_EXFIL_MODE_ENABLED`) is the caller's as well: a write of the
 variable reaches it through `reserved_set`, and capturing the changes that the host makes
 to its lock keys is not the machine's work.
@@ -180,7 +184,7 @@ payload can write, and the values they start with.
 
 Where the format says nothing, or can be read in two ways, the machine follows the rules
 below. A test vector whose point is one of them names it in its `ruling` member. A number
-that is missing here belongs to a part of the machine that is not built yet.
+that is missing here is not in use.
 
 | # | Point | Rule | Why |
 |---|---|---|---|
@@ -224,6 +228,7 @@ that is missing here belongs to a part of the machine that is not built yet.
 | R40 | Where the handler is entered, and what is saved | At the start of the first step at which the machine is ready for its next instruction (also one that waits for the gap, and when no instruction is left), in a delay, blocked in a wait that the button does not end (R35), or ended without a fault. While a keystroke is down the step lets the key go, and the next step enters. A restore of the lock state (R36) is one instruction: from the step that reads its variables to the release of its last stroke a request waits, also while the restore waits for the gap, and the first step after that release enters. The entry saves the next instruction, the modifier flag, the depth of the call stack and the id of the handler, with the time left of a delay or the events of a wait. A delay whose deadline has come is over. The entry clears the modifier flag, and the same step executes the handler's first instruction. The gap, the hold table and every variable stay as the payload left them | So the handler never starts between the two halves of a keystroke or between the strokes of a restore, and a delay that is over leaves nothing to resume |
 | R41 | Inside the handler | The handler uses the call stack above the depth saved at its entry: a return or a close of a function that would end a call below that depth is passed over, and a call beyond the last frame ends the payload (R7), the frames of the payload counted. The close of the handler with the saved id ends it wherever it is executed while the handler runs, inside a function that it called as well: the call stack falls back to the saved depth, the saved instruction and flag come back, and the payload goes on where it was: ready (`PNP_VM_RUNNING`), in the rest of its delay, which is not traced again (`PNP_VM_WAITING`), after or in its wait (R35), or ended again (`PNP_VM_DONE`). A close with another id, and a handler close while no handler runs, is passed over. A definition inside the handler registers a handler for the next request and does not end the one that runs. A request is dropped while the handler runs | The payload goes on where the handler interrupted it, so its calls must survive whatever the handler executes |
 | R42 | Other ways out of the handler, and the handler of a payload that has ended | A stop or the end of the image inside the handler ends the payload without a fault, a fault ends it with the fault, and a restart starts it over (R16). Each drops what the handler interrupted and keeps the registration, so a later request runs the handler again after a stop or the end of the image. While the handler of a payload that has ended runs, its steps return what the steps of a running payload return, and `pnp_vm_fault()` stays `PNP_VM_FAULT_NONE`; the step that ends it returns `PNP_VM_DONE` | Inside the handler every instruction does what it does anywhere else, and only the handler's close gives control back |
+| R43 | Hiding and restoring the payload's file (`F8 E9`, `F9 E9`), saving and restoring the attack mode (`EA E9`, `EB E9`) | Each statement is one call of the port with the statement's value, `payload_file` for the file and `mode_slot` for the attack mode, and the payload goes on. The machine keeps no state for them: a second hide calls again, and so does a restore without a save. Neither a save nor a restore of the attack mode is an attack mode statement: a restore makes no `attackmode` call, and `pnp_vm_mode_first()` returns false for an image that starts with either (R21). A statement presses nothing: it neither waits for the gap nor starts one, and it leaves the hold table and the modifier flag as they are (R1, R26). It does the same in the button handler, also in the handler of a payload that has ended. Without the function that serves it, a statement ends the payload as unsupported, and every key and modifier is let go: one function does not stand for the other | What the file and the slot are belongs to the device, and a payload that asks for them on a caller without them must not run on as if they had happened |
 
 ## Testing
 

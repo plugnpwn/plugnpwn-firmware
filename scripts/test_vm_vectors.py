@@ -50,6 +50,8 @@ FULL = {
     "events": ["7 caps_on", "9 button", "9 handler"],
     "lock_save": True,
     "draws": [3, 0],
+    "payload_file": True,
+    "mode_slot": True,
     "expect": {
         "end": "restart none",
         "time": 5,
@@ -67,6 +69,8 @@ FULL = {
         "handlers": [True, False],
         "lock_saves": 1,
         "bounds": [10, 26],
+        "payload_files": ["0 hide", "7 restore"],
+        "mode_slots": ["5 save", "05 restore"],
     },
 }
 
@@ -130,6 +134,8 @@ class ParseTest(unittest.TestCase):
                     events=((7, "caps_on"), (9, "button"), (9, "handler")),
                     lock_save=True,
                     draws=(3, 0),
+                    payload_file=True,
+                    mode_slot=True,
                     time=5,
                     delay_ms=0,
                     strokes=(0x0204,),
@@ -148,6 +154,8 @@ class ParseTest(unittest.TestCase):
                     handlers=(True, False),
                     lock_saves=1,
                     bounds=(10, 26),
+                    payload_files=((0, "hide"), (7, "restore")),
+                    mode_slots=((5, "save"), (5, "restore")),
                 )
             ],
         )
@@ -312,6 +320,39 @@ class ParseTest(unittest.TestCase):
         (parsed,) = parse(case(draws=[1]))
         self.assertIsNone(parsed.bounds)
 
+    def test_payload_file_and_mode_slot(self) -> None:
+        for member in ("payload_file", "mode_slot"):
+            with self.subTest(member=member):
+                (parsed,) = parse(case(**{member: True}))
+                self.assertTrue(getattr(parsed, member))
+                (parsed,) = parse(case())
+                self.assertFalse(getattr(parsed, member))
+                # false is the same as no member: the port has none.
+                self.assertEqual(parse(case(**{member: False})), parse(case()))
+        # Each member stands alone.
+        (parsed,) = parse(case(payload_file=True))
+        self.assertFalse(parsed.mode_slot)
+
+    def test_payload_files_and_mode_slots(self) -> None:
+        last = 2**63 - 1
+        (parsed,) = parse(
+            expecting(
+                payload_files=["0 hide", "007 restore", f"{last} hide", "7 hide"],
+                mode_slots=["5 restore", "5 save"],
+            )
+        )
+        self.assertEqual(
+            parsed.payload_files, ((0, "hide"), (7, "restore"), (last, "hide"), (7, "hide"))
+        )
+        self.assertEqual(parsed.mode_slots, ((5, "restore"), (5, "save")))
+        (parsed,) = parse(expecting(payload_files=[], mode_slots=[]))
+        self.assertEqual((parsed.payload_files, parsed.mode_slots), ((), ()))
+        # The calls are expectations: they do not give the port its members.
+        self.assertFalse(parsed.payload_file or parsed.mode_slot)
+        (parsed,) = parse(case(payload_file=True, mode_slot=True))
+        self.assertIsNone(parsed.payload_files)
+        self.assertIsNone(parsed.mode_slots)
+
 
 class MalformedTest(unittest.TestCase):
     """A vector file that is not well formed is refused, and the message says where."""
@@ -369,6 +410,10 @@ class MalformedTest(unittest.TestCase):
             (case(lock_saves=1), "case: unknown member 'lock_saves'"),
             (expecting(draws=[]), "expect: unknown member 'draws'"),
             (case(bounds=[]), "case: unknown member 'bounds'"),
+            (expecting(payload_file=True), "expect: unknown member 'payload_file'"),
+            (case(payload_files=[]), "case: unknown member 'payload_files'"),
+            (expecting(mode_slot=True), "expect: unknown member 'mode_slot'"),
+            (case(mode_slots=[]), "case: unknown member 'mode_slots'"),
             (case(inputs=[]), "inputs: not an object"),
         ):
             with self.subTest(document=document):
@@ -653,7 +698,17 @@ class MalformedTest(unittest.TestCase):
         )
 
     def test_lists(self) -> None:
-        for member in ("reports", "writes", "leds", "attackmodes", "waits", "handlers", "bounds"):
+        for member in (
+            "reports",
+            "writes",
+            "leds",
+            "attackmodes",
+            "waits",
+            "handlers",
+            "bounds",
+            "payload_files",
+            "mode_slots",
+        ):
             for value in ("1", 1):
                 with self.subTest(member=member, value=value):
                     self.assertEqual(
@@ -817,6 +872,57 @@ class MalformedTest(unittest.TestCase):
                     "is not a whole number from 1 to 65536",
                 )
 
+    def test_payload_file_and_mode_slot(self) -> None:
+        # A JSON boolean, nothing that stands for one.
+        for member in ("payload_file", "mode_slot"):
+            for value in (1, 0, "true", "false", None, [True], {}):
+                with self.subTest(member=member, value=value):
+                    self.assertEqual(
+                        self.refused(vector_file(case(**{member: value}))),
+                        f"file.json: group/case: {member}: {value!r} is not true or false",
+                    )
+
+    def test_payload_files_and_mode_slots(self) -> None:
+        for member, word in (("payload_files", "hide"), ("mode_slots", "save")):
+            # A time and a word: a time that is missing or is not decimal digits.
+            for call in (
+                word,
+                "0",
+                f"0 {word} now",
+                f"{word} 0",
+                f"x {word}",
+                f"-1 {word}",
+                f"+1 {word}",
+                f"1.5 {word}",
+                # A digit that is not one of the ten.
+                f"\u0665 {word}",
+                ["0", word],
+                5,
+                None,
+            ):
+                with self.subTest(member=member, call=call):
+                    self.assertEqual(
+                        self.refused(vector_file(expecting(**{member: [f"0 {word}", call]}))),
+                        f"file.json: group/case: {member}: {call!r} is not '<time> <word>'",
+                    )
+            self.assertEqual(
+                self.refused(vector_file(expecting(**{member: [f"{2**63} {word}"]}))),
+                f"file.json: group/case: {member}: {2**63} "
+                f"is not a whole number from 0 to {2**63 - 1}",
+            )
+        # A word of the other member, a word in upper case, two words joined, a word of
+        # another member of a vector.
+        for member, words, choices in (
+            ("payload_files", ("save", "Hide", "hide+restore", "handler"), "'hide' or 'restore'"),
+            ("mode_slots", ("hide", "Save", "save+restore", "button"), "'save' or 'restore'"),
+        ):
+            for word in words:
+                with self.subTest(member=member, word=word):
+                    self.assertEqual(
+                        self.refused(vector_file(expecting(**{member: [f"0 {word}"]}))),
+                        f"file.json: group/case: {member}: {word!r} is not {choices}",
+                    )
+
     def test_inputs(self) -> None:
         # The tables count the inputs of a case in 16 bits.
         inputs = {f"{variable:x}": "1" for variable in range(0x10000)}
@@ -944,6 +1050,10 @@ class GenerateTest(ScratchTestCase):
             "static const bool handlers_1[] = {\n\ttrue, false,\n};",
             "static const uint32_t draws_1[] = {\n\t3U, 0U,\n};",
             "static const uint32_t bounds_1[] = {\n\t10U, 26U,\n};",
+            "static const struct vm_check_call payload_files_1[] = {\n"
+            "\t{0LL, PNP_VM_PAYLOAD_FILE_HIDE}, {7LL, PNP_VM_PAYLOAD_FILE_RESTORE},\n};",
+            "static const struct vm_check_call mode_slots_1[] = {\n"
+            "\t{5LL, PNP_VM_MODE_SLOT_SAVE}, {5LL, PNP_VM_MODE_SLOT_RESTORE},\n};",
         ):
             with self.subTest(text=text):
                 self.assertIn(text, source)
@@ -962,6 +1072,8 @@ class GenerateTest(ScratchTestCase):
             ".port_random = true,",
             ".draws = draws_1,",
             ".draw_count = 2U,",
+            ".port_payload_file = true,",
+            ".port_mode_slot = true,",
             ".end = VM_CHECK_RESTART,",
             ".fault = PNP_VM_FAULT_NONE,",
             ".time = 5LL,",
@@ -991,19 +1103,26 @@ class GenerateTest(ScratchTestCase):
             ".lock_saves = 1U,",
             ".bounds = bounds_1,",
             ".bound_count = 2U,",
+            ".payload_files = payload_files_1,",
+            ".payload_file_count = 2U,",
+            ".mode_slots = mode_slots_1,",
+            ".mode_slot_count = 2U,",
             ".checks = VM_CHECK_TIME | VM_CHECK_DELAY | VM_CHECK_STROKES | VM_CHECK_REPORTS | "
             "VM_CHECK_REGISTERS | VM_CHECK_BOUNDARIES | VM_CHECK_RESERVED | VM_CHECK_WRITES | "
             "VM_CHECK_LEDS | VM_CHECK_EXFIL | VM_CHECK_ATTACKMODES | VM_CHECK_WAITS | "
-            "VM_CHECK_HANDLERS | VM_CHECK_LOCK_SAVES | VM_CHECK_BOUNDS,",
+            "VM_CHECK_HANDLERS | VM_CHECK_LOCK_SAVES | VM_CHECK_BOUNDS | VM_CHECK_PAYLOAD_FILES | "
+            "VM_CHECK_MODE_SLOTS,",
         ):
             with self.subTest(member=member):
                 self.assertIn(f"\t\t{member}\n", source)
         self.assertIn("const size_t vm_check_case_count = 2U;", source)
-        # The smallest case has no events, no lock_save and no draws: its port has none of
-        # these members.
+        # The smallest case has no events, no lock_save, no draws, no payload_file and no
+        # mode_slot: its port has none of these members.
         self.assertEqual(source.count(".port_wait = true,"), 1)
         self.assertEqual(source.count(".port_lock_save = true,"), 1)
         self.assertEqual(source.count(".port_random = true,"), 1)
+        self.assertEqual(source.count(".port_payload_file = true,"), 1)
+        self.assertEqual(source.count(".port_mode_slot = true,"), 1)
 
     def test_events_without_an_item(self) -> None:
         source = vm_vectors.generate(parse(case(events=[])))
@@ -1067,6 +1186,42 @@ class GenerateTest(ScratchTestCase):
         self.assertNotIn("port_random", source)
         source = vm_vectors.generate(parse(expecting(bounds=[1, 65536])))
         self.assertIn("static const uint32_t bounds_0[] = {\n\t1U, 65536U,\n};", source)
+
+    def test_payload_file_and_mode_slot(self) -> None:
+        # Each member gives the port its own; false gives none.
+        source = vm_vectors.generate(parse(case(payload_file=True)))
+        self.assertIn("\t\t.port_payload_file = true,\n", source)
+        self.assertNotIn("port_mode_slot", source)
+        self.assertIn("\t\t.checks = 0U,\n", source)
+        source = vm_vectors.generate(parse(case(mode_slot=True)))
+        self.assertIn("\t\t.port_mode_slot = true,\n", source)
+        self.assertNotIn("port_payload_file", source)
+        source = vm_vectors.generate(parse(case(payload_file=False, mode_slot=False)))
+        self.assertNotIn("port_", source)
+
+    def test_payload_files_and_mode_slots(self) -> None:
+        # The calls are expectations of their own, also when none is expected, and they do
+        # not give the port its members.
+        source = vm_vectors.generate(parse(expecting(payload_files=[], mode_slots=[])))
+        self.assertIn("\t\t.payload_file_count = 0U,\n", source)
+        self.assertIn("\t\t.mode_slot_count = 0U,\n", source)
+        self.assertNotIn("payload_files_0", source)
+        self.assertNotIn("mode_slots_0", source)
+        self.assertIn("\t\t.checks = VM_CHECK_PAYLOAD_FILES | VM_CHECK_MODE_SLOTS,\n", source)
+        self.assertNotIn("port_", source)
+        source = vm_vectors.generate(
+            parse(expecting(payload_files=[f"{2**63 - 1} restore"], mode_slots=["0 restore"]))
+        )
+        self.assertIn(
+            "static const struct vm_check_call payload_files_0[] = {\n"
+            f"\t{{{2**63 - 1}LL, PNP_VM_PAYLOAD_FILE_RESTORE}},\n}};",
+            source,
+        )
+        self.assertIn(
+            "static const struct vm_check_call mode_slots_0[] = {\n"
+            "\t{0LL, PNP_VM_MODE_SLOT_RESTORE},\n};",
+            source,
+        )
 
     def test_an_expectation_that_is_empty_is_compared(self) -> None:
         source = vm_vectors.generate(parse(expecting(strokes=[], writes=[])))
@@ -1255,11 +1410,14 @@ def wrong(
     events: list[str] | None = None,
     lock_save: bool = False,
     draws: list[int] | None = None,
+    payload_file: bool = False,
+    mode_slot: bool = False,
     **expect: Any,
 ) -> dict[str, Any]:
     """A case that expects a clean end, with expectations added or changed.
 
-    The case has the members events, lock_save and draws when they are given.
+    The case has the members events, lock_save, draws, payload_file and mode_slot when they
+    are given.
     """
     document = {"name": f"wrong/{name}", "image": image, "expect": {"end": "done none", **expect}}
     if events is not None:
@@ -1268,6 +1426,10 @@ def wrong(
         document["lock_save"] = True
     if draws is not None:
         document["draws"] = draws
+    if payload_file:
+        document["payload_file"] = True
+    if mode_slot:
+        document["mode_slot"] = True
     return document
 
 
@@ -1573,6 +1735,59 @@ WRONG = (
     ),
     (
         wrong("draw-member", INTEGER, draws=[0], end="done unsupported"),
+        "ended as done with fault none, expected done with fault unsupported",
+    ),
+    # The calls of payload_file and of mode_slot, with the port's members and without them.
+    (
+        wrong("payload-file-late", "f8e9", payload_file=True, payload_files=["1 hide"]),
+        "payload_file 0: hide at 0 ms, expected hide at 1 ms",
+    ),
+    (
+        wrong("payload-file-early", "0400 f9e9", payload_file=True, payload_files=["4 restore"]),
+        "payload_file 0: restore at 5 ms, expected restore at 4 ms",
+    ),
+    (
+        wrong("payload-file-other", "f8e9", payload_file=True, payload_files=["0 restore"]),
+        "payload_file 0: hide at 0 ms, expected restore at 0 ms",
+    ),
+    (
+        wrong("payload-file-unexpected", "f8e9", payload_file=True, payload_files=[]),
+        "payload_file 0: hide at 0 ms, none expected",
+    ),
+    (
+        wrong("payload-files-fewer", "f8e9", payload_file=True, payload_files=["0 hide"] * 2),
+        "1 calls of payload_file, expected 2",
+    ),
+    (
+        wrong("payload-file-without-member", "f8e9", mode_slot=True, payload_files=[]),
+        "ended as done with fault unsupported, expected done with fault none",
+    ),
+    (
+        wrong("payload-file-member", "f9e9", payload_file=True, end="done unsupported"),
+        "ended as done with fault none, expected done with fault unsupported",
+    ),
+    (
+        wrong("mode-slot-late", "0400 eae9", mode_slot=True, mode_slots=["6 save"]),
+        "mode_slot 0: save at 5 ms, expected save at 6 ms",
+    ),
+    (
+        wrong("mode-slot-other", "ebe9", mode_slot=True, mode_slots=["0 save"]),
+        "mode_slot 0: restore at 0 ms, expected save at 0 ms",
+    ),
+    (
+        wrong("mode-slot-unexpected", "eae9", mode_slot=True, mode_slots=[]),
+        "mode_slot 0: save at 0 ms, none expected",
+    ),
+    (
+        wrong("mode-slots-fewer", "ebe9", mode_slot=True, mode_slots=["0 restore"] * 2),
+        "1 calls of mode_slot, expected 2",
+    ),
+    (
+        wrong("mode-slot-without-member", "eae9", payload_file=True, mode_slots=[]),
+        "ended as done with fault unsupported, expected done with fault none",
+    ),
+    (
+        wrong("mode-slot-member", "eae9", mode_slot=True, end="done unsupported"),
         "ended as done with fault none, expected done with fault unsupported",
     ),
 )
@@ -1923,8 +2138,9 @@ def what_a_trace_says(lines: list[str]) -> dict[str, Any]:
     for a request for the handler whether the machine took it. "handlers" is the answers to
     the requests alone, "lock_saves" counts the K lines, "bounds" is the bounds of the N
     lines and "draws" the numbers that they give, None for a call that went wrong.
+    "payload_files" and "mode_slots" are the F and the M lines.
     """
-    events: dict[str, list[list[str]]] = {kind: [] for kind in "BIHDSRLXAWPTKNGVE"}
+    events: dict[str, list[list[str]]] = {kind: [] for kind in "BIHDSRLXAWPTKNFMGVE"}
     for line in lines[1:-1]:
         kind, _, rest = line.partition(" ")
         events[kind].append(rest.split())
@@ -1950,6 +2166,8 @@ def what_a_trace_says(lines: list[str]) -> dict[str, Any]:
         "lock_saves": len(events["K"]),
         "bounds": tuple(int(bound) for bound, _ in events["N"]),
         "draws": tuple(None if number == "-" else int(number) for _, number in events["N"]),
+        "payload_files": tuple((int(time), word) for time, word in events["F"]),
+        "mode_slots": tuple((int(time), word) for time, word in events["M"]),
         "boundaries": None,
         "registers": None,
         "reserved": {},
@@ -2112,8 +2330,9 @@ class TraceTest(unittest.TestCase):
             ("draw  1", "x: bad draw", done),
             (f"draw {2**32}", "x: bad draw", done),
             ("stop", "unknown command: stop", done),
-            # The message gives the line whole; run, events, lock_save and draws take
-            # no argument, and a line of a space is not empty.
+            # The message gives the line whole; run, events, lock_save, draws,
+            # payload_file and mode_slot take no argument, and a line of a space is not
+            # empty.
             ("stop now", "unknown command: stop now", done),
             ("run now", "unknown command: run now", done),
             ("events now", "unknown command: events now", done),
@@ -2121,6 +2340,10 @@ class TraceTest(unittest.TestCase):
             ("lock_saves", "unknown command: lock_saves", done),
             ("draws now", "unknown command: draws now", done),
             ("bounds", "unknown command: bounds", done),
+            ("payload_file now", "unknown command: payload_file now", done),
+            ("payload_files", "unknown command: payload_files", done),
+            ("mode_slot 1", "unknown command: mode_slot 1", done),
+            ("mode_slots", "unknown command: mode_slots", done),
             (" run", "unknown command:  run", done),
             (" ", "unknown command:  ", done),
         ):
@@ -2354,6 +2577,63 @@ class TraceTest(unittest.TestCase):
             ["E done none 0 3", "E done unsupported 0 1"],
         )
 
+    def test_payload_file_and_mode_slot_of_a_run(self) -> None:
+        # A keystroke, then the four statements: each call with the time of its step.
+        result = self.trace("job one\nimage 0400f8e9eae9f9e9ebe9\npayload_file\nmode_slot\nrun\n")
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(
+            [line for line in result.stdout.splitlines() if not line.startswith("V ")],
+            [
+                "# one",
+                "B 0 1 2 3 4 5",
+                "I 0 4",
+                "S 4",
+                "R 0 0000040000000000",
+                "R 5 0000000000000000",
+                "I 1 e9f8",
+                "F 5 hide",
+                "I 2 e9ea",
+                "M 5 save",
+                "I 3 e9f9",
+                "F 5 restore",
+                "I 4 e9eb",
+                "M 5 restore",
+                "G",
+                "E done none 5 7",
+                ".",
+            ],
+        )
+        said = what_a_trace_says(traces(result.stdout)[0])
+        self.assertEqual(
+            (said["payload_files"], said["mode_slots"]),
+            (((5, "hide"), (5, "restore")), ((5, "save"), (5, "restore"))),
+        )
+
+    def test_payload_file_and_mode_slot_of_a_job(self) -> None:
+        # A job starts without the members of the job before it, and one member does not
+        # stand for the other.
+        result = self.trace(
+            "job both\nimage f8e9eae9\npayload_file\nmode_slot\nrun\n"
+            "job none\nimage f8e9eae9\nrun\n"
+            "job file\nimage f8e9eae9\npayload_file\nrun\n"
+            "job slot\nimage eae9f8e9\nmode_slot\nrun\n"
+        )
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        runs = traces(result.stdout)
+        self.assertEqual(
+            [run[-2] for run in runs],
+            [
+                "E done none 0 3",
+                "E done unsupported 0 1",
+                "E done unsupported 0 2",
+                "E done unsupported 0 2",
+            ],
+        )
+        self.assertEqual(
+            [[line for line in run if line[0] in "FM"] for run in runs],
+            [["F 0 hide", "M 0 save"], [], ["F 0 hide"], ["M 0 save"]],
+        )
+
     def test_most_draws(self) -> None:
         # A job holds 64 draws: the next one is refused.
         result = self.trace(f"job x\n{self.TWO_INTEGERS}" + "draw 1\n" * 65 + "run\n")
@@ -2416,6 +2696,10 @@ class TraceTest(unittest.TestCase):
                 jobs.append("lock_save")
             if case.draws is not None:
                 jobs += ["draws", *(f"draw {number}" for number in case.draws)]
+            if case.payload_file:
+                jobs.append("payload_file")
+            if case.mode_slot:
+                jobs.append("mode_slot")
             jobs += [f"steps {case.steps}", f"restarts {case.restarts}", "run", "run"]
             jobs += ["steps 1", "run"]
         result = self.trace("\n".join(jobs) + "\n")
@@ -2445,6 +2729,8 @@ class TraceTest(unittest.TestCase):
                     "handlers",
                     "lock_saves",
                     "bounds",
+                    "payload_files",
+                    "mode_slots",
                 ):
                     if getattr(case, member) is not None:
                         self.assertEqual(said[member], getattr(case, member), member)

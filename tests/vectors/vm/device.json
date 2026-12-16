@@ -1,0 +1,185 @@
+{
+ "about": "Hiding and restoring the payload's file, and saving and restoring the attack mode: each statement is one call of the port's payload_file or mode_slot member, at the time of its step, and the machine keeps no state for it; without its member a statement ends the payload as unsupported. The same statements with a port that has neither member are the device cases of decode.json.",
+ "cases": [
+  {
+   "name": "file/hide",
+   "what": "With the port's payload_file member, a hide of the payload's file is one call of it with hide, and the payload goes on.",
+   "ruling": "R43",
+   "image": "f8e9",
+   "payload_file": true,
+   "expect": {
+    "end": "done none",
+    "time": 0,
+    "payload_files": ["0 hide"],
+    "mode_slots": []
+   }
+  },
+  {
+   "name": "file/restore",
+   "what": "A restore of the payload's file is one call of payload_file with restore, also without a hide before it.",
+   "ruling": "R43",
+   "image": "f9e9",
+   "payload_file": true,
+   "expect": {
+    "end": "done none",
+    "time": 0,
+    "payload_files": ["0 restore"]
+   }
+  },
+  {
+   "name": "file/every-statement-calls",
+   "what": "The machine keeps no state for the file: every statement is a call, a second hide and a second restore as well.",
+   "ruling": "R43",
+   "image": "f8e9 f8e9 f9e9 f9e9",
+   "payload_file": true,
+   "expect": {
+    "end": "done none",
+    "time": 0,
+    "payload_files": ["0 hide", "0 hide", "0 restore", "0 restore"]
+   }
+  },
+  {
+   "name": "file/in-the-gap",
+   "what": "The statement presses nothing: it runs in the gap after a release without waiting for it, and the keystroke after it waits for the gap.",
+   "ruling": "R43",
+   "image": "0400 f8e9 0500",
+   "payload_file": true,
+   "expect": {
+    "end": "done none",
+    "time": 15,
+    "reports": [
+     "0 0000040000000000", "5 0000000000000000", "10 0000050000000000", "15 0000000000000000"
+    ],
+    "payload_files": ["5 hide"]
+   }
+  },
+  {
+   "name": "file/keeps-the-flag",
+   "what": "The statement leaves the modifier flag set: the unit 00 02 after it is a keystroke of Shift alone.",
+   "ruling": "R43",
+   "image": "e6e9 f8e9 0002",
+   "payload_file": true,
+   "expect": {
+    "end": "done none",
+    "time": 5,
+    "strokes": ["0200"],
+    "reports": ["0 0200000000000000", "5 0000000000000000"],
+    "payload_files": ["0 hide"]
+   }
+  },
+  {
+   "name": "file/needs-its-member",
+   "what": "Without payload_file a hide ends the payload as unsupported, with the empty report that lets every key go, also when the port has mode_slot: one member does not stand for the other.",
+   "ruling": "R43",
+   "image": "0400 f8e9 0500",
+   "mode_slot": true,
+   "expect": {
+    "end": "done unsupported",
+    "time": 5,
+    "strokes": ["0004"],
+    "reports": ["0 0000040000000000", "5 0000000000000000", "5 0000000000000000"],
+    "payload_files": [],
+    "mode_slots": []
+   }
+  },
+  {
+   "name": "slot/save",
+   "what": "With the port's mode_slot member, a save of the attack mode is one call of it with save, and the payload goes on.",
+   "ruling": "R43",
+   "image": "eae9",
+   "mode_slot": true,
+   "expect": {
+    "end": "done none",
+    "time": 0,
+    "payload_files": [],
+    "mode_slots": ["0 save"]
+   }
+  },
+  {
+   "name": "slot/restore",
+   "what": "A restore of the attack mode is one call of mode_slot with restore, also without a save before it.",
+   "ruling": "R43",
+   "image": "ebe9",
+   "mode_slot": true,
+   "expect": {
+    "end": "done none",
+    "time": 0,
+    "mode_slots": ["0 restore"]
+   }
+  },
+  {
+   "name": "slot/is-no-mode-statement",
+   "what": "A save and a restore of the attack mode are no attack mode statements: the restore calls mode_slot and makes no call of attackmode.",
+   "ruling": "R43",
+   "image": "f1f1 f1f1 eae9 f0f0 f0f0 ebe9",
+   "mode_slot": true,
+   "expect": {
+    "end": "done none",
+    "time": 0,
+    "attackmodes": ["1", "0"],
+    "mode_slots": ["0 save", "0 restore"]
+   }
+  },
+  {
+   "name": "slot/needs-its-member",
+   "what": "Without mode_slot a save ends the payload as unsupported, also when the port has payload_file, and the keystroke after it does not run.",
+   "ruling": "R43",
+   "image": "eae9 0400",
+   "payload_file": true,
+   "expect": {
+    "end": "done unsupported",
+    "time": 0,
+    "strokes": [],
+    "reports": ["0 0000000000000000"],
+    "payload_files": [],
+    "mode_slots": []
+   }
+  },
+  {
+   "name": "slot/in-the-handler",
+   "what": "In the button handler the statement acts as anywhere else: the restore in the handler that interrupts a delay calls mode_slot at the time of its step.",
+   "ruling": "R43",
+   "image": "eaee 0001 ebe9 ebf4 0001 0064 0400",
+   "events": ["10 handler"],
+   "mode_slot": true,
+   "expect": {
+    "end": "done none",
+    "time": 105,
+    "delay_ms": 100,
+    "reports": ["100 0000040000000000", "105 0000000000000000"],
+    "handlers": [true],
+    "mode_slots": ["10 restore"]
+   }
+  },
+  {
+   "name": "slot/in-the-handler-after-the-end",
+   "what": "In the button handler of a payload that has ended the statement acts as anywhere else: the restore calls mode_slot at the time of its step, presses nothing, and the handler's close ends the payload again without a fault.",
+   "ruling": "R43",
+   "image": "eaee 0001 ebe9 ebf4 0001 0400",
+   "events": ["50 handler"],
+   "mode_slot": true,
+   "expect": {
+    "end": "done none",
+    "time": 50,
+    "strokes": ["0004"],
+    "reports": ["0 0000040000000000", "5 0000000000000000"],
+    "handlers": [true],
+    "mode_slots": ["50 restore"]
+   }
+  },
+  {
+   "name": "slot/beside-the-file",
+   "what": "With both members each statement calls the member that serves it, in the order of the image.",
+   "ruling": "R43",
+   "image": "eae9 f8e9 f9e9 ebe9",
+   "payload_file": true,
+   "mode_slot": true,
+   "expect": {
+    "end": "done none",
+    "time": 0,
+    "payload_files": ["0 hide", "0 restore"],
+    "mode_slots": ["0 save", "0 restore"]
+   }
+  }
+ ]
+}

@@ -27,9 +27,9 @@ Numbers that an image can hold (the words of keystrokes, register values,
 exfiltrated values, ids and values of reserved variables) are strings of
 hexadecimal digits. Times, counts, unit indices, LED commands, draws and
 bounds are JSON numbers written as integers, without a fraction or an
-exponent; the time of a report, of an event and of a wait is decimal digits
-inside its string. White space in an image is ignored. An object that gives a
-member twice is refused.
+exponent; the time of a report, of an event, of a wait and of a call of
+``payload_file`` or ``mode_slot`` is decimal digits inside its string. White
+space in an image is ignored. An object that gives a member twice is refused.
 
 Members of a case, all but ``name``, ``image`` and ``expect`` optional:
 
@@ -74,6 +74,12 @@ Members of a case, all but ``name``, ``image`` and ``expect`` optional:
     the port has none, and a random value that ``inputs`` do not supply ends
     the payload as unsupported. A number that is not below the bound that
     the call asks for, and a call after the last number, fail the case.
+``payload_file``, ``mode_slot``
+    ``true`` or ``false``. ``true`` gives the machine a port with that
+    member; with ``false``, as without the member, the port has none, and
+    the statements that the member serves end the payload as unsupported:
+    the hide and the restore of the payload's file for ``payload_file``, the
+    save and the restore of the attack mode for ``mode_slot``.
 
 The clock of a run starts at 0. Before each step every event whose time is
 not after the clock is delivered, in order, and a request for the handler is
@@ -144,6 +150,13 @@ not compared:
 ``bounds``
     The bounds that the calls of the port's member ``random`` ask for, in
     order, each from 1 to 65536.
+``payload_files``
+    The calls of the port's member ``payload_file`` in order, each
+    ``"<time> <word>"``: the time in milliseconds in decimal digits, then
+    ``hide`` or ``restore``.
+``mode_slots``
+    The calls of the port's member ``mode_slot`` in order, each
+    ``"<time> <word>"``: the time as above, then ``save`` or ``restore``.
 
 Usage::
 
@@ -262,6 +275,10 @@ EVENTS = {
 # The name among the events that asks for the button handler, and its value in the tables.
 HANDLER = "handler"
 HANDLER_C = "VM_CHECK_HANDLER"
+# What the calls of the port's members payload_file and mode_slot ask for, by the words of a
+# vector and in C.
+PAYLOAD_FILE = {"hide": "PNP_VM_PAYLOAD_FILE_HIDE", "restore": "PNP_VM_PAYLOAD_FILE_RESTORE"}
+MODE_SLOT = {"save": "PNP_VM_MODE_SLOT_SAVE", "restore": "PNP_VM_MODE_SLOT_RESTORE"}
 
 FILE_MEMBERS = frozenset({"about", "inputs", "cases"})
 CASE_MEMBERS = frozenset(
@@ -278,6 +295,8 @@ CASE_MEMBERS = frozenset(
         "events",
         "lock_save",
         "draws",
+        "payload_file",
+        "mode_slot",
         "expect",
     }
 )
@@ -299,6 +318,8 @@ EXPECT_MEMBERS = frozenset(
         "handlers",
         "lock_saves",
         "bounds",
+        "payload_files",
+        "mode_slots",
     }
 )
 
@@ -354,6 +375,9 @@ class Case:
     # The numbers that the port's member random gives; None gives the machine a port without
     # random.
     draws: tuple[int, ...] | None = None
+    # The port has the member payload_file, and the member mode_slot.
+    payload_file: bool = False
+    mode_slot: bool = False
     time: int | None = None
     delay_ms: int | None = None
     strokes: tuple[int, ...] | None = None
@@ -369,6 +393,9 @@ class Case:
     handlers: tuple[bool, ...] | None = None
     lock_saves: int | None = None
     bounds: tuple[int, ...] | None = None
+    # The calls of payload_file and of mode_slot, as times and the words of a vector.
+    payload_files: tuple[tuple[int, str], ...] | None = None
+    mode_slots: tuple[tuple[int, str], ...] | None = None
 
 
 def _word(text: Any, what: str) -> int:
@@ -512,6 +539,21 @@ def _bounds(value: Any) -> tuple[int, ...]:
     return tuple(_count(bound, "bounds", BOUND_MAX, BOUND_MIN) for bound in _list(value, "bounds"))
 
 
+def _call(text: Any, member: str, words: Mapping[str, str]) -> tuple[int, str]:
+    """A call of payload_file or mode_slot, ``"<time> <word>"``, with one of the member's words."""
+    parts = text.split() if isinstance(text, str) else []
+    if len(parts) != 2 or not _digits(parts[0]):
+        raise VectorError(f"{member}: {text!r} is not '<time> <word>'")
+    if parts[1] not in words:
+        choices = " or ".join(repr(word) for word in words)
+        raise VectorError(f"{member}: {parts[1]!r} is not {choices}")
+    return _time(parts[0], member), parts[1]
+
+
+def _calls(value: Any, member: str, words: Mapping[str, str]) -> tuple[tuple[int, str], ...]:
+    return tuple(_call(item, member, words) for item in _list(value, member))
+
+
 def _write(text: Any) -> tuple[int, int]:
     words = text.split() if isinstance(text, str) else []
     if len(words) != 2:
@@ -611,6 +653,8 @@ def parse_case(document: Any, file_inputs: Mapping[int, int]) -> Case:
         events=_events(document["events"]) if "events" in document else None,
         lock_save=_boolean(document.get("lock_save", False), "lock_save"),
         draws=_draws(document["draws"]) if "draws" in document else None,
+        payload_file=_boolean(document.get("payload_file", False), "payload_file"),
+        mode_slot=_boolean(document.get("mode_slot", False), "mode_slot"),
         time=optional("time", lambda value: _count(value, "time", TIME_MAX)),
         delay_ms=optional("delay_ms", lambda value: _count(value, "delay_ms", 2**64 - 1)),
         strokes=optional("strokes", lambda value: _words(value, "strokes")),
@@ -633,6 +677,10 @@ def parse_case(document: Any, file_inputs: Mapping[int, int]) -> Case:
         handlers=optional("handlers", _handlers),
         lock_saves=optional("lock_saves", lambda value: _count(value, "lock_saves", 0xFFFFFFFF)),
         bounds=optional("bounds", _bounds),
+        payload_files=optional(
+            "payload_files", lambda value: _calls(value, "payload_files", PAYLOAD_FILE)
+        ),
+        mode_slots=optional("mode_slots", lambda value: _calls(value, "mode_slots", MODE_SLOT)),
     )
 
 
@@ -709,6 +757,10 @@ def _event_items(events: Iterable[tuple[int, str]]) -> list[str]:
     return [f"{{{time}LL, {EVENTS.get(name, HANDLER_C)}}}" for time, name in events]
 
 
+def _call_items(calls: Iterable[tuple[int, str]], words: Mapping[str, str]) -> list[str]:
+    return [f"{{{time}LL, {words[word]}}}" for time, word in calls]
+
+
 def _wait_items(waits: Iterable[tuple[int, tuple[str, ...]]]) -> list[str]:
     """Each wait with its events as the bits of the enum that C gives them."""
     return [
@@ -773,6 +825,10 @@ def _case_members(index: int, case: Case) -> _Members:
     if case.draws is not None:
         entry.add("port_random", "true")
         entry.array("uint32_t", "draws", "draw_count", [f"{number}U" for number in case.draws], 10)
+    if case.payload_file:
+        entry.add("port_payload_file", "true")
+    if case.mode_slot:
+        entry.add("port_mode_slot", "true")
     entry.add("end", ENDS[case.end])
     entry.add("fault", FAULTS[case.fault])
     if case.time is not None:
@@ -883,6 +939,22 @@ def _case_members(index: int, case: Case) -> _Members:
         "bound_count",
         items(case.bounds, lambda bounds: [f"{bound}U" for bound in bounds]),
         10,
+    )
+    entry.expectation(
+        "VM_CHECK_PAYLOAD_FILES",
+        "struct vm_check_call",
+        "payload_files",
+        "payload_file_count",
+        items(case.payload_files, lambda calls: _call_items(calls, PAYLOAD_FILE)),
+        2,
+    )
+    entry.expectation(
+        "VM_CHECK_MODE_SLOTS",
+        "struct vm_check_call",
+        "mode_slots",
+        "mode_slot_count",
+        items(case.mode_slots, lambda calls: _call_items(calls, MODE_SLOT)),
+        2,
     )
     entry.add("checks", " | ".join(entry.checks) if entry.checks else "0U")
     return entry

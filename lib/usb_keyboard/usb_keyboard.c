@@ -10,7 +10,7 @@
  * and presents the keyboard set through the device library. The callbacks of
  * the HID class run on the stack's thread, except iface_ready(false) in a
  * removal, which usbd_disable() calls on the caller's thread. They only store,
- * copy, give semaphores and call the listener of output reports.
+ * copy, give semaphores and call the library's two listeners.
  */
 
 #include <errno.h>
@@ -134,6 +134,9 @@ static int64_t iface_active_ms;
  */
 static bool report_queued;
 static bool report_cancelled;
+/* The listener of changes and finished reports and its argument, set and read together. */
+static pnp_usb_keyboard_wake_cb_t wake_cb;
+static void *wake_user_data;
 
 static atomic_t keyboard_state;
 static atomic_t leds_byte;
@@ -147,6 +150,24 @@ static void report_cancel_queued(void)
 {
 	if (report_queued) {
 		report_cancelled = true;
+	}
+}
+
+/* Calls the listener of changes and finished reports, if one is set. */
+static void wake_listener_call(void)
+{
+	pnp_usb_keyboard_wake_cb_t cb;
+	void *user_data;
+	k_spinlock_key_t key;
+
+	key = k_spin_lock(&keyboard_lock);
+	cb = wake_cb;
+	user_data = wake_user_data;
+	k_spin_unlock(&keyboard_lock, key);
+
+	/* Called outside the lock, so that the listener may call this library. */
+	if (cb != NULL) {
+		cb(user_data);
 	}
 }
 
@@ -173,6 +194,9 @@ static void keyboard_iface_ready(const struct device *dev, const bool ready)
 
 	k_spin_unlock(&keyboard_lock, key);
 	k_sem_give(&ready_sem);
+
+	/* Last, so that a thread that the listener wakes finds the change recorded. */
+	wake_listener_call();
 }
 
 /*
@@ -306,6 +330,9 @@ static void keyboard_input_report_done(const struct device *dev, const uint8_t *
 	k_spin_unlock(&keyboard_lock, key);
 
 	k_sem_give(&sent_sem);
+
+	/* Last, so that a thread that the listener wakes can take the report's result. */
+	wake_listener_call();
 }
 
 /* Its presence also makes the class arm the OUT endpoint again. */
@@ -587,5 +614,15 @@ void pnp_usb_keyboard_leds_listener(pnp_usb_keyboard_leds_cb_t cb, void *user_da
 	key = k_spin_lock(&keyboard_lock);
 	leds_cb = cb;
 	leds_user_data = user_data;
+	k_spin_unlock(&keyboard_lock, key);
+}
+
+void pnp_usb_keyboard_wake_listener(pnp_usb_keyboard_wake_cb_t cb, void *user_data)
+{
+	k_spinlock_key_t key;
+
+	key = k_spin_lock(&keyboard_lock);
+	wake_cb = cb;
+	wake_user_data = user_data;
 	k_spin_unlock(&keyboard_lock, key);
 }

@@ -16,7 +16,8 @@
  * order of their names, and the first ones rely on it: until case 3 no report
  * was ever sent, and until case 6 the host never set the LEDs. The listener of
  * output reports that the set-up sets before pnp_usb_keyboard_init() stays
- * until case 11 checks it and removes it.
+ * until case 11 checks it and removes it, and the listener of changes that it
+ * sets there stays until case 14 does.
  */
 
 #include <errno.h>
@@ -447,6 +448,35 @@ static void host_set_configuration(void)
 	zassert_ok(host_control(setup, 0U, NULL, 0U, NULL), "Set Configuration failed");
 }
 
+/* Queues a Set Configuration and returns: host_finish() and host_free() end it. */
+static void host_set_configuration_start(void)
+{
+	uint8_t setup[8];
+
+	setup_make(setup, REQTYPE_DEVICE_OUT, USB_SREQ_SET_CONFIGURATION, 1U, 0U, 0U);
+	host_alloc(USB_CONTROL_EP_OUT, 0U);
+	memcpy(req.xfer->setup_pkt, setup, 8U);
+	host_enqueue();
+}
+
+/* Resets the bus, with no transfer of the host queued; the device then answers at address 0. */
+static void host_reset_bus(void)
+{
+	zassert_equal(atomic_get(&req_queued), 0, "a transfer is queued before the bus reset");
+	zassert_ok(uhc_bus_reset(uhc));
+	test_udev.addr = 0U;
+}
+
+/* Gives the device TEST_ADDRESS again, once it has handled a bus reset. */
+static void host_set_address(void)
+{
+	uint8_t setup[8];
+
+	setup_make(setup, REQTYPE_DEVICE_OUT, USB_SREQ_SET_ADDRESS, TEST_ADDRESS, 0U, 0U);
+	zassert_ok(host_control(setup, 0U, NULL, 0U, NULL), "Set Address failed");
+	test_udev.addr = TEST_ADDRESS;
+}
+
 /* One poll of the interrupt IN endpoint, after the device has queued a report. */
 static void host_poll_report(uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE])
 {
@@ -629,6 +659,147 @@ static void leds_record_check(struct leds_record *const rec, const uint8_t *cons
 			      "call %zu came before the byte was stored", i);
 		zassert_true(rec->ready[i], "call %zu: the keyboard was not ready", i);
 	}
+}
+
+/* The most calls whose details a record of the listener of changes keeps. */
+#define WAKE_RECORD_MAX 8U
+
+/* What a listener of changes and finished reports received, call by call. */
+struct wake_record {
+	/* Every call counts; the arrays keep the first WAKE_RECORD_MAX. */
+	atomic_t calls;
+	/* Given at each call, once the call is recorded: the cases wait on it. */
+	struct k_sem called;
+	/* The calls that the case has taken from the semaphore. */
+	atomic_val_t taken;
+	/* The thread that made the call. */
+	k_tid_t thread[WAKE_RECORD_MAX];
+	/* What pnp_usb_keyboard_ready() returned during the call. */
+	bool ready[WAKE_RECORD_MAX];
+};
+
+/* The record of the listener that the set-up sets, and two of the cases' listeners. */
+static struct wake_record wake_early;
+static struct wake_record wake_a;
+static struct wake_record wake_b;
+
+/*
+ * The listener: it records, then gives. The stack's thread and a thread that
+ * removes the keyboard may both call it, so each call takes its own slot.
+ */
+static void wake_listener(void *const user_data)
+{
+	struct wake_record *const rec = user_data;
+	const atomic_val_t n = atomic_inc(&rec->calls);
+
+	if (n < (atomic_val_t)WAKE_RECORD_MAX) {
+		rec->thread[n] = k_current_get();
+		rec->ready[n] = pnp_usb_keyboard_ready(NULL);
+	}
+
+	k_sem_give(&rec->called);
+}
+
+static void wake_record_reset(struct wake_record *const rec)
+{
+	(void)atomic_clear(&rec->calls);
+	k_sem_reset(&rec->called);
+	rec->taken = 0;
+	memset(rec->thread, 0, sizeof(rec->thread));
+	memset(rec->ready, 0, sizeof(rec->ready));
+}
+
+/*
+ * Waits on the semaphore that the listener gives until @p rec has received
+ * @p total calls, a second at most for each, and checks that it received no
+ * more.
+ */
+static void wake_record_wait(struct wake_record *const rec, const atomic_val_t total)
+{
+	atomic_val_t calls;
+
+	while (rec->taken < total) {
+		zassert_ok(k_sem_take(&rec->called, K_SECONDS(1)), "call %ld did not come",
+			   (long)(rec->taken + 1));
+		rec->taken++;
+	}
+
+	calls = atomic_get(&rec->calls);
+	zassert_equal(calls, total, "%ld calls, not %ld", (long)calls, (long)total);
+}
+
+/* The device stack names its thread "usbd", and this image keeps the names of threads. */
+static bool is_stack_thread(const k_tid_t thread)
+{
+	const char *const name = (thread != NULL) ? k_thread_name_get(thread) : NULL;
+
+	return (name != NULL) && (strcmp(name, "usbd") == 0);
+}
+
+/*
+ * The probe: a thread that a listener wakes and lets run before its call
+ * returns. The stack's thread is cooperative, so a thread that a call wakes
+ * otherwise runs only after the call, when the order inside it no longer
+ * shows. What the probe reads inside the call shows whether the library gave
+ * the semaphore of the change or of the report before it called.
+ */
+/* The probe used 264 bytes of it in this suite, measured with CONFIG_INIT_STACKS. */
+#define PROBE_STACK_SIZE 512U
+/* Cooperative, and above the stack's thread, K_PRIO_COOP(8): a yield of that thread runs it. */
+#define PROBE_PRIORITY   K_PRIO_COOP(1)
+
+/* What the probe read inside each call. */
+struct wake_probe {
+	/* The calls and what pnp_usb_keyboard_ready() returned; no thread is kept. */
+	struct wake_record rec;
+	/* What pnp_usb_keyboard_wait_change(K_NO_WAIT) returned. */
+	int change[WAKE_RECORD_MAX];
+	/* What pnp_usb_keyboard_wait_sent(K_NO_WAIT) returned. */
+	int sent[WAKE_RECORD_MAX];
+};
+
+static struct wake_probe probe;
+static K_SEM_DEFINE(probe_wake, 0, 1);
+
+/*
+ * Reads, then gives the record's semaphore. The case's thread meanwhile waits
+ * outside the library, so the probe's calls are the library's only ones.
+ */
+static void probe_thread(void *p1, void *p2, void *p3)
+{
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	/* The thread's only job is this wait. */
+	while (k_sem_take(&probe_wake, K_FOREVER) == 0) {
+		const atomic_val_t n = atomic_inc(&probe.rec.calls);
+
+		if (n < (atomic_val_t)WAKE_RECORD_MAX) {
+			probe.rec.ready[n] = pnp_usb_keyboard_ready(NULL);
+			probe.change[n] = pnp_usb_keyboard_wait_change(K_NO_WAIT);
+			probe.sent[n] = pnp_usb_keyboard_wait_sent(K_NO_WAIT);
+		}
+
+		k_sem_give(&probe.rec.called);
+	}
+}
+
+K_THREAD_DEFINE(probe_tid, PROBE_STACK_SIZE, probe_thread, NULL, NULL, NULL, PROBE_PRIORITY, 0, 0);
+
+/* The probe's listener: it wakes the probe through @p user_data and yields to it. */
+static void probe_listener(void *const user_data)
+{
+	k_sem_give(user_data);
+	/* A cooperative thread runs on until it yields: the probe reads here, inside the call. */
+	k_yield();
+}
+
+static void probe_reset(void)
+{
+	wake_record_reset(&probe.rec);
+	memset(probe.change, 0, sizeof(probe.change));
+	memset(probe.sent, 0, sizeof(probe.sent));
 }
 
 ZTEST(usb_keyboard, test_01_identity)
@@ -1245,6 +1416,263 @@ ZTEST(usb_keyboard, test_13_leds_without_data)
 	keyboard_down();
 }
 
+ZTEST(usb_keyboard, test_14_wake_changes)
+{
+	const k_tid_t self = k_current_get();
+	struct usb_device_descriptor desc;
+
+	/*
+	 * The listener that the set-up set before pnp_usb_keyboard_init(). The bus
+	 * reset and the address of the enumeration are no change: nothing joined.
+	 */
+	wake_record_reset(&wake_early);
+	k_sem_reset(&host_connected);
+	zassert_ok(pnp_usb_keyboard_present(&identity_a));
+	host_attach(&desc);
+	(void)host_read_config();
+	wake_record_wait(&wake_early, 0);
+
+	/*
+	 * The join of an addressed device: one call, in the stack's thread, which
+	 * marks the device configured only after the call. The test waits for the
+	 * call, runs after that and finds the keyboard ready and the change given.
+	 */
+	host_set_configuration_start();
+	wake_record_wait(&wake_early, 1);
+	zassert_true(pnp_usb_keyboard_ready(NULL), "not ready when the join's call woke the test");
+	zassert_ok(pnp_usb_keyboard_wait_change(K_NO_WAIT), "the join was not given");
+	zassert_ok(host_finish(), "Set Configuration failed");
+	zassert_ok(host_free());
+	zassert_true(is_stack_thread(wake_early.thread[0]), "the join's call came from elsewhere");
+	zassert_false(wake_early.ready[0], "ready inside the call for the join");
+
+	/*
+	 * The host sets the configuration again: a leave, then a join, both in the
+	 * stack's thread. The device stays configured, so only inside the call for
+	 * the leave is the keyboard not ready.
+	 */
+	host_set_configuration();
+	wake_record_wait(&wake_early, 3);
+	zassert_ok(pnp_usb_keyboard_wait_change(K_NO_WAIT), "the changes were not given");
+	zassert_true(is_stack_thread(wake_early.thread[1]), "the leave's call came from elsewhere");
+	zassert_true(is_stack_thread(wake_early.thread[2]), "the join's call came from elsewhere");
+	zassert_false(wake_early.ready[1], "ready inside the call for the leave");
+	zassert_true(wake_early.ready[2], "not ready inside the call for the join");
+
+	/* The host resets the bus: a leave, in the stack's thread. */
+	host_reset_bus();
+	wake_record_wait(&wake_early, 4);
+	zassert_ok(pnp_usb_keyboard_wait_change(K_NO_WAIT), "the leave was not given");
+	zassert_false(pnp_usb_keyboard_ready(NULL), "ready after the bus reset");
+	zassert_true(is_stack_thread(wake_early.thread[3]), "the leave's call came from elsewhere");
+	zassert_false(wake_early.ready[3], "ready inside the call for the leave");
+
+	/* Addressed and configured again: the join of an addressed device. */
+	host_set_address();
+	host_set_configuration();
+	wake_record_wait(&wake_early, 5);
+	zassert_ok(pnp_usb_keyboard_wait_change(K_NO_WAIT), "the join was not given");
+	zassert_true(is_stack_thread(wake_early.thread[4]), "the join's call came from elsewhere");
+	zassert_false(wake_early.ready[4], "ready inside the call for the join");
+
+	/* The removal: a leave, in the thread that removes the keyboard, the test's. */
+	keyboard_down();
+	wake_record_wait(&wake_early, 6);
+	zassert_ok(pnp_usb_keyboard_wait_change(K_NO_WAIT), "the leave was not given");
+	zassert_equal(wake_early.thread[5], self, "the removal's call came from another thread");
+	zassert_false(wake_early.ready[5], "ready inside the call for the leave");
+
+	/* Removed before the host configured it, the keyboard never joined: no leave. */
+	k_sem_reset(&host_connected);
+	zassert_ok(pnp_usb_keyboard_present(&identity_a));
+	host_attach(&desc);
+	keyboard_down();
+	wake_record_wait(&wake_early, 6);
+	zassert_equal(pnp_usb_keyboard_wait_change(K_NO_WAIT), -EAGAIN, "a change without a join");
+
+	pnp_usb_keyboard_wake_listener(NULL, NULL);
+}
+
+ZTEST(usb_keyboard, test_15_wake_reports)
+{
+	const k_tid_t self = k_current_get();
+	uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE];
+
+	/* Set after pnp_usb_keyboard_init(), with the record that it fills as its argument. */
+	wake_record_reset(&wake_a);
+	pnp_usb_keyboard_wake_listener(wake_listener, &wake_a);
+	keyboard_up(&identity_a);
+	wake_record_wait(&wake_a, 1);
+
+	/* A report that the host takes: a call, in the stack's thread, then the result is there. */
+	zassert_ok(pnp_usb_keyboard_send(report_press));
+	host_poll_report(report);
+	zassert_mem_equal(report, report_press, sizeof(report));
+	wake_record_wait(&wake_a, 2);
+	zassert_true(is_stack_thread(wake_a.thread[1]), "the report's call came from elsewhere");
+	zassert_ok(pnp_usb_keyboard_wait_sent(K_NO_WAIT), "no result after the report's call");
+
+	/*
+	 * A report that the host never polls, when it resets the bus: a call for
+	 * the leave and one for the report, both in the stack's thread. Then the
+	 * report's result is there: cancelled.
+	 */
+	zassert_ok(pnp_usb_keyboard_send(report_press));
+	zassert_equal(pnp_usb_keyboard_wait_sent(K_MSEC(100)), -EAGAIN);
+	host_reset_bus();
+	wake_record_wait(&wake_a, 4);
+	zassert_true(is_stack_thread(wake_a.thread[2]), "a reset's call came from elsewhere");
+	zassert_true(is_stack_thread(wake_a.thread[3]), "a reset's call came from elsewhere");
+	zassert_equal(pnp_usb_keyboard_wait_sent(K_NO_WAIT), -ECANCELED,
+		      "no cancellation after the report's call");
+
+	host_set_address();
+	host_set_configuration();
+	wake_record_wait(&wake_a, 5);
+
+	/*
+	 * A report in flight when the keyboard is removed: the call for the report
+	 * comes from the stack's thread and the call for the leave from the test's,
+	 * in either order. Then the report's result is there: cancelled.
+	 */
+	zassert_ok(pnp_usb_keyboard_send(report_high));
+	zassert_equal(pnp_usb_keyboard_wait_sent(K_MSEC(100)), -EAGAIN);
+	keyboard_down();
+	wake_record_wait(&wake_a, 7);
+	zassert_true((is_stack_thread(wake_a.thread[5]) && (wake_a.thread[6] == self)) ||
+			     ((wake_a.thread[5] == self) && is_stack_thread(wake_a.thread[6])),
+		     "the removal's calls came from other threads");
+	zassert_equal(pnp_usb_keyboard_wait_sent(K_NO_WAIT), -ECANCELED,
+		      "no cancellation after the report's call");
+
+	pnp_usb_keyboard_wake_listener(NULL, NULL);
+}
+
+ZTEST(usb_keyboard, test_16_wake_output_reports)
+{
+	static const uint8_t expected[] = {0x01U, 0x02U};
+	uint8_t byte;
+
+	wake_record_reset(&wake_a);
+	pnp_usb_keyboard_wake_listener(wake_listener, &wake_a);
+	keyboard_up(&identity_a);
+	wake_record_wait(&wake_a, 1);
+	leds_record_reset(&record_b);
+	pnp_usb_keyboard_leds_listener(leds_listener, &record_b);
+
+	/* An output report through either path goes to the listener of output reports only. */
+	host_send_leds(0x01U);
+	byte = 0x02U;
+	host_set_report_leds(&byte, 1U);
+	zassert_equal(host_get_leds(), 0x02U);
+	leds_record_check(&record_b, expected, ARRAY_SIZE(expected));
+	wake_record_wait(&wake_a, 1);
+
+	pnp_usb_keyboard_leds_listener(NULL, NULL);
+	pnp_usb_keyboard_wake_listener(NULL, NULL);
+	keyboard_down();
+}
+
+ZTEST(usb_keyboard, test_17_wake_listener_changes)
+{
+	uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE];
+
+	wake_record_reset(&wake_a);
+	wake_record_reset(&wake_b);
+
+	/* With no listener the changes and the reports' results are given all the same. */
+	pnp_usb_keyboard_wake_listener(NULL, NULL);
+	keyboard_up(&identity_a);
+	zassert_ok(pnp_usb_keyboard_wait_change(K_SECONDS(1)), "no change at the join");
+	zassert_ok(pnp_usb_keyboard_send(report_press));
+	host_poll_report(report);
+	zassert_ok(pnp_usb_keyboard_wait_sent(K_SECONDS(1)));
+
+	/* Set while the keyboard is configured: the host sets the configuration again. */
+	pnp_usb_keyboard_wake_listener(wake_listener, &wake_a);
+	host_set_configuration();
+	wake_record_wait(&wake_a, 2);
+	zassert_ok(pnp_usb_keyboard_wait_change(K_NO_WAIT), "the changes were not given");
+
+	/* Replaced, with another argument: the next calls go to the new listener only. */
+	pnp_usb_keyboard_wake_listener(wake_listener, &wake_b);
+	zassert_ok(pnp_usb_keyboard_send(report_release));
+	host_poll_report(report);
+	wake_record_wait(&wake_b, 1);
+	zassert_ok(pnp_usb_keyboard_wait_sent(K_NO_WAIT), "no result after the report's call");
+	host_reset_bus();
+	wake_record_wait(&wake_b, 2);
+	zassert_ok(pnp_usb_keyboard_wait_change(K_NO_WAIT), "the leave was not given");
+	wake_record_wait(&wake_a, 2);
+
+	/* Removed: no call, and the changes and the reports' results are given all the same. */
+	pnp_usb_keyboard_wake_listener(NULL, NULL);
+	host_set_address();
+	host_set_configuration();
+	zassert_ok(pnp_usb_keyboard_wait_change(K_SECONDS(1)), "no change at the join");
+	zassert_ok(pnp_usb_keyboard_send(report_high));
+	host_poll_report(report);
+	zassert_ok(pnp_usb_keyboard_wait_sent(K_SECONDS(1)));
+	keyboard_down();
+	zassert_ok(pnp_usb_keyboard_wait_change(K_SECONDS(1)), "no change at the removal");
+	wake_record_wait(&wake_a, 2);
+	wake_record_wait(&wake_b, 2);
+}
+
+ZTEST(usb_keyboard, test_18_wake_order)
+{
+	struct usb_device_descriptor desc;
+	uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE];
+
+	/* Addressed, not configured yet: the probe reads from the join on. */
+	k_sem_reset(&host_connected);
+	zassert_ok(pnp_usb_keyboard_present(&identity_a));
+	host_attach(&desc);
+	(void)host_read_config();
+	probe_reset();
+	pnp_usb_keyboard_wake_listener(probe_listener, &probe_wake);
+
+	/*
+	 * The join of an addressed device. The probe finds the keyboard not yet
+	 * ready, so it read inside the call, and the change already given.
+	 */
+	host_set_configuration();
+	wake_record_wait(&probe.rec, 1);
+	zassert_false(probe.rec.ready[0], "the probe read after the join's call");
+	zassert_ok(probe.change[0], "the join's call came before its change was given");
+
+	/* A report that the host takes: its result is there inside its call. */
+	zassert_ok(pnp_usb_keyboard_send(report_press));
+	host_poll_report(report);
+	wake_record_wait(&probe.rec, 2);
+	zassert_equal(probe.change[1], -EAGAIN, "a change came with the report");
+	zassert_ok(probe.sent[1], "the report's call came before its result was given");
+
+	/*
+	 * The host sets the configuration again with a report queued. Inside the
+	 * calls for the leave and the join the probe finds each change given and
+	 * the report still in flight, inside the call for the report its result.
+	 */
+	zassert_ok(pnp_usb_keyboard_send(report_high));
+	host_set_configuration();
+	wake_record_wait(&probe.rec, 5);
+	zassert_ok(probe.change[2], "the leave's call came before its change was given");
+	zassert_equal(probe.sent[2], -EAGAIN, "the report ended before the leave");
+	zassert_ok(probe.change[3], "the join's call came before its change was given");
+	zassert_equal(probe.sent[3], -EAGAIN, "the report ended before the join");
+	zassert_equal(probe.change[4], -EAGAIN, "a change came with the report");
+	zassert_equal(probe.sent[4], -ECANCELED,
+		      "the report's call came before its result was given");
+
+	/* The probe took every change and result. */
+	zassert_equal(pnp_usb_keyboard_wait_change(K_NO_WAIT), -EAGAIN, "a change was left");
+	zassert_ok(pnp_usb_keyboard_wait_sent(K_NO_WAIT), "a report is still in flight");
+
+	/* Removed first: the probe must not read while this thread is in the library. */
+	pnp_usb_keyboard_wake_listener(NULL, NULL);
+	keyboard_down();
+}
+
 /* The host controller is on before any connect: before uhc_init() it drops the connect event. */
 static void *usb_keyboard_setup(void)
 {
@@ -1257,6 +1685,13 @@ static void *usb_keyboard_setup(void)
 
 	/* The listener may be set before init(); case 11 shows that it is called. */
 	pnp_usb_keyboard_leds_listener(leds_listener, &record_early);
+
+	/* So may the listener of changes, which gives its record's semaphore; case 14 shows it. */
+	zassert_ok(k_sem_init(&wake_early.called, 0U, K_SEM_MAX_LIMIT));
+	zassert_ok(k_sem_init(&wake_a.called, 0U, K_SEM_MAX_LIMIT));
+	zassert_ok(k_sem_init(&wake_b.called, 0U, K_SEM_MAX_LIMIT));
+	zassert_ok(k_sem_init(&probe.rec.called, 0U, K_SEM_MAX_LIMIT));
+	pnp_usb_keyboard_wake_listener(wake_listener, &wake_early);
 
 	zassert_ok(pnp_usb_keyboard_init());
 

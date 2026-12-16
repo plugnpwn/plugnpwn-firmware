@@ -10,7 +10,7 @@
  * and presents the keyboard set through the device library. The callbacks of
  * the HID class run on the stack's thread, except iface_ready(false) in a
  * removal, which usbd_disable() calls on the caller's thread. They only store,
- * copy, give semaphores and call the listener of output reports.
+ * copy, give semaphores and call the library's two listeners.
  */
 
 #include <errno.h>
@@ -113,8 +113,18 @@ static struct k_spinlock keyboard_lock;
 /* The listener of output reports and its argument, set and read together. */
 static pnp_usb_keyboard_leds_cb_t leds_cb;
 static void *leds_user_data;
-/* The latest report that send() queued; GET_REPORT returns it. */
+/*
+ * The latest report that send() kept since the interface joined the active
+ * configuration, all bytes 0 before the first; GET_REPORT returns it.
+ */
 static uint8_t last_report[PNP_USB_KEYBOARD_REPORT_SIZE];
+/*
+ * Set by send() as it marks a report queued, and cleared when the interface
+ * leaves the configuration: a report that send() is still queueing then
+ * belongs to the configuration left, so it does not replace the empty report
+ * of the join that follows.
+ */
+static bool report_keep;
 static bool iface_active;
 static int64_t iface_active_ms;
 /*
@@ -124,6 +134,9 @@ static int64_t iface_active_ms;
  */
 static bool report_queued;
 static bool report_cancelled;
+/* The listener of changes and finished reports and its argument, set and read together. */
+static pnp_usb_keyboard_wake_cb_t wake_cb;
+static void *wake_user_data;
 
 static atomic_t keyboard_state;
 static atomic_t leds_byte;
@@ -140,6 +153,24 @@ static void report_cancel_queued(void)
 	}
 }
 
+/* Calls the listener of changes and finished reports, if one is set. */
+static void wake_listener_call(void)
+{
+	pnp_usb_keyboard_wake_cb_t cb;
+	void *user_data;
+	k_spinlock_key_t key;
+
+	key = k_spin_lock(&keyboard_lock);
+	cb = wake_cb;
+	user_data = wake_user_data;
+	k_spin_unlock(&keyboard_lock, key);
+
+	/* Called outside the lock, so that the listener may call this library. */
+	if (cb != NULL) {
+		cb(user_data);
+	}
+}
+
 static void keyboard_iface_ready(const struct device *dev, const bool ready)
 {
 	k_spinlock_key_t key;
@@ -150,13 +181,22 @@ static void keyboard_iface_ready(const struct device *dev, const bool ready)
 	iface_active = ready;
 	if (ready) {
 		iface_active_ms = k_uptime_get();
+		/*
+		 * The host reads no key of the time before the join, from a
+		 * report that it took or one that was cancelled.
+		 */
+		memset(last_report, 0, sizeof(last_report));
 	} else {
+		report_keep = false;
 		/* At a bus reset or a new configuration the completion comes after this. */
 		report_cancel_queued();
 	}
 
 	k_spin_unlock(&keyboard_lock, key);
 	k_sem_give(&ready_sem);
+
+	/* Last, so that a thread that the listener wakes finds the change recorded. */
+	wake_listener_call();
 }
 
 /*
@@ -290,6 +330,9 @@ static void keyboard_input_report_done(const struct device *dev, const uint8_t *
 	k_spin_unlock(&keyboard_lock, key);
 
 	k_sem_give(&sent_sem);
+
+	/* Last, so that a thread that the listener wakes can take the report's result. */
+	wake_listener_call();
 }
 
 /* Its presence also makes the class arm the OUT endpoint again. */
@@ -503,10 +546,14 @@ int pnp_usb_keyboard_send(const uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE])
 
 	memcpy(tx_buf, report, PNP_USB_KEYBOARD_REPORT_SIZE);
 
-	/* Set first: the completion may come before the submission returns. */
+	/*
+	 * Set first: the completion may come before the submission returns, and
+	 * the interface may leave the configuration before the report is kept.
+	 */
 	key = k_spin_lock(&keyboard_lock);
 	report_queued = true;
 	report_cancelled = false;
+	report_keep = true;
 	k_spin_unlock(&keyboard_lock, key);
 
 	err = hid_device_submit_report(hid_dev, PNP_USB_KEYBOARD_REPORT_SIZE, tx_buf);
@@ -520,8 +567,12 @@ int pnp_usb_keyboard_send(const uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE])
 
 	atomic_set_bit(&keyboard_state, STATE_IN_FLIGHT);
 
+	/* Kept only if the interface has not left the configuration since it was marked queued. */
 	key = k_spin_lock(&keyboard_lock);
-	memcpy(last_report, report, PNP_USB_KEYBOARD_REPORT_SIZE);
+	if (report_keep) {
+		memcpy(last_report, report, PNP_USB_KEYBOARD_REPORT_SIZE);
+	}
+
 	k_spin_unlock(&keyboard_lock, key);
 
 	return 0;
@@ -563,5 +614,15 @@ void pnp_usb_keyboard_leds_listener(pnp_usb_keyboard_leds_cb_t cb, void *user_da
 	key = k_spin_lock(&keyboard_lock);
 	leds_cb = cb;
 	leds_user_data = user_data;
+	k_spin_unlock(&keyboard_lock, key);
+}
+
+void pnp_usb_keyboard_wake_listener(pnp_usb_keyboard_wake_cb_t cb, void *user_data)
+{
+	k_spinlock_key_t key;
+
+	key = k_spin_lock(&keyboard_lock);
+	wake_cb = cb;
+	wake_user_data = user_data;
 	k_spin_unlock(&keyboard_lock, key);
 }

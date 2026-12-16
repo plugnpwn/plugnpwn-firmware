@@ -27,14 +27,18 @@
  * keyboard can be removed and presented again, with the same identity or
  * another; each presentation starts the device stack afresh. It sends 8-byte
  * reports, one at a time, keeps the LED byte that the host sets and hands each
- * output report to a listener.
+ * output report to a listener. A second listener hears each change of the
+ * interface and each finished report.
  *
  * Every function but pnp_usb_keyboard_is_presented(), pnp_usb_keyboard_ready(),
  * pnp_usb_keyboard_suspended() and pnp_usb_keyboard_leds() is called from one
  * thread at a time. Those four may be called from any thread.
- * pnp_usb_keyboard_leds_listener() too is called from one thread at a time, at
- * any time, before or after pnp_usb_keyboard_init(). The listener that it sets
- * runs in the device stack's thread, must not block, and may call those four.
+ * pnp_usb_keyboard_leds_listener() and pnp_usb_keyboard_wake_listener() too are
+ * called from one thread at a time, at any time, before or after
+ * pnp_usb_keyboard_init(). The listeners that they set must not block and may
+ * call those four. The listener of output reports runs in the device stack's
+ * thread, and so does the listener of changes, but for the leave of a removal,
+ * which runs in the thread that removes.
  * pnp_usb_keyboard_init(), pnp_usb_keyboard_present() and
  * pnp_usb_keyboard_remove() are never called at the same time as
  * pnp_usb_device_init(), pnp_usb_device_present() or pnp_usb_device_remove().
@@ -211,7 +215,8 @@ bool pnp_usb_keyboard_suspended(void);
  * Copies the report into the library's transmit buffer and queues it on the
  * interrupt IN endpoint. The report is then in flight until
  * pnp_usb_keyboard_wait_sent() takes its completion. Only a report that this
- * function queued becomes the one that a GET_REPORT of the host returns.
+ * function queued since the interface joined the active configuration becomes
+ * the one that a GET_REPORT of the host returns.
  *
  * @param report The modifier byte, a reserved byte and six key usages.
  *
@@ -232,8 +237,11 @@ int pnp_usb_keyboard_send(const uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE]);
  * alike, so a report that is still queued when the interface leaves the active
  * configuration counts as cancelled: at a bus reset or a Set Configuration of
  * the host, which the class reports, and as pnp_usb_keyboard_remove() starts.
- * A cancelled report stays the one that a GET_REPORT of the host returns: the
- * keys that it holds are still the keyboard's state.
+ * A GET_REPORT of the host returns the last report queued since the interface
+ * joined the active configuration, and the empty report, all bytes 0, before
+ * the first one. It never returns a report that pnp_usb_keyboard_send() was
+ * still queueing when the interface left the configuration, even one that the
+ * host then takes.
  *
  * A report that the host takes while pnp_usb_keyboard_remove() runs, before the
  * stack has stopped the endpoint, is reported cancelled, and so may be a report
@@ -295,6 +303,57 @@ typedef void (*pnp_usb_keyboard_leds_cb_t)(uint8_t leds, void *user_data);
  * @param user_data Passed to @p cb with each report.
  */
 void pnp_usb_keyboard_leds_listener(pnp_usb_keyboard_leds_cb_t cb, void *user_data);
+
+/**
+ * @brief A listener of the keyboard's changes and finished reports.
+ *
+ * Runs in the device stack's thread, but for the leave of a removal, which runs
+ * in the thread that removes the set. It must not block. Of this library it may
+ * call only the four functions that any thread may call.
+ *
+ * @param user_data The argument that was set with the listener.
+ */
+typedef void (*pnp_usb_keyboard_wake_cb_t)(void *user_data);
+
+/**
+ * @brief Set the one listener of changes and finished reports; NULL removes it.
+ *
+ * The listener is called once after each change of the interface, each time
+ * the HID class reports that the interface joined or left the active
+ * configuration, and once after each report in flight has finished, whether
+ * the host took it or its transfer ended without the host taking it. It is not
+ * called for an output report: that is the other listener's. No call means no
+ * change: the removal of a keyboard that no host has configured is no leave.
+ *
+ * Each call comes after the library has recorded the change and given the
+ * semaphore of pnp_usb_keyboard_wait_change() or pnp_usb_keyboard_wait_sent(),
+ * so a thread that the listener wakes reads the new state with
+ * pnp_usb_keyboard_ready() and takes a finished report's result with
+ * pnp_usb_keyboard_wait_sent(K_NO_WAIT). Inside the call for a leave,
+ * pnp_usb_keyboard_ready() already returns false. Inside the call for a join it
+ * still returns false when the device was only addressed: the class reports the
+ * join while the stack carries out the host's Set Configuration, and the stack
+ * marks the device configured after the call has returned, in the same thread,
+ * which is cooperative. A thread that the call wakes runs after that and reads
+ * true, unless the listener yields: a thread that runs inside the call still
+ * reads false. When the host sets the configuration again while the device is
+ * configured, the device stays configured, so inside the call for that join it
+ * returns true.
+ *
+ * The listener runs in the device stack's thread, but for the leave of a
+ * removal, which runs in the thread that removes the set with
+ * pnp_usb_keyboard_remove() or pnp_usb_device_remove(). The listener and its
+ * argument are stored and read together under the library's lock, and the
+ * listener is called outside the lock. The function may be called at any time,
+ * before or after pnp_usb_keyboard_init(). A change that the stack handles
+ * after this function has returned goes to the new listener, and to none after
+ * NULL. A listener that was replaced or removed may still be called once, for a
+ * change that was on its way when this function ran.
+ *
+ * @param cb The listener, or NULL for none. It must not block.
+ * @param user_data Passed to @p cb with each call.
+ */
+void pnp_usb_keyboard_wake_listener(pnp_usb_keyboard_wake_cb_t cb, void *user_data);
 
 /** @} */
 

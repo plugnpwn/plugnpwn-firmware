@@ -70,11 +70,11 @@ static const struct vm_insn vm_insns[] = {
 	{VM_WORD(0xEA, 0xEB), VM_LOCK_SAVE},
 	{VM_WORD(0xEB, 0xEB), VM_LOCK_RESTORE},
 	/* Hiding and restoring the payload. */
-	{VM_WORD(0xF8, 0xE9), VM_DEVICE},
-	{VM_WORD(0xF9, 0xE9), VM_DEVICE},
+	{VM_WORD(0xF8, 0xE9), VM_PAYLOAD_HIDE},
+	{VM_WORD(0xF9, 0xE9), VM_PAYLOAD_RESTORE},
 	/* Saving and restoring the attack mode. */
-	{VM_WORD(0xEA, 0xE9), VM_DEVICE},
-	{VM_WORD(0xEB, 0xE9), VM_DEVICE},
+	{VM_WORD(0xEA, 0xE9), VM_MODE_SAVE},
+	{VM_WORD(0xEB, 0xE9), VM_MODE_RESTORE},
 };
 
 /* The words that structure an attack mode statement. */

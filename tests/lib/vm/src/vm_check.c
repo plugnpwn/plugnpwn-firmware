@@ -1129,6 +1129,11 @@ static bool vm_check_mode_first(char message[VM_CHECK_MESSAGE_SIZE])
 		{{0xEA, 0xF1, 0xE6, 0xE9}, 4U, true, false},
 		{{0xEA, 0xEA, 0xE6, 0xE9}, 4U, true, false},
 		{{0xEB, 0xEB, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, 8U, true, false},
+		/* Hiding and restoring the payload's file, saving and restoring the attack mode. */
+		{{0xF8, 0xE9, 0xE6, 0xE9}, 4U, true, false},
+		{{0xF9, 0xE9, 0xE6, 0xE9}, 4U, true, false},
+		{{0xEA, 0xE9, 0xE6, 0xE9}, 4U, true, false},
+		{{0xEB, 0xE9, 0xE6, 0xE9}, 4U, true, false},
 		/* A keystroke before attack mode HID. */
 		{{0x04, 0x00, 0xF1, 0xF1, 0xF1, 0xF1}, 6U, true, false},
 		/* The four attack modes, then with a vendor id, an empty string, after a pool. */
@@ -3062,6 +3067,270 @@ static bool vm_check_draw_kept(char message[VM_CHECK_MESSAGE_SIZE])
 			       "the caller is asked for a value that a draw takes");
 }
 
+/* What the ports below saw of the statements of the payload's file and of the attack mode. */
+struct vm_check_device {
+	struct pnp_vm *vm;
+	/* The calls of payload_file and of mode_slot, and the value of the last one of each. */
+	uint32_t files;
+	uint32_t slots;
+	enum pnp_vm_payload_file file;
+	enum pnp_vm_mode_slot slot;
+	/* A call came with a context other than this record. */
+	bool wrong_ctx;
+	/* With ask set, mode_slot asks for the button handler in its call and keeps the answer. */
+	bool ask;
+	bool answer;
+	/* In a call of payload_file the machine looked blocked, or an event ended a wait. */
+	bool blocked;
+	/* The reports, the entries of the handler and the unit of the last entry. */
+	uint32_t reports;
+	uint32_t entries;
+	uint32_t entry_at;
+};
+
+/*
+ * The record of the ports below, which every check also gives pnp_vm_init()
+ * as the context of their calls. A call that comes with another context is
+ * marked, and that context is never read.
+ */
+static struct vm_check_device vm_check_seen;
+
+static struct vm_check_device *vm_check_device_of(void *ctx)
+{
+	if (ctx != &vm_check_seen) {
+		vm_check_seen.wrong_ctx = true;
+	}
+
+	return &vm_check_seen;
+}
+
+static void vm_check_device_report(void *ctx, const uint8_t report[PNP_VM_REPORT_SIZE])
+{
+	(void)report;
+	vm_check_device_of(ctx)->reports++;
+}
+
+static void vm_check_device_trace(void *ctx, enum pnp_vm_trace what, uint32_t at, uint32_t value)
+{
+	struct vm_check_device *device = vm_check_device_of(ctx);
+
+	if (what == PNP_VM_TRACE_HANDLER && value == 1U) {
+		device->entries++;
+		device->entry_at = at;
+	}
+}
+
+static void vm_check_device_file(void *ctx, enum pnp_vm_payload_file what)
+{
+	struct vm_check_device *device = vm_check_device_of(ctx);
+
+	device->files++;
+	device->file = what;
+
+	/* The machine is in the middle of an instruction, and so not blocked. */
+	if (pnp_vm_blocked_on(device->vm) != 0U || !vm_check_no_event_counts(device->vm)) {
+		device->blocked = true;
+	}
+}
+
+static void vm_check_device_slot(void *ctx, enum pnp_vm_mode_slot what)
+{
+	struct vm_check_device *device = vm_check_device_of(ctx);
+
+	device->slots++;
+	device->slot = what;
+
+	if (device->ask) {
+		device->answer = pnp_vm_request_handler(device->vm);
+	}
+}
+
+static const struct pnp_vm_port vm_check_device_port = {
+	.report = vm_check_device_report,
+	.trace = vm_check_device_trace,
+	.payload_file = vm_check_device_file,
+	.mode_slot = vm_check_device_slot,
+};
+
+/* The same port with only one of the two members. */
+static const struct pnp_vm_port vm_check_file_port = {
+	.report = vm_check_device_report,
+	.trace = vm_check_device_trace,
+	.payload_file = vm_check_device_file,
+};
+
+static const struct pnp_vm_port vm_check_slot_port = {
+	.report = vm_check_device_report,
+	.trace = vm_check_device_trace,
+	.mode_slot = vm_check_device_slot,
+};
+
+/* One of the four statements: its first byte, the member that serves it, and its value there. */
+struct vm_check_statement {
+	uint8_t first;
+	bool slot;
+	uint8_t value;
+};
+
+/* The second byte of each statement is E9. */
+static const struct vm_check_statement vm_check_statements[] = {
+	{0xF8, false, (uint8_t)PNP_VM_PAYLOAD_FILE_HIDE},
+	{0xF9, false, (uint8_t)PNP_VM_PAYLOAD_FILE_RESTORE},
+	{0xEA, true, (uint8_t)PNP_VM_MODE_SLOT_SAVE},
+	{0xEB, true, (uint8_t)PNP_VM_MODE_SLOT_RESTORE},
+};
+
+/* Whether an expectation about a statement holds. One that does not names the statement. */
+static bool vm_check_about(char message[VM_CHECK_MESSAGE_SIZE],
+			   const struct vm_check_statement *statement, bool holds, const char *text)
+{
+	if (!holds) {
+		(void)snprintf(message, VM_CHECK_MESSAGE_SIZE, "%02x e9: %s",
+			       (unsigned int)statement->first, text);
+	}
+
+	return holds;
+}
+
+/* Whether the record shows one call of the member that serves a statement, with its value. */
+static bool vm_check_called(const struct vm_check_statement *statement)
+{
+	if (statement->slot) {
+		return vm_check_seen.slots == 1U && vm_check_seen.files == 0U &&
+		       (uint8_t)vm_check_seen.slot == statement->value;
+	}
+
+	return vm_check_seen.files == 1U && vm_check_seen.slots == 0U &&
+	       (uint8_t)vm_check_seen.file == statement->value;
+}
+
+/*
+ * A hold of a key, then a statement, with no port and with a port that has
+ * only the member that does not serve the statement: the payload ends as
+ * unsupported and lets every key go, and that member is not called.
+ */
+static bool vm_check_device_ends(char message[VM_CHECK_MESSAGE_SIZE],
+				 const struct vm_check_statement *statement)
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	const struct pnp_vm_port *other =
+		statement->slot ? &vm_check_file_port : &vm_check_slot_port;
+	uint8_t image[6] = {0xFF, 0xF8, 0x04, 0x00, statement->first, 0xE9};
+
+	vm_check_seen = (struct vm_check_device){.vm = vm};
+
+	return vm_check_about(message, statement,
+			      pnp_vm_init(vm, NULL, NULL, image, sizeof(image)) == 0 &&
+				      pnp_vm_step(vm, 0) == PNP_VM_RUNNING &&
+				      pnp_vm_step(vm, 0) == PNP_VM_DONE &&
+				      pnp_vm_fault(vm) == PNP_VM_FAULT_UNSUPPORTED,
+			      "without a port the payload does not end as unsupported") &&
+	       vm_check_about(message, statement,
+			      pnp_vm_init(vm, other, &vm_check_seen, image, sizeof(image)) == 0 &&
+				      pnp_vm_step(vm, 0) == PNP_VM_RUNNING &&
+				      pnp_vm_step(vm, 0) == PNP_VM_DONE &&
+				      pnp_vm_fault(vm) == PNP_VM_FAULT_UNSUPPORTED,
+			      "without its member the payload does not end as unsupported") &&
+	       vm_check_about(message, statement, vm_check_seen.reports == 2U,
+			      "without its member the keys are not let go") &&
+	       vm_check_about(message, statement,
+			      vm_check_seen.files == 0U && vm_check_seen.slots == 0U,
+			      "without its member the other member is called");
+}
+
+/*
+ * A statement, then a keystroke, on a port with the member that serves the
+ * statement: the step makes one call of the member, with the statement's value
+ * and the caller's context, and nothing else. It returns PNP_VM_RUNNING
+ * without a report, and the next step presses the key.
+ */
+static bool vm_check_device_call(char message[VM_CHECK_MESSAGE_SIZE],
+				 const struct vm_check_statement *statement,
+				 const struct pnp_vm_port *port)
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	uint8_t image[4] = {statement->first, 0xE9, 0x04, 0x00};
+
+	vm_check_seen = (struct vm_check_device){.vm = vm};
+
+	return vm_check_about(message, statement,
+			      pnp_vm_init(vm, port, &vm_check_seen, image, sizeof(image)) == 0 &&
+				      pnp_vm_step(vm, 0) == PNP_VM_RUNNING,
+			      "the step of the statement does not return running") &&
+	       vm_check_about(message, statement, vm_check_called(statement),
+			      "the member that serves it is not called once with its value") &&
+	       vm_check_about(message, statement,
+			      !vm_check_seen.wrong_ctx && vm_check_seen.reports == 0U &&
+				      pnp_vm_fault(vm) == PNP_VM_FAULT_NONE,
+			      "the call lacks the caller's context, or the step does more") &&
+	       vm_check_about(message, statement,
+			      pnp_vm_step(vm, 0) == PNP_VM_WAITING && vm_check_seen.reports == 1U &&
+				      vm_check_called(statement),
+			      "the next step does not press the key after it");
+}
+
+/*
+ * Each of the four statements ends the payload without the member that serves
+ * it, and calls that member, alone in the port or beside the other, with it.
+ */
+static bool vm_check_device_statements(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	for (size_t i = 0U; i < VM_CHECK_ARRAY_SIZE(vm_check_statements); i++) {
+		const struct vm_check_statement *statement = &vm_check_statements[i];
+		const struct pnp_vm_port *own =
+			statement->slot ? &vm_check_slot_port : &vm_check_file_port;
+
+		if (!vm_check_device_ends(message, statement) ||
+		    !vm_check_device_call(message, statement, own) ||
+		    !vm_check_device_call(message, statement, &vm_check_device_port)) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
+/*
+ * A request for the handler from inside the call of mode_slot is taken, and
+ * the next step enters the handler. Inside the call of payload_file the
+ * machine is not blocked, and pnp_vm_event() ends nothing.
+ */
+static bool vm_check_device_inside(char message[VM_CHECK_MESSAGE_SIZE])
+{
+	struct pnp_vm *vm = &vm_check_machine;
+	/* The definition of a handler that types a key, a save of the attack mode, a hide. */
+	uint8_t image[14] = {0xEA, 0xEE, 0x00, 0x01, 0x05, 0x00, 0xEB,
+			     0xF4, 0x00, 0x01, 0xEA, 0xE9, 0xF8, 0xE9};
+	int64_t now = 0;
+
+	vm_check_seen = (struct vm_check_device){.vm = vm, .ask = true};
+
+	return vm_check_expect(message,
+			       pnp_vm_init(vm, &vm_check_device_port, &vm_check_seen, image,
+					   sizeof(image)) == 0,
+			       "pnp_vm_init() refuses a good image") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 0) == PNP_VM_RUNNING &&
+				       pnp_vm_step(vm, 0) == PNP_VM_RUNNING &&
+				       vm_check_seen.slots == 1U && vm_check_seen.answer &&
+				       vm_check_seen.entries == 0U,
+			       "a request from inside the call of mode_slot is dropped") &&
+	       vm_check_expect(message,
+			       pnp_vm_step(vm, 0) == PNP_VM_WAITING &&
+				       vm_check_seen.entries == 1U && vm_check_seen.entry_at == 2U,
+			       "the step after a request from inside mode_slot does not enter the "
+			       "handler") &&
+	       vm_check_expect(message,
+			       vm_check_to_end(vm, &now) && pnp_vm_fault(vm) == PNP_VM_FAULT_NONE &&
+				       vm_check_seen.files == 1U && vm_check_seen.slots == 1U,
+			       "the payload does not go on after the handler to its end") &&
+	       vm_check_expect(message, !vm_check_seen.blocked,
+			       "the machine is blocked or takes an event inside the call of "
+			       "payload_file") &&
+	       vm_check_expect(message, !vm_check_seen.wrong_ctx,
+			       "a call lacks the caller's context");
+}
+
 bool vm_check_interface(char message[VM_CHECK_MESSAGE_SIZE])
 {
 	message[0] = '\0';
@@ -3079,5 +3348,6 @@ bool vm_check_interface(char message[VM_CHECK_MESSAGE_SIZE])
 	       vm_check_handler_marks(message) && vm_check_handler_drops(message) &&
 	       vm_check_lock_unsupported(message) && vm_check_lock_reads(message) &&
 	       vm_check_draw_unsupported(message) && vm_check_draw_bounds(message) &&
-	       vm_check_draw_kept(message);
+	       vm_check_draw_kept(message) && vm_check_device_statements(message) &&
+	       vm_check_device_inside(message);
 }

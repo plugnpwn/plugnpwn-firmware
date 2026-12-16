@@ -1,5 +1,5 @@
 {
- "about": "How an image is accepted and framed: the pool, the width of every instruction, what is passed over, an image that breaks off, and the instructions that need the device: the payload ends at them as unsupported, at a wait for an event when the port has no wait member, at the save and the restore of the lock state when it has no lock_save member, and at the others because they are not built yet.",
+ "about": "How an image is accepted and framed: the pool, the width of every instruction, what is passed over, an image that breaks off, and the instructions that need the device: the payload ends at them as unsupported, at a wait for an event when the port has no wait member, at the save and the restore of the lock state when it has no lock_save member, at the hide and the restore of the payload when it has no payload_file member, and at the save and the restore of the attack mode when it has no mode_slot member.",
  "cases": [
   {
    "name": "image/odd-length",
@@ -480,7 +480,7 @@
   },
   {
    "name": "device/hide-payload",
-   "what": "Hiding the payload needs the device and is not built yet: the payload ends at it.",
+   "what": "Hiding the payload needs the port's payload_file member: without it the payload ends there.",
    "image": "f8e9",
    "expect": {
     "end": "done unsupported",
@@ -489,7 +489,7 @@
   },
   {
    "name": "device/restore-payload",
-   "what": "Restoring the payload needs the device and is not built yet: the payload ends at it.",
+   "what": "Restoring the payload needs the port's payload_file member: without it the payload ends there.",
    "image": "f9e9",
    "expect": {
     "end": "done unsupported",
@@ -498,7 +498,7 @@
   },
   {
    "name": "device/save-attackmode",
-   "what": "Saving the attack mode needs the device and is not built yet: the payload ends at it.",
+   "what": "Saving the attack mode needs the port's mode_slot member: without it the payload ends there.",
    "image": "eae9",
    "expect": {
     "end": "done unsupported",
@@ -507,7 +507,7 @@
   },
   {
    "name": "device/restore-attackmode",
-   "what": "Restoring the attack mode needs the device and is not built yet: the payload ends at it.",
+   "what": "Restoring the attack mode needs the port's mode_slot member: without it the payload ends there.",
    "image": "ebe9",
    "expect": {
     "end": "done unsupported",

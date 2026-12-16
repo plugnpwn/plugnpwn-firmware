@@ -64,8 +64,12 @@ enum vm_kind {
 	VM_LOCK_SAVE,
 	/* The restore of the host's lock state: one unit, and three that it does not look at. */
 	VM_LOCK_RESTORE,
-	/* An instruction that needs the device: one unit. */
-	VM_DEVICE,
+	/* Hiding and restoring the payload's file: one unit each. */
+	VM_PAYLOAD_HIDE,
+	VM_PAYLOAD_RESTORE,
+	/* Saving and restoring the attack mode: one unit each. */
+	VM_MODE_SAVE,
+	VM_MODE_RESTORE,
 	VM_UNKNOWN,
 };
 

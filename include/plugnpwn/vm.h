@@ -184,12 +184,13 @@ enum pnp_vm_fault {
 	 */
 	PNP_VM_FAULT_STACK,
 	/**
-	 * The machine cannot carry out the instruction: it needs a part of the
-	 * device that is not built, it waits for an event and the port has no
-	 * wait member, it saves or restores the host's lock state and the port
-	 * has no lock_save member, or it needs a random value that the caller
-	 * does not supply and the machine cannot draw. The machine lets every
-	 * key go, as for #PNP_VM_FAULT_STACK.
+	 * The machine cannot carry out the instruction: it waits for an event and
+	 * the port has no wait member, it saves or restores the host's lock state
+	 * and the port has no lock_save member, it hides or restores the
+	 * payload's file and the port has no payload_file member, it saves or
+	 * restores the attack mode and the port has no mode_slot member, or it
+	 * needs a random value that the caller does not supply and the machine
+	 * cannot draw. The machine lets every key go, as for #PNP_VM_FAULT_STACK.
 	 */
 	PNP_VM_FAULT_UNSUPPORTED,
 };
@@ -254,6 +255,22 @@ struct pnp_vm_attackmode {
 	struct pnp_vm_string serial;
 };
 
+/** What a payload asks for its file on the card. */
+enum pnp_vm_payload_file {
+	/** Hide the payload's file. */
+	PNP_VM_PAYLOAD_FILE_HIDE,
+	/** Restore the payload's file. */
+	PNP_VM_PAYLOAD_FILE_RESTORE,
+};
+
+/** What a payload asks for the saved attack mode. */
+enum pnp_vm_mode_slot {
+	/** Save the attack mode. */
+	PNP_VM_MODE_SLOT_SAVE,
+	/** Restore the saved attack mode. */
+	PNP_VM_MODE_SLOT_RESTORE,
+};
+
 /** What a trace call reports. */
 enum pnp_vm_trace {
 	/** An instruction starts: @p at is its unit, @p value its first word. */
@@ -284,12 +301,14 @@ enum pnp_vm_trace {
  * @brief The port: what the machine asks of its caller.
  *
  * Every member may be NULL: the effect then does not happen, and a read of a
- * reserved variable takes the value that the machine keeps. Three things end
+ * reserved variable takes the value that the machine keeps. Five things end
  * the payload with #PNP_VM_FAULT_UNSUPPORTED instead: a read of a random
  * value, which the machine does not keep, while random is NULL and
- * reserved_get gives no value; a wait for an event while wait is NULL; and a
- * save or a restore of the lock state while lock_save is NULL. While random
- * is NULL, the gap before a key press stays #PNP_VM_KEY_GAP_MS.
+ * reserved_get gives no value; a wait for an event while wait is NULL; a save
+ * or a restore of the lock state while lock_save is NULL; a hide or a restore
+ * of the payload's file while payload_file is NULL; and a save or a restore
+ * of the attack mode while mode_slot is NULL. While random is NULL, the gap
+ * before a key press stays #PNP_VM_KEY_GAP_MS.
  *
  * The machine calls these functions only from inside pnp_vm_step(). A
  * function of the port must not call pnp_vm_init() or pnp_vm_step() on the
@@ -406,6 +425,39 @@ struct pnp_vm_port {
 	 * @return The number drawn.
 	 */
 	uint32_t (*random)(void *ctx, uint32_t bound);
+	/**
+	 * @brief Hide or restore the payload's file on the card.
+	 *
+	 * Called once for each statement that hides or restores the payload's
+	 * file, with @p what the statement asks for. The machine keeps no state
+	 * for these statements: a second hide calls again, and so does a
+	 * restore without a hide; what a repeated or an empty request means is
+	 * the caller's. The call returns when the caller has done what it does
+	 * at once, which may take long, such as a write to the card: the machine
+	 * reads no clock, and the step does nothing after the call.
+	 *
+	 * Without this function both statements end the payload with
+	 * #PNP_VM_FAULT_UNSUPPORTED: the file is the device's, and a payload
+	 * that asks for it must not run on as if the statement had happened.
+	 */
+	void (*payload_file)(void *ctx, enum pnp_vm_payload_file what);
+	/**
+	 * @brief Save the attack mode, or restore the saved one.
+	 *
+	 * Called once for each statement that saves or restores the attack
+	 * mode, with @p what the statement asks for. As for payload_file, the
+	 * machine keeps no state for these statements, and the call may take
+	 * long, such as for a new presentation on the bus. Neither statement is
+	 * an attack mode statement: the machine does not call attackmode for a
+	 * restore, the caller changes what it presents inside this call, and
+	 * pnp_vm_mode_first() returns false for an image that starts with
+	 * either.
+	 *
+	 * Without this function both statements end the payload with
+	 * #PNP_VM_FAULT_UNSUPPORTED, also when the port has payload_file: the
+	 * saved attack mode is the device's as well.
+	 */
+	void (*mode_slot)(void *ctx, enum pnp_vm_mode_slot what);
 };
 
 /** One call frame. */

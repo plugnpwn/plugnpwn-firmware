@@ -786,10 +786,38 @@ static enum pnp_vm_status vm_execute(struct pnp_vm *vm, int64_t now)
 		}
 
 		return PNP_VM_RUNNING;
+	case VM_PAYLOAD_HIDE:
+	case VM_PAYLOAD_RESTORE:
+		/*
+		 * The payload's file is the device's: the machine keeps nothing of it and
+		 * hands each statement to the port. Without the payload_file member both
+		 * statements end the payload, as for the lock state.
+		 */
+		if (vm->port == NULL || vm->port->payload_file == NULL) {
+			break;
+		}
+
+		vm->port->payload_file(vm->ctx, (kind == VM_PAYLOAD_HIDE)
+							? PNP_VM_PAYLOAD_FILE_HIDE
+							: PNP_VM_PAYLOAD_FILE_RESTORE);
+		return PNP_VM_RUNNING;
+	case VM_MODE_SAVE:
+	case VM_MODE_RESTORE:
+		/*
+		 * The same for the saved attack mode, with the mode_slot member. A restore
+		 * is no attack mode statement: the caller changes what it presents in the
+		 * call, and attackmode is not called.
+		 */
+		if (vm->port == NULL || vm->port->mode_slot == NULL) {
+			break;
+		}
+
+		vm->port->mode_slot(vm->ctx, (kind == VM_MODE_SAVE) ? PNP_VM_MODE_SLOT_SAVE
+								    : PNP_VM_MODE_SLOT_RESTORE);
+		return PNP_VM_RUNNING;
 	case VM_UNKNOWN:
 		/* Nothing to do here: the unit is passed over. */
 		return PNP_VM_RUNNING;
-	case VM_DEVICE:
 	default:
 		break;
 	}

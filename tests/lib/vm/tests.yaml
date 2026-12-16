@@ -3,8 +3,10 @@
 
 common:
   tags: vm
+  # The image holds every vector. qemu_cortex_m3 has 256 KiB of flash, which the vectors
+  # fill; mps2/an385 has 4 MiB in the emulator.
   integration_platforms:
-    - qemu_cortex_m3
+    - mps2/an385
     - plugnpwn/rp2350a/m33_0
 tests:
   lib.vm: {}

@@ -8,9 +8,22 @@
  * first, then the card is read under its deadline. A payload that loads is
  * run step by step on the caller's thread, after its keyboard identity is
  * presented: the default keyboard, or the one that the payload's leading
- * attack mode statement asks for. Before any identity, an error takes the
- * device off the bus; afterwards it ends the payload and the device stays.
- * Either way the LED latches a terminal indication.
+ * attack mode statement asks for.
+ *
+ * The flow reports its state and latches the first error. An error of the
+ * start, a payload that ends before its first identity and a host that never
+ * configures the keyboard arm the device: it leaves the bus, or stays off it.
+ * A payload that ends early after an identity lets its keys go, and the device
+ * stays. The LED latches a terminal indication for each of these ends.
+ *
+ * The runner waits on one event object, which the device stack's messages and
+ * the keyboard's changes post to, until an optional deadline; after each wake
+ * it looks at the sources again. Three pauses are not waits on it: the card
+ * read of the start, which has its own wait, the time off the bus before a
+ * presentation, and the one tick that the run loop leaves the other threads
+ * after a burst of steps. A wait or the port can request an end, which the
+ * run loop carries out before the machine's next step. After the end the
+ * runner goes on waiting and looking, for as long as the device is powered.
  */
 
 #include <errno.h>
@@ -24,9 +37,12 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
+#include <zephyr/usb/usbd_msg.h>
 
 #include <plugnpwn/card.h>
+#include <plugnpwn/usb_device.h>
 #include <plugnpwn/usb_early.h>
+#include <plugnpwn/usb_keyboard.h>
 #include <plugnpwn/vm.h>
 
 #include "start.h"
@@ -37,6 +53,11 @@ LOG_MODULE_REGISTER(app, CONFIG_APP_LOG_LEVEL);
 /* So many RUNNING or RESTART steps in a row, then one tick for the preemptible threads. */
 #define RUNNING_BURST 1000U
 
+/* The device stack's messages and the keyboard's changes. */
+#define EVENT_USB BIT(0)
+
+static K_EVENT_DEFINE(events);
+
 static struct pnp_vm vm;
 
 /*
@@ -45,91 +66,199 @@ static struct pnp_vm vm;
  */
 static uint8_t image[CONFIG_PNP_CARD_BUFFER_SIZE];
 
-/* The first reason to stop, or START_STOP_NONE. */
-static atomic_t stop_cause = ATOMIC_INIT(START_STOP_NONE);
+/* Written by the runner's thread, read by any thread. */
+static atomic_t state = ATOMIC_INIT(PNP_START_BOOT);
+static atomic_t error = ATOMIC_INIT(PNP_START_ERROR_NONE);
 
-void start_stop(enum start_stop cause)
+/* The first end requested, and whether the run loop has taken it up. */
+static enum start_request request = START_REQUEST_NONE;
+static bool request_taken;
+
+/* The controller's errors so far, counted on the system work queue. */
+static unsigned int udc_errors;
+
+static const char *const state_names[] = {
+	[PNP_START_BOOT] = "BOOT",
+	[PNP_START_RUNNING] = "RUNNING",
+	[PNP_START_COMPLETE] = "COMPLETE",
+	[PNP_START_ARMING] = "ARMING",
+};
+
+static const char *const error_names[] = {
+	[PNP_START_ERROR_NONE] = "none",
+	[PNP_START_ERROR_NO_CARD] = "no card",
+	[PNP_START_ERROR_NO_PAYLOAD] = "no payload",
+	[PNP_START_ERROR_INVALID] = "invalid",
+};
+
+enum pnp_start_state pnp_start_state(void)
 {
-	if (!atomic_cas(&stop_cause, START_STOP_NONE, (atomic_val_t)cause)) {
+	return (enum pnp_start_state)atomic_get(&state);
+}
+
+enum pnp_start_error pnp_start_error(void)
+{
+	return (enum pnp_start_error)atomic_get(&error);
+}
+
+static void enter(enum pnp_start_state next, const char *reason)
+{
+	(void)atomic_set(&state, (atomic_val_t)next);
+	LOG_INF("state %s: %s", state_names[next], reason);
+}
+
+void start_running(void)
+{
+	enter(PNP_START_RUNNING, "the first identity is decided");
+}
+
+/* Latches the first error, and the LED's terminal indication with it. */
+static void latch(enum pnp_start_error err)
+{
+	if (!atomic_cas(&error, PNP_START_ERROR_NONE, (atomic_val_t)err)) {
+		LOG_WRN("error %s not latched: %s holds", error_names[err],
+			error_names[atomic_get(&error)]);
 		return;
 	}
 
-	if ((cause == START_STOP_GAVE_UP) || (cause == START_STOP_SUSPEND)) {
-		start_led_latch(START_LED_HOST_STOP);
-	}
+	LOG_INF("error %s latched", error_names[err]);
+	start_led_latch((err == PNP_START_ERROR_INVALID) ? START_LED_INVALID : START_LED_MISSING);
 }
 
-/* An error before any identity: the device leaves the bus. */
-static enum pnp_start_end end_before_identity(enum start_led_cat cat, enum pnp_start_end end)
+/* Arming: the device leaves the bus, or stays off it. */
+static void arm(enum pnp_start_error err, const char *reason)
 {
-	start_led_latch(cat);
-	start_leave_bus();
+	if (err != PNP_START_ERROR_NONE) {
+		latch(err);
+	}
 
-	return end;
+	start_keyboard_arm();
+	enter(PNP_START_ARMING, reason);
 }
 
 /*
- * A fault or STORAGE after an identity: the device stays on the bus. The
- * indication latches before the release: a give-up while the release waits
- * for the host comes after the early end, and its indication is only logged.
+ * The early end, after an identity: the device stays on the bus, and the keys
+ * are let go once the state and the error are set. The release waits for the
+ * host like any report.
  */
-static enum pnp_start_end end_early(void)
+static void end_early(const char *reason)
 {
-	start_led_latch(START_LED_INVALID);
+	latch(PNP_START_ERROR_INVALID);
+	enter(PNP_START_COMPLETE, reason);
 	start_release_keys();
-
-	return PNP_START_EARLY_END;
 }
 
-static enum pnp_start_end runner_stopped(enum start_stop cause)
+void start_request(enum start_request req)
 {
-	start_led_running(false);
-	start_suspend_watch(false);
-
-	switch (cause) {
-	case START_STOP_STORAGE:
-		if (!start_has_identity()) {
-			LOG_ERR("payload ends: ATTACKMODE STORAGE before any identity");
-			return end_before_identity(START_LED_INVALID, PNP_START_INVALID);
-		}
-
-		LOG_ERR("payload ends early: ATTACKMODE STORAGE after an identity");
-		return end_early();
-	case START_STOP_SUSPEND:
-		/* The release waits for the host's return. */
-		start_release_keys();
-		return PNP_START_SUSPENDED;
-	case START_STOP_GAVE_UP:
-	default:
-		/* The give-up has left the bus. */
-		return PNP_START_GAVE_UP;
+	/* The first request holds. */
+	if (request == START_REQUEST_NONE) {
+		request = req;
 	}
 }
 
-static enum pnp_start_end runner_done(void)
+bool start_requested(void)
+{
+	return (request != START_REQUEST_NONE) && !request_taken;
+}
+
+/* Carries out the end that was requested. */
+static void carry_out(void)
+{
+	request_taken = true;
+	start_led_running(false);
+
+	switch (request) {
+	case START_REQUEST_NO_HOST:
+		/* The one terminal indication that no error latches. */
+		start_led_latch(START_LED_HOST_STOP);
+		arm(PNP_START_ERROR_NONE, "no host configured the keyboard");
+		break;
+	case START_REQUEST_STORAGE:
+	default:
+		if (!start_has_identity()) {
+			LOG_ERR("payload ends: ATTACKMODE STORAGE before any identity");
+			arm(PNP_START_ERROR_INVALID, "the first statement cannot be carried out");
+			break;
+		}
+
+		LOG_ERR("payload ends early: ATTACKMODE STORAGE after an identity");
+		end_early("a statement cannot be carried out");
+		break;
+	}
+}
+
+/* Runs on the system work queue, for every message of the device stack. */
+static void usb_message(const struct usbd_msg *msg)
+{
+	if (msg->type == USBD_MSG_UDC_ERROR) {
+		/*
+		 * Counted and logged only: what the error disturbed shows in the
+		 * keyboard's state, which the next look reads.
+		 */
+		udc_errors++;
+		LOG_WRN("controller error %d, %u since the start", msg->status, udc_errors);
+	}
+
+	(void)k_event_post(&events, EVENT_USB);
+}
+
+/* Runs in the device stack's thread, or in the runner's at the leave of a removal. */
+static void keyboard_wake(void *user_data)
+{
+	ARG_UNUSED(user_data);
+
+	(void)k_event_post(&events, EVENT_USB);
+}
+
+void start_look(void)
+{
+	start_keyboard_look();
+}
+
+void start_wait(int64_t deadline_ms)
+{
+	k_timeout_t timeout = K_FOREVER;
+
+	/* From a request until the run loop takes it up, every wait returns at once. */
+	if (!start_requested()) {
+		if (deadline_ms != START_NO_DEADLINE) {
+			timeout = (deadline_ms > k_uptime_get()) ? K_TIMEOUT_ABS_MS(deadline_ms)
+								 : K_NO_WAIT;
+		}
+
+		/*
+		 * The bits that the wait returns are cleared with it, and only
+		 * those: a bit posted since then ends the next wait at once.
+		 */
+		(void)k_event_wait_safe(&events, EVENT_USB, false, timeout);
+	}
+
+	start_look();
+}
+
+static void runner_done(void)
 {
 	const enum pnp_vm_fault fault = pnp_vm_fault(&vm);
 
 	start_led_running(false);
-	start_suspend_watch(false);
 
 	if (fault == PNP_VM_FAULT_NONE) {
-		LOG_INF("payload complete");
 		if (!start_led_commanded()) {
 			start_led_open(START_LED_IDLE);
 		}
 
-		return PNP_START_COMPLETE;
+		enter(PNP_START_COMPLETE, "the payload ran to its end");
+		return;
 	}
 
 	if (!start_has_identity()) {
 		LOG_ERR("payload ends at its first step: fault %d", (int)fault);
-		return end_before_identity(START_LED_INVALID, PNP_START_INVALID);
+		arm(PNP_START_ERROR_INVALID, "a fault before any identity");
+		return;
 	}
 
 	LOG_ERR("payload ends early: fault %d", (int)fault);
-
-	return end_early();
+	end_early("a fault after the first identity");
 }
 
 /* The default keyboard, for a payload without a leading attack mode statement. */
@@ -138,24 +267,36 @@ static void present_default(void)
 	struct start_identity id;
 
 	start_identity_default(&id);
-	(void)start_present(&id, START_WAIT_FIRST);
+	start_present(&id, START_WAIT_FIRST);
 }
 
-static enum pnp_start_end run(void)
+/* Steps the machine until it is done or an end is carried out. */
+static void run(void)
 {
 	unsigned int burst = 0U;
 
 	start_led_running(true);
 
 	for (;;) {
-		const enum start_stop cause = (enum start_stop)atomic_get(&stop_cause);
 		enum pnp_vm_status status;
 
-		if (cause != START_STOP_NONE) {
-			return runner_stopped(cause);
+		start_look();
+		if (start_requested()) {
+			carry_out();
+			return;
 		}
 
 		status = pnp_vm_step(&vm, k_uptime_get());
+
+		/*
+		 * A request made inside a step that ends, waits or restarts is
+		 * carried out before the runner acts on that result.
+		 */
+		if (start_requested()) {
+			carry_out();
+			return;
+		}
+
 		switch (status) {
 		case PNP_VM_RUNNING:
 		case PNP_VM_RESTART:
@@ -173,42 +314,47 @@ static enum pnp_start_end run(void)
 			break;
 		case PNP_VM_WAITING:
 			burst = 0U;
-			(void)k_sleep(K_TIMEOUT_ABS_MS(pnp_vm_deadline(&vm)));
+			/* A wake before the deadline changes nothing for the payload. */
+			start_wait(pnp_vm_deadline(&vm));
+			break;
+		case PNP_VM_BLOCKED:
+			/* The port has no wait member, so no statement of a payload blocks it. */
+			burst = 0U;
+			start_wait(START_NO_DEADLINE);
 			break;
 		case PNP_VM_DONE:
-			/* A stop that came during the last step comes first. */
-			if (atomic_get(&stop_cause) != START_STOP_NONE) {
-				break;
-			}
-
-			return runner_done();
+			runner_done();
+			return;
 		default:
 			break;
 		}
 	}
 }
 
-/* Loads the image of a card read that succeeded. */
-static enum pnp_start_end load(size_t len)
+/* Loads the image of a card read that succeeded, and runs it. */
+static void load(size_t len)
 {
 	int err;
 
 	if ((len == 0U) || ((len % 2U) != 0U)) {
 		LOG_ERR("payload file of %zu bytes: invalid", len);
-		return end_before_identity(START_LED_INVALID, PNP_START_INVALID);
+		arm(PNP_START_ERROR_INVALID, "the payload file is invalid");
+		return;
 	}
 
 	memcpy(image, pnp_card_data(), len);
 	err = pnp_vm_init(&vm, &start_port, NULL, image, len);
 	if (err != 0) {
 		LOG_ERR("payload refused (%d)", err);
-		return end_before_identity(START_LED_INVALID, PNP_START_INVALID);
+		arm(PNP_START_ERROR_INVALID, "the payload is refused");
+		return;
 	}
 
 	/* A pool that never closes ends the machine before its first step. */
 	if (pnp_vm_fault(&vm) != PNP_VM_FAULT_NONE) {
 		LOG_ERR("payload ends before its first step: fault %d", (int)pnp_vm_fault(&vm));
-		return end_before_identity(START_LED_INVALID, PNP_START_INVALID);
+		arm(PNP_START_ERROR_INVALID, "a fault before the first step");
+		return;
 	}
 
 	LOG_INF("payload of %zu bytes loaded", len);
@@ -216,15 +362,20 @@ static enum pnp_start_end load(size_t len)
 		present_default();
 	}
 
-	return run();
+	run();
 }
 
-enum pnp_start_end pnp_start_run(pnp_start_led_output_t led_output)
+/* The flow, up to the payload's end or the device's arming. */
+static void flow(pnp_start_led_output_t led_output)
 {
 	const struct device *const udc = DEVICE_DT_GET(DT_NODELABEL(zephyr_udc0));
 	struct pnp_card_result res;
 	int64_t read_start;
 	int err;
+
+	/* Every message of the stack and every change of the keyboard wakes the runner. */
+	pnp_usb_device_set_listener(usb_message);
+	pnp_usb_keyboard_wake_listener(keyboard_wake, NULL);
 
 	/* On the bus before anything else; on an error the stack connects later. */
 	err = pnp_usb_early_connect(udc);
@@ -240,24 +391,40 @@ enum pnp_start_end pnp_start_run(pnp_start_led_output_t led_output)
 	if (!start_card_wait(read_start, &res)) {
 		start_led_close(START_LED_BOOT);
 		LOG_ERR("no card: the read passed its deadline");
-		return end_before_identity(START_LED_MISSING, PNP_START_NO_CARD);
+		arm(PNP_START_ERROR_NO_CARD, "no card");
+		return;
 	}
 
 	start_led_close(START_LED_BOOT);
 
 	switch (res.status) {
 	case PNP_CARD_OK:
-		return load(res.len);
+		load(res.len);
+		break;
 	case PNP_CARD_NO_VOLUME:
 	case PNP_CARD_NO_FILE:
 		LOG_ERR("no payload (%d)", res.err);
-		return end_before_identity(START_LED_MISSING, PNP_START_NO_PAYLOAD);
+		arm(PNP_START_ERROR_NO_PAYLOAD, "no payload");
+		break;
 	case PNP_CARD_BAD_FILE:
 		LOG_ERR("payload file unreadable (%d)", res.err);
-		return end_before_identity(START_LED_INVALID, PNP_START_INVALID);
+		arm(PNP_START_ERROR_INVALID, "the payload file is too long or unreadable");
+		break;
 	case PNP_CARD_NO_CARD:
 	default:
 		LOG_ERR("no card (%d)", res.err);
-		return end_before_identity(START_LED_MISSING, PNP_START_NO_CARD);
+		arm(PNP_START_ERROR_NO_CARD, "no card");
+		break;
+	}
+}
+
+FUNC_NORETURN void pnp_start_run(pnp_start_led_output_t led_output)
+{
+	flow(led_output);
+
+	/* The end is carried out; the looks keep the LED in step with the bus. */
+	start_look();
+	for (;;) {
+		start_wait(START_NO_DEADLINE);
 	}
 }

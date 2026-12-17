@@ -24,8 +24,6 @@ static int led_output(struct pnp_status_led_output *output)
 
 int main(void)
 {
-	/* The flow has logged how it ended; the device stays as the flow left it. */
-	(void)pnp_start_run(led_output);
-
-	return 0;
+	/* The main thread becomes the payload's runner, and the flow never returns. */
+	pnp_start_run(led_output);
 }

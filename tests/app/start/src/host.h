@@ -166,7 +166,7 @@ size_t host_reports(const struct host_report **reports);
 /* What the wraps have seen. */
 void host_disconnects(struct host_disconnects *out);
 
-/* The test's own removal of the keyboard, once the flow has ended. */
+/* The test's own removal of the keyboard, once the payload has ended. */
 void host_down(void);
 
 /* After a case: takes everything back and the device off the bus, without asserting. */

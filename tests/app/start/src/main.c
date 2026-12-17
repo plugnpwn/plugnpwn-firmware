@@ -7,7 +7,8 @@
  * The start-up flow, whole, on Zephyr's virtual controller pair. The test is
  * the host, the card is a disk of the test and the status LED a fake that
  * records its changes. The flow runs in a thread of its own, as main() runs
- * it in the product.
+ * it in the product. The flow never returns: the test reads its state, and
+ * waits for a state.
  *
  * Each case runs in an image of its own, chosen by a Kconfig option of the
  * test: the flow keeps static state, and the early connect comes once per
@@ -39,13 +40,20 @@
 #include "fake_led.h"
 #include "host.h"
 #include "start.h"
+#include "start_priv.h"
 
 /* As the product's main thread: the flow runs on it, and so do the wraps of the test. */
 #define FLOW_STACK_SIZE CONFIG_MAIN_STACK_SIZE
 #define FLOW_PRIO       K_PRIO_PREEMPT(CONFIG_MAIN_THREAD_PRIORITY)
 
-/* No report earlier than this after the keyboard joins the configuration. */
+/* No report earlier than this after the keyboard joins the first configuration. */
 #define HOLD_OFF_MS 1000
+
+/*
+ * A configuration after the first adds no hold-off: a report that waits for it
+ * is submitted within this time of the join.
+ */
+#define PROMPT_MS 200
 
 /* The host waits this long for the first data packet of a request. */
 #define REQUEST_ANSWER_MS 500
@@ -86,25 +94,46 @@
 #define LATE_CONFIGURE_MS (CONFIG_PNP_START_ENUM_TIMEOUT_MS - 200)
 
 /*
- * While the flow's thread is held in the keyboard wait, the host configures
- * the keyboard and resets the bus this long after the first presentation, and
- * the thread wakes at twice that: both well inside the time-out.
+ * While the flow's thread is held in the wait for the host, the host
+ * configures the keyboard and resets the bus this long after the first
+ * presentation, and the thread wakes at twice that: both well inside the
+ * time-out.
  */
 #define HELD_JOIN_MS (CONFIG_PNP_START_ENUM_TIMEOUT_MS / 4)
 #define HELD_WAKE_MS (2 * HELD_JOIN_MS)
 
-/* A suspend shorter than the limit, and one that ends after the stop at the limit has shown. */
-#define SUSPEND_SHORT_MS (CONFIG_PNP_SUSPEND_LIMIT_MS / 2)
-#define SUSPEND_LONG_MS  (CONFIG_PNP_SUSPEND_LIMIT_MS + 500)
+/* A suspend in mid-payload: half a second, and three seconds. */
+#define SUSPEND_SHORT_MS 500
+#define SUSPEND_LONG_MS  3000
 
 /*
- * How late the stop at the suspend limit may show: the flow reads the bus
- * state every 10 ms and the LED refreshes every 20 ms, each rounded up to ticks.
+ * While the bus is suspended, a report's wait looks again this often: it finds
+ * a resume whose message did not reach the flow.
  */
-#define SUSPEND_LATE_MS 100
+#define SUSPENDED_LOOK_MS 500
 
-BUILD_ASSERT(SUSPEND_LONG_MS > (CONFIG_PNP_SUSPEND_LIMIT_MS + SUSPEND_LATE_MS),
-	     "the long suspend must outlast the stop");
+/* Longer than three enumeration time-outs. */
+#define PAST_TIMEOUTS_MS ((3 * CONFIG_PNP_START_ENUM_TIMEOUT_MS) + 500)
+
+/* How long the test waits for a state that comes at once. */
+#define STATE_WAIT_MS 3000
+
+/* How long a host leaves a report untaken where a case asks for that: longer than any pause. */
+#define UNTAKEN_MS 1000
+
+/* The host lets the enumeration category show this long, then configures the keyboard. */
+#define ENUMERATION_SHOWN_MS 1200
+
+BUILD_ASSERT(ENUMERATION_SHOWN_MS < (CONFIG_PNP_START_ENUM_TIMEOUT_MS - LATE_MS),
+	     "the host must configure the keyboard before the time-out");
+
+/*
+ * After the delay of image_delay has ended with the bus suspended, the host
+ * resumes the bus this long after the delay's end: just after the second look
+ * of the report's wait. A wait that looked once a second would find the
+ * resume only some 950 ms after it.
+ */
+#define RESUME_LATE_MS ((2 * SUSPENDED_LOOK_MS) + 50)
 
 /* The strings of the default keyboard. */
 #define DEFAULT_NAME   "USB Input Device"
@@ -327,27 +356,6 @@ static const uint8_t reports_ab[][REPORT_SIZE] = {
 };
 
 /*
- * HOLD a
- * VAR $D = 2000
- * DELAY $D
- * STRING b
- *
- * The variable and its delay as vector v1/delay-var writes them: the whole
- * delay is one step of the machine.
- */
-static const uint8_t image_hold_delay[] = {
-	/* The pool: $D, then the constant. */
-	0xe8, 0xe8, 0x00, 0x00, 0xd0, 0x07, 0xe8, 0xe8,
-	0xff, 0xf8, 0x04, 0x00,
-	0xe8, 0x01, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00,
-	0xe7, 0xe9, 0x00, 0x01,
-	0x05, 0x00,
-};
-
-/* The delay of image_hold_delay. */
-#define DELAY_LONG_MS 2000
-
-/*
  * LED_OFF
  * DELAY 500
  * ATTACKMODE STORAGE
@@ -365,18 +373,6 @@ static const uint8_t image_off_storage[] = {
 static const uint8_t image_off_a[] = {
 	0xea, 0xed, 0x04, 0x00,
 };
-
-/*
- * HOLD a
- * HOLD b
- * HOLD c
- */
-static const uint8_t image_holds3[] = {
-	0xff, 0xf8, 0x04, 0x00, 0xff, 0xf8, 0x05, 0x00, 0xff, 0xf8, 0x06, 0x00,
-};
-
-/* A copy of image_holds3 cut inside the third HOLD: the payload ends early there. */
-#define HOLDS3_CUT_LEN 10U
 
 /*
  * LED_R
@@ -432,18 +428,100 @@ static const uint8_t image_injecting_off[] = {
 static const uint8_t image_restart[] = {
 	0xea, 0xf1,
 };
+
+/*
+ * STRING a
+ * DELAY 500
+ * LED_R
+ * STRING b
+ *
+ * The delay as in image_delay, LED_R as in image_red_strokes.
+ */
+static const uint8_t image_delay_red[] = {
+	0x04, 0x00, 0x00, 0xff, 0x00, 0xf5, 0xec, 0xed, 0x05, 0x00,
+};
+
+/*
+ * STRING a
+ * ATTACKMODE HID VID_1209 PID_0001
+ * LED_R
+ *
+ * The statement as in image_system_off, LED_R as in image_red_strokes.
+ */
+static const uint8_t image_statement_red[] = {
+	/* The pool: the two ids as written. */
+	0xe8, 0xe8, 0x12, 0x09, 0x00, 0x01, 0xe8, 0xe8,
+	0x04, 0x00,
+	0xf1, 0xf1, 0xf5, 0xf5, 0x00, 0x01, 0xf6, 0xf6, 0x00, 0x02, 0xf1, 0xf1,
+	0xec, 0xed,
+};
+
+/* A copy of image_statement_red without its LED_R: the statement is the last instruction. */
+#define STATEMENT_LAST_LEN (sizeof(image_statement_red) - 2U)
+
+/*
+ * LED_OFF
+ * ATTACKMODE HID VID_1209 PID_0001
+ *
+ * LED_OFF as in image_off_a, the statement as in image_system_off.
+ */
+static const uint8_t image_off_statement[] = {
+	/* The pool: the two ids as written. */
+	0xe8, 0xe8, 0x12, 0x09, 0x00, 0x01, 0xe8, 0xe8,
+	0xea, 0xed,
+	0xf1, 0xf1, 0xf5, 0xf5, 0x00, 0x01, 0xf6, 0xf6, 0x00, 0x02, 0xf1, 0xf1,
+};
+
+/*
+ * LED_R
+ * STRING a
+ * VAR $D = 3000
+ * DELAY $D
+ * STRING b
+ *
+ * The variable and its delay laid out as vector v1/delay-var writes them, with
+ * a longer delay: the whole delay is one step of the machine. LED_R as in
+ * image_red_strokes.
+ */
+static const uint8_t image_red_long_delay[] = {
+	/* The pool: $D, then the constant. */
+	0xe8, 0xe8, 0x00, 0x00, 0xb8, 0x0b, 0xe8, 0xe8,
+	0xec, 0xed,
+	0x04, 0x00,
+	0xe8, 0x01, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00,
+	0xe7, 0xe9, 0x00, 0x01,
+	0x05, 0x00,
+};
+
+/* What the host receives of image_hello when the e's key-down report is dropped. */
+static const uint8_t reports_hello_refused[][REPORT_SIZE] = {
+	{0x02}, {0x02, 0x00, 0x0b}, {0x02}, {0x00},
+	{0x00},
+	{0x00, 0x00, 0x0f}, {0x00},
+	{0x00, 0x00, 0x0f}, {0x00},
+	{0x00, 0x00, 0x12}, {0x00},
+};
 /* clang-format on */
+
+/* The delay of image_red_long_delay. */
+#define DELAY_LONG_MS 3000
+
+/*
+ * Inside that delay, the host resets the bus this long after a: once
+ * injecting's tail has passed, and the payload's red shows again.
+ */
+#define DELAY_RESET_MS 600
 
 /* A payload file one unit longer than the card buffer: the card library reads none of it. */
 static const uint8_t image_big[CONFIG_PNP_CARD_BUFFER_SIZE + 2] = {0};
 
-/* A suspend that a bus reset ends after the delay of image_delay, and before the limit. */
-#define SUSPEND_RESET_MS ((DELAY_MS + CONFIG_PNP_SUSPEND_LIMIT_MS) / 2)
+/* A suspend that a bus reset ends after the delay of image_delay, while the next report waits. */
+#define SUSPEND_RESET_MS (DELAY_MS + 250)
 
-BUILD_ASSERT(DELAY_LONG_MS > (SUSPEND_LONG_MS + LATE_MS), "the host must return inside the delay");
-BUILD_ASSERT((SUSPEND_RESET_MS > (DELAY_MS + 100)) &&
-		     (SUSPEND_RESET_MS < (CONFIG_PNP_SUSPEND_LIMIT_MS - 100)),
-	     "the reset must come after the delay and before the limit");
+BUILD_ASSERT(SUSPEND_RESET_MS > (DELAY_MS + 100), "the reset must come after the delay");
+
+BUILD_ASSERT((DELAY_RESET_MS + ENUMERATION_SHOWN_MS + 500) < DELAY_LONG_MS,
+	     "the new configuration must come well inside the delay");
 
 /* The ids of the identities of the test: the public test pair of pid.codes. */
 #define TEST_VID 0x1209U
@@ -452,9 +530,7 @@ BUILD_ASSERT((SUSPEND_RESET_MS > (DELAY_MS + 100)) &&
 static K_THREAD_STACK_DEFINE(flow_stack, FLOW_STACK_SIZE);
 static struct k_thread flow_thread;
 static bool flow_started;
-static enum pnp_start_end flow_end;
 static int64_t flow_start_ms;
-static int64_t flow_end_ms;
 
 static struct usb_device_descriptor desc;
 
@@ -464,8 +540,7 @@ static void flow_entry(void *p1, void *p2, void *p3)
 	ARG_UNUSED(p2);
 	ARG_UNUSED(p3);
 
-	flow_end = pnp_start_run(fake_led_output);
-	flow_end_ms = k_uptime_get();
+	pnp_start_run(fake_led_output);
 }
 
 static void flow_start(void)
@@ -477,24 +552,61 @@ static void flow_start(void)
 	(void)k_thread_name_set(&flow_thread, "flow");
 }
 
-static enum pnp_start_end flow_join(k_timeout_t timeout)
-{
-	zassert_ok(k_thread_join(&flow_thread, timeout), "the flow did not end");
-
-	return flow_end;
-}
-
-/* The flow has not returned: it waits for the host, or sleeps. */
-static bool flow_running(void)
+/* The flow's thread has not ended. */
+static bool flow_alive(void)
 {
 	return k_thread_join(&flow_thread, K_NO_WAIT) == -EBUSY;
 }
 
-/* The flow starts, and the host has a request kept before the card's result. */
+/*
+ * Waits up to @p timeout_ms for the flow's state @p state, and returns the
+ * uptime at which the test found it: the test reads the state once per
+ * millisecond.
+ */
+static int64_t flow_wait_state(enum pnp_start_state state, int32_t timeout_ms)
+{
+	const bool reached =
+		WAIT_FOR(pnp_start_state() == state, timeout_ms * USEC_PER_MSEC, k_msleep(1));
+
+	zassert_true(reached, "state %d, not %d", pnp_start_state(), state);
+
+	return k_uptime_get();
+}
+
+/*
+ * The flow reaches @p state with @p error, and its thread goes on. Returns the
+ * uptime at which the test found the state.
+ */
+static int64_t check_state(enum pnp_start_state state, enum pnp_start_error error,
+			   int32_t timeout_ms)
+{
+	const int64_t at = flow_wait_state(state, timeout_ms);
+
+	zassert_equal(pnp_start_error(), error, "error %d, not %d", pnp_start_error(), error);
+	zassert_true(flow_alive(), "the flow's thread ended");
+
+	return at;
+}
+
+/* The payload runs, and nothing is latched. */
+static void check_running(void)
+{
+	zassert_equal(pnp_start_state(), PNP_START_RUNNING, "state %d", pnp_start_state());
+	zassert_equal(pnp_start_error(), PNP_START_ERROR_NONE, "error %d", pnp_start_error());
+}
+
+/*
+ * The flow starts, and the host has a request kept before the card's result.
+ * The state is BOOT before the flow starts, and while the disk holds the read.
+ */
 static void flow_start_kept(void)
 {
+	zassert_equal(pnp_start_state(), PNP_START_BOOT, "state %d before the flow",
+		      pnp_start_state());
 	flow_start();
 	host_keep_request();
+	zassert_equal(pnp_start_state(), PNP_START_BOOT, "state %d while the card is read",
+		      pnp_start_state());
 	disk_open_gate();
 }
 
@@ -521,27 +633,29 @@ static void check_led_solid(enum pnp_status_led_colour colour, int64_t from_ms)
 	zassert_equal(red, colour == PNP_STATUS_LED_RED, "red is %s", red ? "on" : "off");
 	zassert_equal(green, colour == PNP_STATUS_LED_GREEN, "green is %s", green ? "on" : "off");
 	n = fake_led_events(from_ms, events, ARRAY_SIZE(events));
-	zassert_equal(n, 0U, "the LED changed %lld ms after the flow's end",
-		      (n > 0U) ? (events[0].ms - from_ms) : 0);
+	zassert_equal(n, 0U, "the LED changed %lld ms after %lld ms",
+		      (n > 0U) ? (events[0].ms - from_ms) : 0, from_ms);
 	zassert_equal(fake_led_violations(), 0U, "both halves were lit");
 	zassert_equal(fake_led_overflows(), 0U, "the record of the LED is full");
 }
 
 /*
- * Between @p from_ms and @p to_ms the green half never lights, and the red
- * half turns on once per @p period_ms, at least @p min_on times. The
+ * Between @p from_ms and @p to_ms the other half never lights, and the half of
+ * @p colour turns on once per @p period_ms, at least @p min_on times. The
  * renderer's start turns both halves off.
  */
-static void check_led_red_blink(int64_t from_ms, int64_t to_ms, int64_t period_ms, size_t min_on)
+static void check_led_blink(enum pnp_status_led_colour colour, int64_t from_ms, int64_t to_ms,
+			    int64_t period_ms, size_t min_on)
 {
+	const char *const name = (colour == PNP_STATUS_LED_RED) ? "red" : "green";
 	struct fake_led_event events[64];
 	const size_t n = fake_led_events(from_ms, events, ARRAY_SIZE(events));
 	int64_t last_on = -1;
 	size_t on = 0U;
 
 	for (size_t i = 0U; (i < n) && (events[i].ms < to_ms); i++) {
-		if (events[i].colour == PNP_STATUS_LED_GREEN) {
-			zassert_false(events[i].on, "green lit at %lld ms", events[i].ms);
+		if (events[i].colour != colour) {
+			zassert_false(events[i].on, "the other half lit at %lld ms", events[i].ms);
 			continue;
 		}
 
@@ -551,14 +665,19 @@ static void check_led_red_blink(int64_t from_ms, int64_t to_ms, int64_t period_m
 
 		if (last_on >= 0) {
 			zassert_within(events[i].ms - last_on, period_ms, LED_REFRESH_MS,
-				       "red on after %lld ms", events[i].ms - last_on);
+				       "%s on after %lld ms", name, events[i].ms - last_on);
 		}
 
 		last_on = events[i].ms;
 		on++;
 	}
 
-	zassert_true(on >= min_on, "red turned on %zu times", on);
+	zassert_true(on >= min_on, "%s turned on %zu times", name, on);
+}
+
+static void check_led_red_blink(int64_t from_ms, int64_t to_ms, int64_t period_ms, size_t min_on)
+{
+	check_led_blink(PNP_STATUS_LED_RED, from_ms, to_ms, period_ms, min_on);
 }
 
 /* The LED shows @p colour, without a change, from @p from_ms until @p to_ms. */
@@ -610,11 +729,11 @@ static void check_led_flicker(enum pnp_status_led_colour colour, int64_t first_m
 				  first_ms);
 }
 
-/* The invalid indication: red blinking at 2 Hz, from the flow's end on. */
-static void check_led_invalid(void)
+/* The invalid indication: red blinking at 2 Hz, from the end that the test found at @p end_ms. */
+static void check_led_invalid(int64_t end_ms)
 {
-	k_sleep(K_TIMEOUT_ABS_MS(flow_end_ms + 1600));
-	check_led_red_blink(flow_end_ms, INT64_MAX, LED_2HZ_MS, 3U);
+	k_sleep(K_TIMEOUT_ABS_MS(end_ms + 1600));
+	check_led_red_blink(end_ms, INT64_MAX, LED_2HZ_MS, 3U);
 	zassert_equal(fake_led_violations(), 0U, "both halves were lit");
 	zassert_equal(fake_led_overflows(), 0U, "the record of the LED is full");
 }
@@ -653,12 +772,14 @@ static void check_identity_default(void)
 
 /*
  * The text arrives, and no report since the configuration was submitted, or
- * received, earlier than the hold-off allows. The host receives a report only
- * when it polls, so the submit tells the flow's own time.
+ * received, earlier than the hold-off of the first configuration allows. The
+ * host receives a report only when it polls, so the submit tells the flow's
+ * own time.
  */
 static void check_typed(const uint8_t (*expected)[REPORT_SIZE], size_t count)
 {
 	const struct host_report *reports;
+	const int64_t first = host_first_join_ms();
 	int64_t submitted;
 	int64_t since;
 
@@ -668,46 +789,62 @@ static void check_typed(const uint8_t (*expected)[REPORT_SIZE], size_t count)
 	zassert_equal(host_reports(&reports), count);
 
 	submitted = host_first_submit_ms(since);
-	TC_PRINT("keyboard configured at %lld ms, first report at %lld ms\n", since, reports[0].ms);
-	TC_PRINT("first report since then submitted at %lld ms\n", submitted);
+	TC_PRINT("keyboard configured first at %lld ms, latest at %lld ms\n", first, since);
+	TC_PRINT("first report since then submitted at %lld ms, received at %lld ms\n", submitted,
+		 reports[0].ms);
 	zassert_true(submitted >= 0, "no report submitted since the configuration");
-	zassert_true(submitted >= (since + HOLD_OFF_MS),
-		     "a report was submitted %lld ms after the configuration", submitted - since);
-	zassert_true(reports[0].ms >= (since + HOLD_OFF_MS),
-		     "the first report came %lld ms after the configuration",
-		     reports[0].ms - since);
+	zassert_true(submitted >= (first + HOLD_OFF_MS),
+		     "a report was submitted %lld ms after the first configuration",
+		     submitted - first);
+	zassert_true(reports[0].ms >= (first + HOLD_OFF_MS),
+		     "the first report came %lld ms after the first configuration",
+		     reports[0].ms - first);
 	for (size_t i = 0U; i < count; i++) {
 		zassert_mem_equal(reports[i].data, expected[i], REPORT_SIZE, "report %zu", i);
 	}
 }
 
 /*
+ * A configuration after the first adds no hold-off: the report that waited
+ * for the join at @p joined_ms was submitted within PROMPT_MS of it.
+ */
+static void check_prompt(int64_t joined_ms)
+{
+	const int64_t submitted = host_first_submit_ms(joined_ms);
+
+	TC_PRINT("joined at %lld ms, the next report submitted at %lld ms\n", joined_ms, submitted);
+	zassert_true(submitted >= 0, "no report submitted since the join");
+	zassert_true((submitted - joined_ms) <= PROMPT_MS,
+		     "a report submitted %lld ms after the join", submitted - joined_ms);
+}
+
+/*
  * The payload ran to its end, and the LED holds @p colour once injecting's
  * tail has passed. The test then takes the keyboard off the bus. The flow
  * disconnected the early connect @p early times and disabled the stack
- * @p disables times.
+ * @p disables times. Returns the uptime at which the test found the end.
  */
-static void check_end(enum pnp_status_led_colour colour, uint32_t early, uint32_t disables)
+static int64_t check_end(enum pnp_status_led_colour colour, uint32_t early, uint32_t disables)
 {
-	int64_t since;
-
-	zassert_equal(flow_join(K_SECONDS(5)), PNP_START_COMPLETE, "the flow ended with %d",
-		      flow_end);
+	const int64_t end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, 5000);
+	const int64_t first = host_first_join_ms();
 
 	/* No step, and no return of a statement, within the hold-off. */
-	zassert_true(pnp_usb_keyboard_ready(&since), "the keyboard is not configured");
-	zassert_true(flow_end_ms >= (since + HOLD_OFF_MS),
-		     "the payload ended %lld ms after the configuration", flow_end_ms - since);
-	check_led_solid(colour, flow_end_ms + LED_TAIL_MS + LATE_MS);
+	zassert_true(pnp_usb_keyboard_ready(NULL), "the keyboard is not configured");
+	zassert_true(end >= (first + HOLD_OFF_MS),
+		     "the payload ended %lld ms after the first configuration", end - first);
+	check_led_solid(colour, end + LED_TAIL_MS + LATE_MS);
 	host_down();
 	check_disconnects(early, disables + 1U);
 	zassert_equal(disk_deinits(), 1U, "%u DEINITs", disk_deinits());
+
+	return end;
 }
 
 /* The payload ran to its end without an LED command: idle green. */
-static void check_complete(uint32_t early, uint32_t disables)
+static int64_t check_complete(uint32_t early, uint32_t disables)
 {
-	check_end(PNP_STATUS_LED_GREEN, early, disables);
+	return check_end(PNP_STATUS_LED_GREEN, early, disables);
 }
 
 /* No report follows the @p count received since host_clear_reports(). */
@@ -718,18 +855,22 @@ static void check_no_more_reports(size_t count)
 }
 
 /*
- * The early end: the flow returns, the keyboard stays configured on the bus,
- * and the invalid indication latches. The test then takes the keyboard off.
+ * The early end: the state is COMPLETE with the error "invalid", the keyboard
+ * stays configured on the bus, and the invalid indication latches. The test
+ * then takes the keyboard off. Returns the uptime at which the test found the
+ * end.
  */
-static void check_early_end(void)
+static int64_t check_early_end(void)
 {
-	zassert_equal(flow_join(K_SECONDS(5)), PNP_START_EARLY_END, "the flow ended with %d",
-		      flow_end);
+	const int64_t end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_INVALID, 5000);
+
 	zassert_true(pnp_usb_keyboard_ready(NULL), "the keyboard left the configuration");
 	check_disconnects(0U, 0U);
-	check_led_invalid();
+	check_led_invalid(end);
 	host_down();
 	check_disconnects(0U, 1U);
+
+	return end;
 }
 
 /* The host-side stop: red and green in turn, half a second each, from @p from_ms on. */
@@ -766,51 +907,18 @@ static void check_led_host_stop(int64_t from_ms)
 }
 
 /*
- * The give-up: the flow returns, the device stays off the bus, and the
- * host-side stop latches. The flow disabled the stack @p disables times.
+ * No host: the third time-out arms the device without an error, the device
+ * stays off the bus, and the host-side stop latches. The flow disabled the
+ * stack @p disables times.
  */
-static void check_gave_up(uint32_t disables)
+static void check_no_host(uint32_t disables)
 {
-	zassert_equal(flow_join(K_SECONDS(3)), PNP_START_GAVE_UP, "the flow ended with %d",
-		      flow_end);
+	const int64_t end = check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+
 	zassert_equal(host_wait_connect(K_MSEC(QUIET_MS)), -EAGAIN,
-		      "the device came back after the give-up");
+		      "the device came back after arming");
 	check_disconnects(0U, disables);
-	check_led_host_stop(flow_end_ms);
-}
-
-/*
- * The stop at the suspend limit, for a suspend from @p suspended_ms: the
- * host-side stop shows once the limit has passed. Returns the time at which
- * its red first lit.
- */
-static int64_t check_stop_at_limit(int64_t suspended_ms)
-{
-	const int64_t limit = suspended_ms + CONFIG_PNP_SUSPEND_LIMIT_MS;
-	const int64_t stop = fake_led_first_on(PNP_STATUS_LED_RED, suspended_ms);
-
-	TC_PRINT("suspended at %lld ms, the stop shown at %lld ms\n", suspended_ms, stop);
-	zassert_between_inclusive(stop, limit, limit + SUSPEND_LATE_MS,
-				  "the stop shown at %lld ms, the limit at %lld ms", stop, limit);
-
-	return stop;
-}
-
-/*
- * The flow stopped at the suspend limit: it returns, the keyboard stays
- * configured on the bus, and the host-side stop holds from @p stop_ms on. The
- * test then takes the keyboard off.
- */
-static void check_suspended_end(int64_t stop_ms)
-{
-	zassert_equal(flow_join(K_SECONDS(3)), PNP_START_SUSPENDED, "the flow ended with %d",
-		      flow_end);
-	zassert_true(pnp_usb_keyboard_ready(NULL), "the keyboard left the configuration");
-	check_disconnects(0U, 0U);
-	check_led_host_stop(stop_ms);
-	host_down();
-	check_disconnects(0U, 1U);
-	zassert_equal(disk_deinits(), 1U, "%u DEINITs", disk_deinits());
+	check_led_host_stop(end);
 }
 
 /* A time-out: the device leaves the bus @p after_ms after @p from_ms. */
@@ -827,34 +935,95 @@ static void check_removed_after(int64_t from_ms, int64_t after_ms)
 }
 
 /*
- * A reconnect: the default keyboard comes back after the detach time, and the
- * host enumerates it again, and configures it when @p configure is set.
+ * A presentation again: the keyboard with @p vid and @p pid and the default
+ * strings comes back after the detach time, and the host enumerates it again,
+ * and configures it when @p configure is set.
  */
-static void check_reconnected(bool configure)
+static void check_presented_again(uint16_t vid, uint16_t pid, bool configure)
 {
 	host_attach(&desc);
 	zassert_true((host_connect_ms() - host_removed_ms()) >= CONFIG_PNP_USB_DETACH_MS,
 		     "connected again %lld ms after the removal",
 		     host_connect_ms() - host_removed_ms());
-	check_desc_default();
+	check_desc(vid, pid, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
 	if (configure) {
 		host_configure();
 	}
 }
 
-/* An error before any identity: the kept request is never answered, and the device leaves. */
-static void check_error(enum pnp_start_end end)
+/* The default keyboard, presented again. */
+static void check_reconnected(bool configure)
+{
+	check_presented_again(CONFIG_PNP_USB_DEFAULT_VID, CONFIG_PNP_USB_DEFAULT_PID, configure);
+}
+
+/*
+ * A statement after the default keyboard presents the keyboard 1209:0001,
+ * which the host enumerates and never configures: two time-outs present it
+ * again, and the third arms the device without an error.
+ */
+static void check_statement_no_host(void)
+{
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the default keyboard did not leave");
+	for (int i = 0; i < 3; i++) {
+		check_presented_again(TEST_VID, TEST_PID, false);
+		check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
+	}
+
+	/* The default keyboard's removal, two presentations again, and the arming. */
+	check_no_host(4U);
+}
+
+/*
+ * An early end after a key that the host took: the state and the error are
+ * set at once, while the release waits for the host. The keyboard stays
+ * configured and the invalid indication latches; the release arrives when the
+ * host asks for it. The test then takes the keyboard off.
+ */
+static void check_release_waits(void)
+{
+	const struct host_report *reports;
+	int64_t end;
+
+	(void)host_reports(&reports);
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_INVALID, STATE_WAIT_MS);
+	TC_PRINT("the key taken at %lld ms, the early end at %lld ms\n", reports[0].ms, end);
+	zassert_true((end - reports[0].ms) <= LATE_MS, "the early end came %lld ms after the key",
+		     end - reports[0].ms);
+	zassert_true(pnp_usb_keyboard_ready(NULL), "the keyboard left the configuration");
+	check_disconnects(0U, 0U);
+	check_led_invalid(end);
+
+	zassert_ok(host_poll(ARRAY_SIZE(reports_held), k_uptime_get() + 1000),
+		   "the release did not arrive");
+	(void)host_reports(&reports);
+	zassert_mem_equal(reports[1].data, reports_held[1], REPORT_SIZE,
+			  "the release is not empty");
+	check_no_more_reports(ARRAY_SIZE(reports_held));
+	host_down();
+	check_disconnects(0U, 1U);
+}
+
+/*
+ * An error before any identity: the kept request is never answered, the device
+ * arms with @p error and leaves the bus. Returns the uptime at which the test
+ * found the state.
+ */
+static int64_t check_error(enum pnp_start_error error)
 {
 	struct pnp_usb_early_status status;
+	int64_t end;
 
 	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
 		      "the kept request did not come back cancelled");
-	zassert_equal(flow_join(K_SECONDS(3)), end, "the flow ended with %d", flow_end);
+	end = check_state(PNP_START_ARMING, error, STATE_WAIT_MS);
 	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
 	check_disconnects(1U, 0U);
 	pnp_usb_early_status(&status);
 	/* Off, not claimed: the stack never took the controller over. */
 	zassert_equal(status.state, PNP_USB_EARLY_STATE_OFF, "early state %d", status.state);
+
+	return end;
 }
 
 static void stack_print(const struct k_thread *thread, void *user_data)
@@ -869,13 +1038,12 @@ static void stack_print(const struct k_thread *thread, void *user_data)
 	}
 }
 
-/* The flow's thread and the card's have ended: their stacks are measured apart. */
+/* The card's thread has ended: its stack is measured apart. */
 static void stacks_print(void)
 {
 	size_t used;
 	size_t size;
 
-	stack_print(&flow_thread, NULL);
 	if (disk_deinit_stack(&used, &size)) {
 		TC_PRINT("stack card: %zu of %zu bytes used\n", used, size);
 	}
@@ -925,6 +1093,9 @@ ZTEST(start, test_id_literal)
 
 ZTEST(start, test_id_variable)
 {
+	int64_t joined;
+	int64_t end;
+
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_ID_VARIABLE);
 
 	disk_prepare_volume(true, image_id_variable, sizeof(image_id_variable));
@@ -942,7 +1113,13 @@ ZTEST(start, test_id_variable)
 		     host_connect_ms() - host_removed_ms());
 	check_desc(TEST_VID, TEST_PID, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
 	host_configure();
-	check_complete(0U, 1U);
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+	end = check_complete(0U, 1U);
+
+	/* The second configuration adds no hold-off: the payload ends at once. */
+	TC_PRINT("joined again at %lld ms, the end at %lld ms\n", joined, end);
+	zassert_true((end - joined) <= PROMPT_MS, "the payload ended %lld ms after the join",
+		     end - joined);
 }
 
 ZTEST(start, test_unclosed_pool)
@@ -953,8 +1130,7 @@ ZTEST(start, test_unclosed_pool)
 	disk_set_init(0, 0, true);
 	flow_start_kept();
 
-	check_error(PNP_START_INVALID);
-	check_led_invalid();
+	check_led_invalid(check_error(PNP_START_ERROR_INVALID));
 }
 
 ZTEST(start, test_no_card)
@@ -965,8 +1141,7 @@ ZTEST(start, test_no_card)
 	disk_set_init(-ENODEV, 0, true);
 	flow_start_kept();
 
-	check_error(PNP_START_NO_CARD);
-	check_led_solid(PNP_STATUS_LED_RED, flow_end_ms);
+	check_led_solid(PNP_STATUS_LED_RED, check_error(PNP_START_ERROR_NO_CARD));
 	zassert_equal(disk_deinits(), 0U, "%u DEINITs", disk_deinits());
 }
 
@@ -978,8 +1153,7 @@ ZTEST(start, test_card_fails)
 	disk_set_init(-EIO, 0, true);
 	flow_start_kept();
 
-	check_error(PNP_START_NO_CARD);
-	check_led_solid(PNP_STATUS_LED_RED, flow_end_ms);
+	check_led_solid(PNP_STATUS_LED_RED, check_error(PNP_START_ERROR_NO_CARD));
 	zassert_equal(disk_deinits(), 0U, "%u DEINITs", disk_deinits());
 }
 
@@ -991,8 +1165,7 @@ ZTEST(start, test_no_volume)
 	disk_set_init(0, 0, true);
 	flow_start_kept();
 
-	check_error(PNP_START_NO_PAYLOAD);
-	check_led_solid(PNP_STATUS_LED_RED, flow_end_ms);
+	check_led_solid(PNP_STATUS_LED_RED, check_error(PNP_START_ERROR_NO_PAYLOAD));
 	zassert_equal(disk_deinits(), 1U, "%u DEINITs", disk_deinits());
 }
 
@@ -1004,8 +1177,7 @@ ZTEST(start, test_no_file)
 	disk_set_init(0, 0, true);
 	flow_start_kept();
 
-	check_error(PNP_START_NO_PAYLOAD);
-	check_led_solid(PNP_STATUS_LED_RED, flow_end_ms);
+	check_led_solid(PNP_STATUS_LED_RED, check_error(PNP_START_ERROR_NO_PAYLOAD));
 	zassert_equal(disk_deinits(), 1U, "%u DEINITs", disk_deinits());
 }
 
@@ -1018,8 +1190,7 @@ ZTEST(start, test_odd_file)
 	disk_set_init(0, 0, true);
 	flow_start_kept();
 
-	check_error(PNP_START_INVALID);
-	check_led_invalid();
+	check_led_invalid(check_error(PNP_START_ERROR_INVALID));
 }
 
 ZTEST(start, test_empty_file)
@@ -1030,8 +1201,7 @@ ZTEST(start, test_empty_file)
 	disk_set_init(0, 0, true);
 	flow_start_kept();
 
-	check_error(PNP_START_INVALID);
-	check_led_invalid();
+	check_led_invalid(check_error(PNP_START_ERROR_INVALID));
 }
 
 ZTEST(start, test_big_file)
@@ -1042,8 +1212,7 @@ ZTEST(start, test_big_file)
 	disk_set_init(0, 0, true);
 	flow_start_kept();
 
-	check_error(PNP_START_INVALID);
-	check_led_invalid();
+	check_led_invalid(check_error(PNP_START_ERROR_INVALID));
 	zassert_equal(disk_deinits(), 1U, "%u DEINITs", disk_deinits());
 }
 
@@ -1053,6 +1222,7 @@ ZTEST(start, test_kept_deadline)
 	struct pnp_usb_early_status status;
 	struct host_disconnects d;
 	int64_t deadline;
+	int64_t end;
 
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_KEPT_DEADLINE);
 
@@ -1068,7 +1238,7 @@ ZTEST(start, test_kept_deadline)
 	zassert_true(deadline < (flow_start_ms + CONFIG_PNP_START_CARD_CAP_MS),
 		     "the cap would come first");
 
-	check_error(PNP_START_NO_CARD);
+	end = check_error(PNP_START_ERROR_NO_CARD);
 	host_disconnects(&d);
 	TC_PRINT("request kept at %u ms, deadline at %lld ms, no card at %lld ms\n", status.kept_ms,
 		 deadline, d.called_ms);
@@ -1076,7 +1246,7 @@ ZTEST(start, test_kept_deadline)
 				  "no card at %lld ms, the deadline at %lld ms", d.called_ms,
 				  deadline);
 	check_led_red_blink(flow_start_ms, d.called_ms - LED_REFRESH_MS, LED_5HZ_MS, 2U);
-	check_led_solid(PNP_STATUS_LED_RED, flow_end_ms);
+	check_led_solid(PNP_STATUS_LED_RED, end);
 
 	/* The read ends on its own, and its result is dropped. */
 	zassert_true(WAIT_FOR(disk_deinits() == 1U, 3 * USEC_PER_SEC, k_msleep(10)),
@@ -1089,6 +1259,7 @@ ZTEST(start, test_stale_request)
 	struct pnp_usb_early_status status;
 	struct host_disconnects d;
 	int64_t cap;
+	int64_t end;
 
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STALE_REQUEST);
 
@@ -1103,8 +1274,7 @@ ZTEST(start, test_stale_request)
 	zassert_true(status.kept && (status.kept_ms < status.last_reset_ms),
 		     "the request is not kept from before the reset");
 
-	zassert_equal(flow_join(K_SECONDS(3)), PNP_START_NO_CARD, "the flow ended with %d",
-		      flow_end);
+	end = check_state(PNP_START_ARMING, PNP_START_ERROR_NO_CARD, STATE_WAIT_MS);
 	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
 	check_disconnects(1U, 0U);
 
@@ -1116,7 +1286,7 @@ ZTEST(start, test_stale_request)
 	zassert_between_inclusive(d.called_ms, cap - 10, cap + LATE_MS,
 				  "no card at %lld ms, the cap at %lld ms", d.called_ms, cap);
 	check_led_red_blink(flow_start_ms, d.called_ms - LED_REFRESH_MS, LED_5HZ_MS, 5U);
-	check_led_solid(PNP_STATUS_LED_RED, flow_end_ms);
+	check_led_solid(PNP_STATUS_LED_RED, end);
 
 	zassert_true(WAIT_FOR(disk_deinits() == 1U, 3 * USEC_PER_SEC, k_msleep(10)),
 		     "the card was not released");
@@ -1166,6 +1336,7 @@ ZTEST(start, test_leading_off)
 ZTEST(start, test_mid_off)
 {
 	const struct host_report *reports;
+	int64_t joined;
 	size_t n;
 
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_MID_OFF);
@@ -1198,9 +1369,11 @@ ZTEST(start, test_mid_off)
 				  host_connect_ms() - host_removed_ms());
 	check_desc_default();
 	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
 
 	/* The first report after the return is c's: b's never reach the host. */
 	check_typed(reports_c, ARRAY_SIZE(reports_c));
+	check_prompt(joined);
 	check_complete(0U, 1U);
 }
 
@@ -1213,8 +1386,7 @@ ZTEST(start, test_storage_first)
 	disk_set_init(0, 0, true);
 	flow_start_kept();
 
-	check_error(PNP_START_INVALID);
-	check_led_invalid();
+	check_led_invalid(check_error(PNP_START_ERROR_INVALID));
 }
 
 /* ATTACKMODE HID STORAGE presents the keyboard alone, and the payload reads mode 1. */
@@ -1325,9 +1497,147 @@ ZTEST(start, test_truncated_hold)
 	check_early_end();
 }
 
+/* The truncated HOLD, and a host that does not take the release at once. */
+ZTEST(start, test_truncated_unpolled)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_TRUNCATED_UNPOLLED);
+
+	disk_prepare_volume(true, image_holds, HOLDS_CUT_LEN);
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_held, 1U);
+	check_release_waits();
+}
+
+/* ATTACKMODE STORAGE while a key is held, and a host that does not take the release at once. */
+ZTEST(start, test_storage_unpolled)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_UNPOLLED);
+
+	disk_prepare_volume(true, image_storage_held, sizeof(image_storage_held));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_held, 1U);
+	check_release_waits();
+}
+
+/*
+ * The instruction that this firmware lacks, and a host that does not take the
+ * machine's empty report at once: the report waits inside the faulting step,
+ * so the payload runs, with nothing latched, until the host takes it. Only
+ * then does the payload end early.
+ */
+ZTEST(start, test_unsupported_unpolled)
+{
+	const struct host_report *reports;
+	int64_t typed;
+	int64_t end;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_UNSUPPORTED_UNPOLLED);
+
+	disk_prepare_volume(true, image_unsupported, sizeof(image_unsupported));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_unsupported, ARRAY_SIZE(reports_unsupported) - 1U);
+	typed = k_uptime_get();
+	zassert_true(WAIT_FOR(host_submit_count() == ARRAY_SIZE(reports_unsupported), USEC_PER_SEC,
+			      k_msleep(1)),
+		     "the machine's report was not submitted");
+
+	k_sleep(K_TIMEOUT_ABS_MS(typed + UNTAKEN_MS));
+	check_running();
+	check_disconnects(0U, 0U);
+	zassert_equal(fake_led_first_on(PNP_STATUS_LED_RED, typed), -1,
+		      "red lit before the host took the report");
+
+	zassert_ok(host_poll(ARRAY_SIZE(reports_unsupported), k_uptime_get() + 1000),
+		   "the machine's report did not arrive");
+	(void)host_reports(&reports);
+	zassert_mem_equal(reports[ARRAY_SIZE(reports_unsupported) - 1U].data,
+			  reports_unsupported[ARRAY_SIZE(reports_unsupported) - 1U], REPORT_SIZE,
+			  "the machine's report is not empty");
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_INVALID, STATE_WAIT_MS);
+	check_led_invalid(end);
+	check_no_more_reports(ARRAY_SIZE(reports_unsupported));
+	host_down();
+	check_disconnects(0U, 1U);
+}
+
+/*
+ * A payload that runs to its end: RUNNING from its first identity on, while it
+ * waits for the host and inside its delay, then COMPLETE with no error.
+ */
+ZTEST(start, test_running_complete)
+{
+	const struct host_report *reports;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_RUNNING_COMPLETE);
+
+	disk_prepare_volume(true, image_delay, sizeof(image_delay));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	zassert_ok(host_kept_result(&desc, K_SECONDS(1)), "the kept request was not answered");
+	check_desc_default();
+	check_running();
+	host_configure();
+
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	zassert_true(k_uptime_get() < (reports[ARRAY_SIZE(reports_a) - 1U].ms + DELAY_MS - LATE_MS),
+		     "the delay is over");
+	check_running();
+
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	check_complete(0U, 0U);
+}
+
+/*
+ * The runner goes on after the payload's end: a bus reset opens the
+ * enumeration category over the payload's red, and the new configuration
+ * closes it. The state stays COMPLETE.
+ */
+ZTEST(start, test_after_complete)
+{
+	int64_t reset;
+	int64_t joined;
+	int64_t end;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_AFTER_COMPLETE);
+
+	disk_prepare_volume(true, image_a_red, sizeof(image_a_red));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	check_led_solid(PNP_STATUS_LED_RED, end + LED_TAIL_MS + LATE_MS);
+
+	reset = k_uptime_get();
+	host_enumerate(&desc);
+	k_sleep(K_TIMEOUT_ABS_MS(reset + ENUMERATION_SHOWN_MS));
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+	TC_PRINT("the end at %lld ms, reset at %lld ms, joined at %lld ms\n", end, reset, joined);
+
+	check_led_solid(PNP_STATUS_LED_RED, joined + LATE_MS);
+	check_led_blink(PNP_STATUS_LED_GREEN, reset + LATE_MS, joined - LED_REFRESH_MS, LED_2HZ_MS,
+			2U);
+	check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, 0);
+	host_down();
+	check_disconnects(0U, 1U);
+}
+
 /*
  * A host that enumerates the device and never configures it: two time-outs
- * reconnect, the third gives up.
+ * present the keyboard again, the third arms the device.
  */
 ZTEST(start, test_never_configured)
 {
@@ -1343,18 +1653,122 @@ ZTEST(start, test_never_configured)
 	answered = k_uptime_get();
 	check_desc_default();
 
-	/* The time-out runs from the presentation, and again from each reconnect. */
+	/* The time-out runs from the presentation, and again from each presentation after it. */
 	check_removed_after(answered, CONFIG_PNP_START_ENUM_TIMEOUT_MS);
 	check_reconnected(false);
 	check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
 	check_reconnected(false);
 	check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
-	check_gave_up(3U);
+	check_no_host(3U);
+}
+
+/*
+ * The same host at a statement in mid-payload: the payload's next
+ * instruction, an LED command, never runs.
+ */
+ZTEST(start, test_statement_no_host)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STATEMENT_NO_HOST);
+
+	disk_prepare_volume(true, image_statement_red, sizeof(image_statement_red));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	check_statement_no_host();
+	zassert_false(start_led_commanded(), "the LED command after the statement ran");
+}
+
+/* The same when the statement is the payload's last instruction: ARMING, not COMPLETE. */
+ZTEST(start, test_last_statement_no_host)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LAST_STATEMENT_NO_HOST);
+
+	disk_prepare_volume(true, image_statement_red, STATEMENT_LAST_LEN);
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	check_statement_no_host();
+}
+
+/*
+ * A host that suspends the bus after each presentation and never configures
+ * the keyboard: the suspend does not stop the time-out.
+ */
+ZTEST(start, test_suspend_unconfigured)
+{
+	int64_t answered;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SUSPEND_UNCONFIGURED);
+
+	disk_prepare_volume(true, image_hello, sizeof(image_hello));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	zassert_ok(host_kept_result(&desc, K_SECONDS(1)), "the kept request was not answered");
+	answered = k_uptime_get();
+	check_desc_default();
+	host_suspend();
+
+	check_removed_after(answered, CONFIG_PNP_START_ENUM_TIMEOUT_MS);
+	for (int i = 0; i < 2; i++) {
+		check_reconnected(false);
+		host_suspend();
+		check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
+	}
+
+	check_no_host(3U);
+}
+
+/*
+ * A configuration starts the count of time-outs again: two time-outs, then a
+ * host that configures the keyboard and resets the bus within the hold-off,
+ * then two more time-outs that present the keyboard again. Only the third
+ * after the configuration arms the device.
+ */
+ZTEST(start, test_count_restarts)
+{
+	int64_t answered;
+	int64_t joined;
+	int64_t reset;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_COUNT_RESTARTS);
+
+	disk_prepare_volume(true, image_hello, sizeof(image_hello));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	zassert_ok(host_kept_result(&desc, K_SECONDS(1)), "the kept request was not answered");
+	answered = k_uptime_get();
+	check_desc_default();
+
+	check_removed_after(answered, CONFIG_PNP_START_ENUM_TIMEOUT_MS);
+	check_reconnected(false);
+	check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
+	check_reconnected(true);
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+
+	/* Halfway through the hold-off: the flow has seen the configuration by then. */
+	k_sleep(K_TIMEOUT_ABS_MS(joined + (HOLD_OFF_MS / 2)));
+	reset = k_uptime_get();
+	host_reset();
+	TC_PRINT("joined at %lld ms, reset at %lld ms\n", joined, reset);
+
+	/* The time-out runs again from the look that finds the configuration gone. */
+	check_removed_after(reset, CONFIG_PNP_START_ENUM_TIMEOUT_MS);
+	check_reconnected(false);
+	check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
+	check_reconnected(false);
+	check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
+	check_no_host(5U);
 }
 
 /*
  * A host that configures the keyboard shortly before the time-out: the
- * hold-off runs past it, and the device is not reconnected.
+ * hold-off runs past it, and the keyboard is not presented again.
  */
 ZTEST(start, test_late_configure)
 {
@@ -1384,15 +1798,18 @@ ZTEST(start, test_late_configure)
 
 /*
  * A configuration and a bus reset while the flow's thread is held inside the
- * keyboard wait: the thread wakes once, after both, and finds the keyboard
- * not configured. The time of the join tells the wait that the keyboard left,
- * and its time-out starts again from that wake, not from the presentation.
+ * wait for the host: the thread wakes once, after both, and finds the
+ * keyboard not configured. The time of the join tells the look of the
+ * configuration: the hold-off runs from the join, and the time-out starts
+ * again from that look, not from the presentation. The configuration after
+ * the time-out adds no hold-off.
  */
 ZTEST(start, test_configure_reset)
 {
 	int64_t answered;
 	int64_t joined;
 	int64_t resumed;
+	int64_t since;
 
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CONFIGURE_RESET);
 
@@ -1421,45 +1838,23 @@ ZTEST(start, test_configure_reset)
 	/* From the presentation, the time-out would end about HELD_WAKE_MS earlier. */
 	check_removed_after(resumed, CONFIG_PNP_START_ENUM_TIMEOUT_MS);
 	check_reconnected(true);
+	zassert_true(pnp_usb_keyboard_ready(&since), "the keyboard is not configured");
+	zassert_true(since >= (joined + HOLD_OFF_MS), "configured again %lld ms after the join",
+		     since - joined);
 	check_typed(reports_hello, ARRAY_SIZE(reports_hello));
+	check_prompt(since);
 	check_complete(0U, 1U);
 }
 
 /*
- * A host that configures the keyboard and never polls it: each report that
- * it does not take is a time-out. Two reconnect, the third gives up.
- */
-ZTEST(start, test_never_polled)
-{
-	int64_t since;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_NEVER_POLLED);
-
-	disk_prepare_volume(true, image_hello, sizeof(image_hello));
-	disk_set_init(0, 0, true);
-	flow_start_kept();
-
-	check_identity_default();
-
-	/* A report leaves at the end of the hold-off, and its time-out runs from there. */
-	for (int i = 0; i < 2; i++) {
-		zassert_true(pnp_usb_keyboard_ready(&since), "the keyboard is not configured");
-		check_removed_after(since, HOLD_OFF_MS + CONFIG_PNP_START_ENUM_TIMEOUT_MS);
-		check_reconnected(true);
-	}
-
-	zassert_true(pnp_usb_keyboard_ready(&since), "the keyboard is not configured");
-	check_removed_after(since, HOLD_OFF_MS + CONFIG_PNP_START_ENUM_TIMEOUT_MS);
-	check_gave_up(3U);
-}
-
-/*
- * A bus reset inside the payload's delay, and a new configuration: no report
- * within one second of it, and the rest of the payload arrives.
+ * A bus reset inside the payload's delay, and a new configuration: it adds no
+ * hold-off, and the rest of the payload goes out at the delay's end.
  */
 ZTEST(start, test_reset_reconfigure)
 {
 	const struct host_report *reports;
+	int64_t released;
+	int64_t submitted;
 	int64_t first;
 	int64_t since;
 
@@ -1473,31 +1868,36 @@ ZTEST(start, test_reset_reconfigure)
 	check_typed(reports_a, ARRAY_SIZE(reports_a));
 	zassert_true(pnp_usb_keyboard_ready(&first), "the keyboard is not configured");
 	(void)host_reports(&reports);
+	released = reports[ARRAY_SIZE(reports_a) - 1U].ms;
 
 	host_enumerate(&desc);
 	host_configure();
 	zassert_true(pnp_usb_keyboard_ready(&since), "the keyboard is not configured");
-	TC_PRINT("configured at %lld and %lld ms, a up at %lld ms\n", first, since,
-		 reports[ARRAY_SIZE(reports_a) - 1U].ms);
+	TC_PRINT("configured at %lld and %lld ms, a up at %lld ms\n", first, since, released);
 	zassert_true(since > first, "the keyboard did not join a new configuration");
-	/* Without the hold-off, b would go out at the delay's end. */
-	zassert_true(since < (reports[ARRAY_SIZE(reports_a) - 1U].ms + DELAY_MS),
-		     "configured again after the delay");
+	zassert_true(since < (released + DELAY_MS - LATE_MS), "configured again after the delay");
 
+	/* With a hold-off from the new configuration, b would wait for it. */
 	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	submitted = host_first_submit_ms(since);
+	TC_PRINT("b submitted at %lld ms\n", submitted);
+	zassert_between_inclusive(submitted - released, DELAY_MS - HOST_LAG_MS, DELAY_MS + LATE_MS,
+				  "b submitted %lld ms after a", submitted - released);
+	zassert_true(submitted < (since + HOLD_OFF_MS), "b waited for a hold-off");
 	check_complete(0U, 0U);
 }
 
 /*
- * A bus reset inside the payload's delay, after which the host never
- * configures the keyboard again: the report's wait times out three times.
+ * A bus reset inside the payload's delay, and a host that configures the
+ * keyboard again only after more than three enumeration time-outs: the device
+ * stays on the bus, the payload waits, and the report arrives once after the
+ * configuration.
  */
-ZTEST(start, test_reset_unconfigured)
+ZTEST(start, test_reset_late_configure)
 {
-	const struct host_report *reports;
-	int64_t released;
+	int64_t since;
 
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_RESET_UNCONFIGURED);
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_RESET_LATE_CONFIGURE);
 
 	disk_prepare_volume(true, image_delay, sizeof(image_delay));
 	disk_set_init(0, 0, true);
@@ -1505,21 +1905,158 @@ ZTEST(start, test_reset_unconfigured)
 
 	check_identity_default();
 	check_typed(reports_a, ARRAY_SIZE(reports_a));
-	(void)host_reports(&reports);
-	released = reports[ARRAY_SIZE(reports_a) - 1U].ms;
-
 	host_enumerate(&desc);
 
-	/* The report's wait begins when the delay ends, and its time-out with it. */
-	check_removed_after(released, DELAY_MS + CONFIG_PNP_START_ENUM_TIMEOUT_MS);
-	check_reconnected(false);
-	check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
-	check_reconnected(false);
-	check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
-	check_gave_up(3U);
+	k_msleep(PAST_TIMEOUTS_MS);
+	check_disconnects(0U, 0U);
+	check_running();
+
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&since), "the keyboard is not configured");
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	check_prompt(since);
+	check_no_more_reports(ARRAY_SIZE(reports_b));
+	check_complete(0U, 0U);
 }
 
-/* A suspend shorter than the limit in mid-payload: the payload goes on, and no report is lost. */
+/*
+ * A report in flight when the host resets the bus goes again after the new
+ * configuration, and arrives once. A report that the host took just before a
+ * reset does not go again: the next one to arrive is the one after it.
+ */
+ZTEST(start, test_reset_in_flight)
+{
+	const struct host_report *reports;
+	int64_t since;
+	size_t n;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_RESET_IN_FLIGHT);
+
+	disk_prepare_volume(true, image_hello, sizeof(image_hello));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+
+	/* The H, then the e's key-down, which the host leaves in flight. */
+	check_typed(reports_hello, HELLO_E_DOWN);
+	zassert_true(WAIT_FOR(host_submit_count() > HELLO_E_DOWN, USEC_PER_SEC, k_msleep(1)),
+		     "the e's key-down was not submitted");
+	host_enumerate(&desc);
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&since), "the keyboard is not configured");
+	host_clear_reports();
+	zassert_ok(host_poll(1U, k_uptime_get() + 1000), "the e's key-down did not arrive");
+	check_prompt(since);
+
+	/* At once after the host took the e's key-down. */
+	host_enumerate(&desc);
+	host_configure();
+
+	n = ARRAY_SIZE(reports_hello) - HELLO_E_DOWN;
+	zassert_ok(host_poll(n, k_uptime_get() + 5000), "the text did not arrive");
+	zassert_equal(host_reports(&reports), n);
+	for (size_t i = 0U; i < n; i++) {
+		zassert_mem_equal(reports[i].data, reports_hello[HELLO_E_DOWN + i], REPORT_SIZE,
+				  "report %zu", HELLO_E_DOWN + i);
+	}
+
+	check_no_more_reports(n);
+	check_complete(0U, 0U);
+}
+
+/*
+ * A host that configures the keyboard and takes no report for longer than
+ * three enumeration time-outs: the device stays connected, and the payload
+ * waits. When the host asks, the reports arrive in order, each once.
+ */
+ZTEST(start, test_polled_late)
+{
+	int64_t since;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_POLLED_LATE);
+
+	disk_prepare_volume(true, image_hello, sizeof(image_hello));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	zassert_true(pnp_usb_keyboard_ready(&since), "the keyboard is not configured");
+
+	/* The first report goes out at the end of the hold-off, and waits there. */
+	k_sleep(K_TIMEOUT_ABS_MS(since + HOLD_OFF_MS + PAST_TIMEOUTS_MS));
+	check_disconnects(0U, 0U);
+	check_running();
+	zassert_equal(host_submit_count(), 1U, "%zu reports submitted", host_submit_count());
+
+	check_typed(reports_hello, ARRAY_SIZE(reports_hello));
+	check_no_more_reports(ARRAY_SIZE(reports_hello));
+	check_complete(0U, 0U);
+}
+
+/*
+ * Submits that the keyboard refuses. The first report is refused once as not
+ * configured and the third once as suspended: each goes again and arrives
+ * once. The fifth, the e's key-down, is refused with another error: it is
+ * dropped, and the e's release arrives after the H.
+ */
+ZTEST(start, test_refused_submit)
+{
+	static const int refusals[] = {-EACCES, 0, 0, -EPERM, 0, 0, -EIO};
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_REFUSED_SUBMIT);
+
+	host_refuse_submits(refusals, ARRAY_SIZE(refusals));
+	disk_prepare_volume(true, image_hello, sizeof(image_hello));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_hello_refused, ARRAY_SIZE(reports_hello_refused));
+	check_no_more_reports(ARRAY_SIZE(reports_hello_refused));
+	zassert_equal(host_submit_count(), ARRAY_SIZE(reports_hello_refused),
+		      "%zu reports submitted", host_submit_count());
+	check_complete(0U, 0U);
+}
+
+/*
+ * Two errors of the controller while the payload types, after the H and after
+ * the e's key-down: the flow only counts and logs them, so the payload goes on
+ * running with nothing latched, and every report arrives once.
+ */
+ZTEST(start, test_udc_errors)
+{
+	const struct host_report *reports;
+	size_t n;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_UDC_ERRORS);
+
+	disk_prepare_volume(true, image_hello, sizeof(image_hello));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_hello, HELLO_E_DOWN);
+	host_udc_error();
+	check_running();
+	zassert_ok(host_poll(HELLO_E_DOWN + 1U, k_uptime_get() + 5000), "the e did not arrive");
+	host_udc_error();
+	check_running();
+
+	zassert_ok(host_poll(ARRAY_SIZE(reports_hello), k_uptime_get() + 5000),
+		   "the text did not arrive after the errors");
+	n = host_reports(&reports);
+	for (size_t i = 0U; i < n; i++) {
+		zassert_mem_equal(reports[i].data, reports_hello[i], REPORT_SIZE, "report %zu", i);
+	}
+
+	check_no_more_reports(n);
+	zassert_equal(host_submit_count(), ARRAY_SIZE(reports_hello), "%zu reports submitted",
+		      host_submit_count());
+	check_complete(0U, 0U);
+}
+
+/* A short suspend in mid-payload: the payload goes on, and no report is lost. */
 ZTEST(start, test_suspend_short)
 {
 	const struct host_report *reports;
@@ -1540,7 +2077,7 @@ ZTEST(start, test_suspend_short)
 	suspended = k_uptime_get();
 	host_suspend();
 	k_sleep(K_TIMEOUT_ABS_MS(suspended + SUSPEND_SHORT_MS));
-	zassert_true(flow_running(), "the flow ended while the bus was suspended");
+	check_running();
 	host_resume();
 
 	zassert_ok(host_poll(ARRAY_SIZE(reports_hello), k_uptime_get() + 5000),
@@ -1557,19 +2094,18 @@ ZTEST(start, test_suspend_short)
 }
 
 /*
- * A suspend longer than the limit in mid-payload, which begins as soon as a
- * key has gone down: the key's release finds the bus suspended and waits for
- * the host. The stop shows at the limit, and after the resume the host
- * receives that one empty report and nothing else.
+ * A suspend of three seconds, which begins as soon as a key has gone down:
+ * nothing stops, the payload goes on running and no terminal indication shows.
+ * After the resume the host receives the key's release and the rest of the
+ * payload, each report once.
  */
-ZTEST(start, test_suspend_long)
+ZTEST(start, test_suspend_key_down)
 {
 	const struct host_report *reports;
 	int64_t suspended;
-	int64_t stop;
 	size_t n;
 
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SUSPEND_LONG);
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SUSPEND_KEY_DOWN);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, 0, true);
@@ -1577,81 +2113,125 @@ ZTEST(start, test_suspend_long)
 
 	check_identity_default();
 
-	/* The test's thread is cooperative: the bus suspends before the flow's next tick. */
+	/* The test's thread is cooperative: the bus suspends while the e is down. */
 	host_clear_reports();
 	zassert_ok(host_poll(HELLO_E_DOWN + 1U, k_uptime_get() + 5000), "the text did not arrive");
 	suspended = k_uptime_get();
 	host_suspend();
 	k_sleep(K_TIMEOUT_ABS_MS(suspended + SUSPEND_LONG_MS));
-	stop = check_stop_at_limit(suspended);
-
-	/* The device stays on the bus, suspended, and the flow waits for the host's return. */
-	zassert_true(flow_running(), "the flow ended while the bus was suspended");
+	check_running();
 	check_disconnects(0U, 0U);
+	zassert_equal(fake_led_first_on(PNP_STATUS_LED_RED, suspended), -1,
+		      "red lit while the bus was suspended");
 	host_resume();
 
-	/* The one report after the resume is the e's release, an empty report. */
-	zassert_ok(host_poll(HELLO_E_DOWN + 2U, k_uptime_get() + 5000),
-		   "no report after the resume");
+	zassert_ok(host_poll(ARRAY_SIZE(reports_hello), k_uptime_get() + 5000),
+		   "the text did not arrive after the resume");
 	n = host_reports(&reports);
 	for (size_t i = 0U; i < n; i++) {
 		zassert_mem_equal(reports[i].data, reports_hello[i], REPORT_SIZE, "report %zu", i);
 	}
 
 	check_no_more_reports(n);
-	check_suspended_end(stop);
+	check_complete(0U, 0U);
+	zassert_equal(fake_led_first_on(PNP_STATUS_LED_RED, suspended), -1,
+		      "red lit after the suspend");
 }
 
 /*
- * A suspend longer than the limit while the payload sleeps in a delay with a
- * key held: the stop shows at the limit while the flow sleeps, and the
- * payload stops at its next step, at the delay's end, with the key's release.
+ * A suspend inside a delay of the payload: the delay ends on time, and the LED
+ * command after it takes effect then. The report after it waits, and arrives
+ * after the resume.
  */
-ZTEST(start, test_suspend_delay)
+ZTEST(start, test_suspend_in_delay)
 {
 	const struct host_report *reports;
 	int64_t suspended;
-	int64_t stop;
-	int64_t held;
+	int64_t released;
+	int64_t resumed;
+	int64_t red;
 
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SUSPEND_DELAY);
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SUSPEND_IN_DELAY);
 
-	disk_prepare_volume(true, image_hold_delay, sizeof(image_hold_delay));
+	disk_prepare_volume(true, image_delay_red, sizeof(image_delay_red));
 	disk_set_init(0, 0, true);
 	flow_start_kept();
 
 	check_identity_default();
-	check_typed(reports_held, 1U);
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
 	(void)host_reports(&reports);
-	held = reports[0].ms;
+	released = reports[ARRAY_SIZE(reports_a) - 1U].ms;
 	suspended = k_uptime_get();
 	host_suspend();
-	k_sleep(K_TIMEOUT_ABS_MS(suspended + SUSPEND_LONG_MS));
-	stop = check_stop_at_limit(suspended);
-	zassert_true(stop < (held + DELAY_LONG_MS - HOST_LAG_MS), "the stop shown after the delay");
-	zassert_true(flow_running(), "the flow ended inside its delay");
 
-	/* The host returns inside the delay: the release waits for the delay's end. */
+	k_sleep(K_TIMEOUT_ABS_MS(released + DELAY_MS + SUSPEND_SHORT_MS));
+	red = fake_led_first_on(PNP_STATUS_LED_RED, suspended);
+	TC_PRINT("a up at %lld ms, suspended at %lld ms, red at %lld ms\n", released, suspended,
+		 red);
+	zassert_between_inclusive(red - released, DELAY_MS - HOST_LAG_MS, DELAY_MS + LATE_MS,
+				  "red came %lld ms after a", red - released);
+	zassert_equal(host_first_submit_ms(suspended), -1,
+		      "a report was submitted while the bus was suspended");
+	check_running();
+
+	resumed = k_uptime_get();
 	host_resume();
-	zassert_ok(host_poll(ARRAY_SIZE(reports_held), k_uptime_get() + 5000),
-		   "the key was not let go");
-	(void)host_reports(&reports);
-	zassert_mem_equal(reports[1].data, reports_held[1], REPORT_SIZE,
-			  "the release is not empty");
-	TC_PRINT("a held at %lld ms, let go at %lld ms\n", held, reports[1].ms);
-	zassert_between_inclusive(reports[1].ms - held, DELAY_LONG_MS - HOST_LAG_MS,
-				  DELAY_LONG_MS + LATE_MS, "let go %lld ms after the key went down",
-				  reports[1].ms - held);
-
-	/* The payload's b never comes. */
-	check_no_more_reports(ARRAY_SIZE(reports_held));
-	check_suspended_end(stop);
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	zassert_true(host_first_submit_ms(suspended) >= resumed,
+		     "b was submitted before the resume");
+	check_end(PNP_STATUS_LED_RED, 0U, 0U);
 }
 
 /*
- * A suspend that a bus reset ends before the limit, while a report waits for
- * the host's return: the report waits for the new configuration and its
- * hold-off, and the payload goes on.
+ * A resume whose message does not reach the flow: the report that waits while
+ * the bus is suspended looks again every SUSPENDED_LOOK_MS, and is submitted
+ * within that time and a margin of the resume.
+ */
+ZTEST(start, test_resume_lost)
+{
+	const struct host_report *reports;
+	int64_t submitted;
+	int64_t released;
+	int64_t resuming;
+	int64_t resumed;
+	size_t count;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_RESUME_LOST);
+
+	disk_prepare_volume(true, image_delay, sizeof(image_delay));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	released = reports[ARRAY_SIZE(reports_a) - 1U].ms;
+	count = host_submit_count();
+	host_suspend();
+
+	/* b's first wait begins at the delay's end, with the bus suspended. */
+	k_sleep(K_TIMEOUT_ABS_MS(released + DELAY_MS + RESUME_LATE_MS));
+	zassert_equal(host_submit_count(), count,
+		      "a report was submitted while the bus was suspended");
+	host_withhold_message(USBD_MSG_RESUME);
+	resuming = k_uptime_get();
+	host_resume();
+	resumed = k_uptime_get();
+
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	zassert_equal(host_withheld(), 1U, "%u messages withheld", host_withheld());
+	submitted = host_first_submit_ms(resuming);
+	TC_PRINT("resumed at %lld ms, b submitted at %lld ms\n", resumed, submitted);
+	zassert_true(submitted >= 0, "b was submitted before the resume");
+	zassert_true((submitted - resumed) <= (SUSPENDED_LOOK_MS + LATE_MS),
+		     "b submitted %lld ms after the resume", submitted - resumed);
+	check_complete(0U, 0U);
+}
+
+/*
+ * A suspend that a bus reset ends while a report waits for the host's return:
+ * the report waits for the new configuration, which adds no hold-off, and
+ * arrives once.
  */
 ZTEST(start, test_suspend_reset)
 {
@@ -1673,7 +2253,7 @@ ZTEST(start, test_suspend_reset)
 	suspended = k_uptime_get();
 	host_suspend();
 	k_sleep(K_TIMEOUT_ABS_MS(suspended + SUSPEND_RESET_MS));
-	zassert_true(flow_running(), "the flow ended while the bus was suspended");
+	check_running();
 
 	host_enumerate(&desc);
 	zassert_false(pnp_usb_keyboard_suspended(), "the reset did not end the suspend");
@@ -1682,15 +2262,55 @@ ZTEST(start, test_suspend_reset)
 	zassert_true(since > first, "the keyboard did not join a new configuration");
 
 	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	check_prompt(since);
+	check_no_more_reports(ARRAY_SIZE(reports_b));
 	check_complete(0U, 0U);
 	zassert_equal(fake_led_first_on(PNP_STATUS_LED_RED, suspended), -1,
 		      "red lit after the suspend");
+}
+
+/*
+ * Wakes inside a delay of the payload, a suspend and a resume, then a bus reset
+ * and a new configuration: the report after the delay goes out at its end.
+ */
+ZTEST(start, test_delay_wakes)
+{
+	const struct host_report *reports;
+	int64_t released;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_DELAY_WAKES);
+
+	disk_prepare_volume(true, image_red_long_delay, sizeof(image_red_long_delay));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	released = reports[ARRAY_SIZE(reports_a) - 1U].ms;
+
+	host_suspend();
+	k_msleep(SUSPEND_SHORT_MS);
+	host_resume();
+	host_enumerate(&desc);
+	host_configure();
+	zassert_true(k_uptime_get() < (released + DELAY_LONG_MS - LATE_MS),
+		     "the wakes came after the delay");
+
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	(void)host_reports(&reports);
+	TC_PRINT("a up at %lld ms, b at %lld ms\n", released, reports[0].ms);
+	zassert_between_inclusive(reports[0].ms - released, DELAY_LONG_MS - HOST_LAG_MS,
+				  DELAY_LONG_MS + LATE_MS, "b came %lld ms after a",
+				  reports[0].ms - released);
+	check_end(PNP_STATUS_LED_RED, 0U, 0U);
 }
 
 /* LED_OFF, then the early end: its red blinking shows through LED_OFF. */
 ZTEST(start, test_led_off_early_end)
 {
 	int64_t since;
+	int64_t end;
 
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LED_OFF_EARLY_END);
 
@@ -1700,85 +2320,40 @@ ZTEST(start, test_led_off_early_end)
 
 	check_identity_default();
 	zassert_true(pnp_usb_keyboard_ready(&since), "the keyboard is not configured");
-	check_early_end();
+	end = check_early_end();
 
 	/* Dark from LED_OFF, the first step, until the early end. */
-	check_led_steady(PNP_STATUS_LED_OFF, since + HOLD_OFF_MS + LATE_MS,
-			 flow_end_ms - LED_REFRESH_MS);
+	check_led_steady(PNP_STATUS_LED_OFF, since + HOLD_OFF_MS + LATE_MS, end - LED_REFRESH_MS);
 }
 
 /*
- * LED_OFF, then the give-up: the host-side stop shows through LED_OFF. The
- * host configures the keyboard once and never polls it, and does not
- * configure it again after a reconnect.
+ * LED_OFF, then a statement whose keyboard no host configures: the host-side
+ * stop shows through LED_OFF at the third time-out.
  */
-ZTEST(start, test_led_off_gave_up)
+ZTEST(start, test_led_off_no_host)
 {
 	struct host_disconnects d;
 	int64_t since;
 	int64_t stop;
 
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LED_OFF_GAVE_UP);
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LED_OFF_NO_HOST);
 
-	disk_prepare_volume(true, image_off_a, sizeof(image_off_a));
+	disk_prepare_volume(true, image_off_statement, sizeof(image_off_statement));
 	disk_set_init(0, 0, true);
 	flow_start_kept();
 
 	check_identity_default();
 	zassert_true(pnp_usb_keyboard_ready(&since), "the keyboard is not configured");
-	check_removed_after(since, HOLD_OFF_MS + CONFIG_PNP_START_ENUM_TIMEOUT_MS);
-	check_reconnected(false);
-	check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
-	check_reconnected(false);
-	check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
-	check_gave_up(3U);
+	check_statement_no_host();
 
-	/* Dark from LED_OFF until the give-up: the reconnects and their waits show nothing. */
+	/* Dark from LED_OFF until the stop: the presentations and their waits show nothing. */
 	host_disconnects(&d);
-	check_led_steady(PNP_STATUS_LED_OFF, since + HOLD_OFF_MS + LATE_MS, d.called_ms);
-	stop = fake_led_first_on(PNP_STATUS_LED_RED, d.called_ms);
-	zassert_between_inclusive(stop, d.called_ms, d.called_ms + LATE_MS,
-				  "the stop shown at %lld ms, the give-up at %lld ms", stop,
+	stop = fake_led_first_on(PNP_STATUS_LED_RED, since + HOLD_OFF_MS + LATE_MS);
+	TC_PRINT("the stop shown at %lld ms, the device armed at %lld ms\n", stop, d.called_ms);
+	zassert_between_inclusive(stop, d.called_ms - LATE_MS, d.called_ms + LATE_MS,
+				  "the stop shown at %lld ms, the arming at %lld ms", stop,
 				  d.called_ms);
-}
-
-/*
- * An early end whose release the host does not take: that is the third
- * time-out, and the flow gives up. The early end's red blinking stays. The
- * host configures the keyboard after every reconnect and never polls it.
- */
-ZTEST(start, test_early_end_gave_up)
-{
-	int64_t since;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_EARLY_END_GAVE_UP);
-
-	disk_prepare_volume(true, image_holds3, HOLDS3_CUT_LEN);
-	disk_set_init(0, 0, true);
-	flow_start_kept();
-
-	check_identity_default();
-
-	/* The two HOLDs: each report that the host does not take is a time-out. */
-	for (int i = 0; i < 2; i++) {
-		zassert_true(pnp_usb_keyboard_ready(&since), "the keyboard is not configured");
-		check_removed_after(since, HOLD_OFF_MS + CONFIG_PNP_START_ENUM_TIMEOUT_MS);
-		check_reconnected(true);
-	}
-
-	/* The cut HOLD ends the payload early, and its release meets the third time-out. */
-	zassert_true(pnp_usb_keyboard_ready(&since), "the keyboard is not configured");
-	check_removed_after(since, HOLD_OFF_MS + CONFIG_PNP_START_ENUM_TIMEOUT_MS);
-	zassert_equal(flow_join(K_SECONDS(3)), PNP_START_EARLY_END, "the flow ended with %d",
-		      flow_end);
-	zassert_equal(host_wait_connect(K_MSEC(QUIET_MS)), -EAGAIN,
-		      "the device came back after the give-up");
-	check_disconnects(0U, 3U);
-
-	/* Red blinking while the release waits, through the give-up, and after it. */
-	check_led_red_blink(since + HOLD_OFF_MS, flow_end_ms, LED_2HZ_MS, 3U);
-	check_led_invalid();
-	zassert_equal(disk_deinits(), 1U, "%u DEINITs", disk_deinits());
+	check_led_steady(PNP_STATUS_LED_OFF, since + HOLD_OFF_MS + LATE_MS, stop);
 }
 
 /*
@@ -1833,8 +2408,67 @@ ZTEST(start, test_led_red_end)
 }
 
 /*
+ * The enumeration category: from the presentation to the end of the hold-off,
+ * and again from a bus reset inside a delay of the payload to the new
+ * configuration. The payload's red shows in between.
+ */
+ZTEST(start, test_led_enumeration)
+{
+	const struct host_report *reports;
+	int64_t answered;
+	int64_t released;
+	int64_t joined;
+	int64_t since;
+	int64_t reset;
+	int64_t a;
+	int64_t b;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LED_ENUMERATION);
+
+	disk_prepare_volume(true, image_red_long_delay, sizeof(image_red_long_delay));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	zassert_ok(host_kept_result(&desc, K_SECONDS(1)), "the kept request was not answered");
+	answered = k_uptime_get();
+	check_desc_default();
+	k_sleep(K_TIMEOUT_ABS_MS(answered + ENUMERATION_SHOWN_MS));
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&since), "the keyboard is not configured");
+
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	a = reports[0].ms;
+	released = reports[ARRAY_SIZE(reports_a) - 1U].ms;
+
+	k_sleep(K_TIMEOUT_ABS_MS(released + DELAY_RESET_MS));
+	reset = k_uptime_get();
+	host_enumerate(&desc);
+	k_sleep(K_TIMEOUT_ABS_MS(reset + ENUMERATION_SHOWN_MS));
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	(void)host_reports(&reports);
+	b = reports[0].ms;
+	TC_PRINT("answered at %lld ms, configured at %lld ms, a at %lld ms\n", answered, since, a);
+	TC_PRINT("reset at %lld ms, configured at %lld ms, b at %lld ms\n", reset, joined, b);
+	check_end(PNP_STATUS_LED_RED, 0U, 0U);
+
+	/* The attack mode change shows first, for its minimum time of one 5 Hz period. */
+	check_led_blink(PNP_STATUS_LED_GREEN, answered + LED_5HZ_MS + LATE_MS,
+			since + HOLD_OFF_MS - LED_REFRESH_MS, LED_2HZ_MS, 3U);
+	check_led_steady(PNP_STATUS_LED_RED, a + STROKE_NEXT_MS + LED_TAIL_MS + LATE_MS,
+			 reset - LED_REFRESH_MS);
+	check_led_blink(PNP_STATUS_LED_GREEN, reset + LATE_MS, joined - LED_REFRESH_MS, LED_2HZ_MS,
+			2U);
+	check_led_steady(PNP_STATUS_LED_RED, joined + LATE_MS, b - LED_REFRESH_MS);
+}
+
+/*
  * DISABLE_SYSTEM_LEDS hides the attack-mode change of a new identity and its
- * enumeration, and leaves idle green at the end.
+ * enumeration, and leaves idle green at the end. The configuration of the new
+ * identity adds no hold-off.
  */
 ZTEST(start, test_system_leds_off)
 {
@@ -1860,13 +2494,13 @@ ZTEST(start, test_system_leds_off)
 	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
 
 	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	check_prompt(joined);
 	check_complete(0U, 1U);
 
-	/* No red after the first step, and dark while the new identity waits for its hold-off. */
+	/* No red after the first step, and dark while the new identity waits for the host. */
 	zassert_equal(fake_led_first_on(PNP_STATUS_LED_RED, since + HOLD_OFF_MS + LATE_MS), -1,
 		      "red lit after DISABLE_SYSTEM_LEDS");
-	check_led_steady(PNP_STATUS_LED_OFF, connected + LATE_MS,
-			 joined + HOLD_OFF_MS - LED_REFRESH_MS);
+	check_led_steady(PNP_STATUS_LED_OFF, connected + LATE_MS, joined);
 }
 
 /*
@@ -1876,6 +2510,7 @@ ZTEST(start, test_system_leds_off)
 ZTEST(start, test_injecting_leds_off)
 {
 	int64_t since;
+	int64_t end;
 
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_INJECTING_LEDS_OFF);
 
@@ -1886,9 +2521,8 @@ ZTEST(start, test_injecting_leds_off)
 	check_identity_default();
 	zassert_true(pnp_usb_keyboard_ready(&since), "the keyboard is not configured");
 	check_typed(reports_ab, ARRAY_SIZE(reports_ab));
-	check_complete(0U, 0U);
-	check_led_steady(PNP_STATUS_LED_OFF, since + HOLD_OFF_MS + LATE_MS,
-			 flow_end_ms - LED_REFRESH_MS);
+	end = check_complete(0U, 0U);
+	check_led_steady(PNP_STATUS_LED_OFF, since + HOLD_OFF_MS + LATE_MS, end - LED_REFRESH_MS);
 }
 
 /* LED_OFF, then the end: the payload types in the dark, and the end shows no idle green. */
@@ -1933,16 +2567,14 @@ static void low_entry(void *p1, void *p2, void *p3)
 }
 
 /*
- * A payload that only restarts: none of its steps waits. The flow still
- * pauses between bursts of steps, so that a thread below it runs, and the
- * payload stops at the suspend limit like any other.
+ * A payload that only restarts: none of its steps waits, and nothing ends it.
+ * The flow still pauses between bursts of steps, so that a thread below it
+ * runs, and the payload goes on running.
  */
 ZTEST(start, test_restart_only)
 {
 	atomic_val_t runs;
-	int64_t suspended;
 	int64_t since;
-	int64_t stop;
 
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_RESTART_ONLY);
 
@@ -1964,18 +2596,9 @@ ZTEST(start, test_restart_only)
 	k_thread_abort(&low_thread);
 
 	TC_PRINT("the thread below the flow ran %ld times in %d ms\n", (long)runs, RESTART_RUN_MS);
-	zassert_true(flow_running(), "the flow ended");
-
-	/* Nothing in the payload ends it: the suspend limit does. */
-	suspended = k_uptime_get();
-	host_suspend();
-	k_sleep(K_TIMEOUT_ABS_MS(suspended + SUSPEND_LONG_MS));
-	stop = check_stop_at_limit(suspended);
-	host_resume();
-	check_suspended_end(stop);
-
-	/* Checked last: a flow that never pauses has then ended as well. */
 	zassert_true(runs > 0, "no thread below the flow ran in %d ms", RESTART_RUN_MS);
+	check_running();
+	zassert_true(flow_alive(), "the flow's thread ended");
 }
 
 static void *start_setup(void)
@@ -1995,11 +2618,12 @@ static void start_after(void *fixture)
 		return;
 	}
 
-	/* A case that failed may leave the flow waiting for the host. */
-	if (k_thread_join(&flow_thread, K_NO_WAIT) != 0) {
-		k_thread_abort(&flow_thread);
-	}
-
+	/*
+	 * The flow never returns: its stack is measured where it stands, and its
+	 * thread is stopped before the host takes everything back.
+	 */
+	stack_print(&flow_thread, NULL);
+	k_thread_abort(&flow_thread);
 	host_cleanup();
 	stacks_print();
 	flow_started = false;

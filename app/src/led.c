@@ -233,7 +233,7 @@ void start_led_running(bool on)
 void start_led_waiting(bool waiting)
 {
 	if (waiting) {
-		/* Enumeration replaces processing and injecting while the wait runs. */
+		/* Enumeration replaces processing and injecting while it is open. */
 		start_led_open(START_LED_ENUMERATION);
 		start_led_close(START_LED_PROCESSING);
 		(void)k_work_cancel_delayable(&injecting_work);

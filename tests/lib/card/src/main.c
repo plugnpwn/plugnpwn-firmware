@@ -1514,6 +1514,74 @@ static void write_other_file(void)
 	assert_result(&res, PNP_CARD_OK, 0, SECTOR_SIZE);
 }
 
+/* Checks with the test's own mount that the file of write_other_file() holds its data whole. */
+static void assert_other_file_whole(void)
+{
+	static uint8_t data[SECTOR_SIZE];
+	struct fs_dirent entry;
+	struct fs_file_t file;
+
+	test_mount();
+	zassert_ok(fs_stat(NEW_PATH, &entry));
+	zassert_equal(entry.size, SECTOR_SIZE, "size %zu", entry.size);
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, NEW_PATH, FS_O_READ));
+	zassert_equal(fs_read(&file, data, sizeof(data)), (ssize_t)sizeof(data));
+	zassert_ok(fs_close(&file));
+	test_unmount();
+
+	zassert_mem_equal(data, &write_data[OTHER_DATA_AT], sizeof(data), "the other file differs");
+}
+
+ZTEST(card, test_power_cut_of_removal_leaves_file_or_none)
+{
+	struct pnp_card_result res;
+	uint32_t writes;
+
+	/* Uncut, the removal leaves no file: count the disk writes that it takes. */
+	prepare(true, 4096U);
+	remove_card(FILE_PATH, &res);
+	assert_result(&res, PNP_CARD_OK, 0, 0U);
+	writes = disk_state.writes;
+	zassert_true(writes > 0U, "the removal wrote nothing");
+
+	for (uint32_t n = 0U; n <= writes; n++) {
+		struct fs_dirent entry;
+		int err;
+
+		prepare(true, 4096U);
+		disk_state.cut_after = n;
+		remove_card(FILE_PATH, &res);
+		disk_state.cut_after = NO_FAILURE;
+
+		/* The disk reported no lost write: the call itself saw no cut. */
+		assert_result(&res, PNP_CARD_OK, 0, 0U);
+
+		test_mount();
+		err = fs_stat(FILE_PATH, &entry);
+		test_unmount();
+		TC_PRINT("a removal, cut after %u of %u writes: %s\n", n, writes,
+			 (err == 0) ? "the old file" : "no file");
+		if (err == 0) {
+			assert_file_holds(FILE_PATH, 4096U, 4096U);
+		} else {
+			zassert_equal(err, -ENOENT, "stat: %d", err);
+		}
+
+		/*
+		 * The write of another file takes the first free cluster: a file whose entry stayed
+		 * over a freed cluster would change.
+		 */
+		write_other_file();
+		if (err == 0) {
+			assert_file_holds(FILE_PATH, 4096U, 4096U);
+		} else {
+			assert_stat(FILE_PATH, -ENOENT, FS_DIR_ENTRY_FILE);
+		}
+		assert_other_file_whole();
+	}
+}
+
 ZTEST(card, test_power_cut_leaves_stated_outcome)
 {
 	uint32_t replaced = 0U;

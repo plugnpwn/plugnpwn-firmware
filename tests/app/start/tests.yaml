@@ -78,51 +78,93 @@ tests:
   app.start.truncated_hold:
     extra_configs:
       - CONFIG_TEST_START_TRUNCATED_HOLD=y
+  app.start.truncated_unpolled:
+    extra_configs:
+      - CONFIG_TEST_START_TRUNCATED_UNPOLLED=y
+  app.start.storage_unpolled:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_UNPOLLED=y
+  app.start.unsupported_unpolled:
+    extra_configs:
+      - CONFIG_TEST_START_UNSUPPORTED_UNPOLLED=y
+  app.start.running_complete:
+    extra_configs:
+      - CONFIG_TEST_START_RUNNING_COMPLETE=y
+  app.start.after_complete:
+    extra_configs:
+      - CONFIG_TEST_START_AFTER_COMPLETE=y
   app.start.never_configured:
     extra_configs:
       - CONFIG_TEST_START_NEVER_CONFIGURED=y
+  app.start.statement_no_host:
+    extra_configs:
+      - CONFIG_TEST_START_STATEMENT_NO_HOST=y
+  app.start.last_statement_no_host:
+    extra_configs:
+      - CONFIG_TEST_START_LAST_STATEMENT_NO_HOST=y
+  app.start.suspend_unconfigured:
+    extra_configs:
+      - CONFIG_TEST_START_SUSPEND_UNCONFIGURED=y
+  app.start.count_restarts:
+    extra_configs:
+      - CONFIG_TEST_START_COUNT_RESTARTS=y
   app.start.late_configure:
     extra_configs:
       - CONFIG_TEST_START_LATE_CONFIGURE=y
   app.start.configure_reset:
     extra_configs:
       - CONFIG_TEST_START_CONFIGURE_RESET=y
-  app.start.never_polled:
-    extra_configs:
-      - CONFIG_TEST_START_NEVER_POLLED=y
   app.start.reset_reconfigure:
     extra_configs:
       - CONFIG_TEST_START_RESET_RECONFIGURE=y
-  app.start.reset_unconfigured:
+  app.start.reset_late_configure:
     extra_configs:
-      - CONFIG_TEST_START_RESET_UNCONFIGURED=y
+      - CONFIG_TEST_START_RESET_LATE_CONFIGURE=y
+  app.start.reset_in_flight:
+    extra_configs:
+      - CONFIG_TEST_START_RESET_IN_FLIGHT=y
+  app.start.polled_late:
+    extra_configs:
+      - CONFIG_TEST_START_POLLED_LATE=y
+  app.start.refused_submit:
+    extra_configs:
+      - CONFIG_TEST_START_REFUSED_SUBMIT=y
+  app.start.udc_errors:
+    extra_configs:
+      - CONFIG_TEST_START_UDC_ERRORS=y
   app.start.suspend_short:
     extra_configs:
       - CONFIG_TEST_START_SUSPEND_SHORT=y
-  app.start.suspend_long:
+  app.start.suspend_key_down:
     extra_configs:
-      - CONFIG_TEST_START_SUSPEND_LONG=y
-  app.start.suspend_delay:
+      - CONFIG_TEST_START_SUSPEND_KEY_DOWN=y
+  app.start.suspend_in_delay:
     extra_configs:
-      - CONFIG_TEST_START_SUSPEND_DELAY=y
+      - CONFIG_TEST_START_SUSPEND_IN_DELAY=y
+  app.start.resume_lost:
+    extra_configs:
+      - CONFIG_TEST_START_RESUME_LOST=y
   app.start.suspend_reset:
     extra_configs:
       - CONFIG_TEST_START_SUSPEND_RESET=y
+  app.start.delay_wakes:
+    extra_configs:
+      - CONFIG_TEST_START_DELAY_WAKES=y
   app.start.led_off_early_end:
     extra_configs:
       - CONFIG_TEST_START_LED_OFF_EARLY_END=y
-  app.start.led_off_gave_up:
+  app.start.led_off_no_host:
     extra_configs:
-      - CONFIG_TEST_START_LED_OFF_GAVE_UP=y
-  app.start.early_end_gave_up:
-    extra_configs:
-      - CONFIG_TEST_START_EARLY_END_GAVE_UP=y
+      - CONFIG_TEST_START_LED_OFF_NO_HOST=y
   app.start.led_red_strokes:
     extra_configs:
       - CONFIG_TEST_START_LED_RED_STROKES=y
   app.start.led_red_end:
     extra_configs:
       - CONFIG_TEST_START_LED_RED_END=y
+  app.start.led_enumeration:
+    extra_configs:
+      - CONFIG_TEST_START_LED_ENUMERATION=y
   app.start.system_leds_off:
     extra_configs:
       - CONFIG_TEST_START_SYSTEM_LEDS_OFF=y

@@ -75,50 +75,92 @@ config TEST_START_UNSUPPORTED_END
 config TEST_START_TRUNCATED_HOLD
 	bool "A HOLD, then a HOLD that the end of the image cuts off"
 
+config TEST_START_TRUNCATED_UNPOLLED
+	bool "The cut HOLD, and a release that the host takes late"
+
+config TEST_START_STORAGE_UNPOLLED
+	bool "ATTACKMODE STORAGE with a key held, and a release taken late"
+
+config TEST_START_UNSUPPORTED_UNPOLLED
+	bool "The lacking instruction, and the machine's report taken late"
+
+config TEST_START_RUNNING_COMPLETE
+	bool "The state while a payload runs, and at its end"
+
+config TEST_START_AFTER_COMPLETE
+	bool "A bus reset and a new configuration after the payload's end"
+
 config TEST_START_NEVER_CONFIGURED
 	bool "A host that never configures the keyboard"
+
+config TEST_START_STATEMENT_NO_HOST
+	bool "A statement in mid-payload whose keyboard is never configured"
+
+config TEST_START_LAST_STATEMENT_NO_HOST
+	bool "The same, with the statement as the last instruction"
+
+config TEST_START_SUSPEND_UNCONFIGURED
+	bool "A host that suspends the bus and never configures the keyboard"
+
+config TEST_START_COUNT_RESTARTS
+	bool "A configuration between time-outs starts their count again"
 
 config TEST_START_LATE_CONFIGURE
 	bool "A host that configures shortly before the time-out"
 
 config TEST_START_CONFIGURE_RESET
-	bool "A configuration and a bus reset between two wakes of the keyboard wait"
-
-config TEST_START_NEVER_POLLED
-	bool "A host that configures the keyboard and never polls it"
+	bool "A configuration and a bus reset between two looks of the wait"
 
 config TEST_START_RESET_RECONFIGURE
 	bool "A bus reset in mid-payload and a new configuration"
 
-config TEST_START_RESET_UNCONFIGURED
-	bool "A bus reset in mid-payload, and no configuration after it"
+config TEST_START_RESET_LATE_CONFIGURE
+	bool "A bus reset in mid-payload, and a configuration much later"
+
+config TEST_START_RESET_IN_FLIGHT
+	bool "Bus resets with a report in flight, and just after one"
+
+config TEST_START_POLLED_LATE
+	bool "A host that configures the keyboard and takes reports late"
+
+config TEST_START_REFUSED_SUBMIT
+	bool "Submits that the keyboard refuses"
+
+config TEST_START_UDC_ERRORS
+	bool "Two errors of the controller while the payload types"
 
 config TEST_START_SUSPEND_SHORT
-	bool "A suspend shorter than the limit in mid-payload"
+	bool "A short suspend in mid-payload"
 
-config TEST_START_SUSPEND_LONG
-	bool "A suspend longer than the limit in mid-payload"
+config TEST_START_SUSPEND_KEY_DOWN
+	bool "A suspend of three seconds while a key is down"
 
-config TEST_START_SUSPEND_DELAY
-	bool "A suspend longer than the limit inside a delay, with a key held"
+config TEST_START_SUSPEND_IN_DELAY
+	bool "A suspend inside a delay"
+
+config TEST_START_RESUME_LOST
+	bool "A resume whose message does not reach the flow"
 
 config TEST_START_SUSPEND_RESET
 	bool "A suspend that a bus reset ends while a report waits"
 
+config TEST_START_DELAY_WAKES
+	bool "A suspend, a resume and a bus reset inside a delay"
+
 config TEST_START_LED_OFF_EARLY_END
 	bool "LED_OFF, then the early end"
 
-config TEST_START_LED_OFF_GAVE_UP
-	bool "LED_OFF, then the give-up"
-
-config TEST_START_EARLY_END_GAVE_UP
-	bool "An early end whose release meets the give-up"
+config TEST_START_LED_OFF_NO_HOST
+	bool "LED_OFF, then a statement whose keyboard is never configured"
 
 config TEST_START_LED_RED_STROKES
 	bool "LED_R between key strokes"
 
 config TEST_START_LED_RED_END
 	bool "A payload that ends on LED_R"
+
+config TEST_START_LED_ENUMERATION
+	bool "The enumeration category at the presentation and at a bus reset"
 
 config TEST_START_SYSTEM_LEDS_OFF
 	bool "DISABLE_SYSTEM_LEDS, a new identity, and the end"

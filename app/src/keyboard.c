@@ -4,17 +4,26 @@
  */
 
 /*
- * The identities and the waits for the host. An identity is either OFF, with
- * the device off the bus, or the keyboard with its ids and strings. Before the
- * stack's first presentation the early connect holds the bus; afterwards the
- * keyboard library does. Every disconnect is timed, so that the device stays
- * off the bus long enough for every hub to report it.
+ * The identities, the keyboard's part of the look and the wait for the host.
+ * An identity is either OFF, with the device off the bus, or the keyboard with
+ * its ids and strings. Before the stack's first presentation the early connect
+ * holds the bus; afterwards the keyboard library does. Every disconnect is
+ * timed, so that the device stays off the bus long enough for every hub to
+ * report it.
  *
- * The keyboard wait ends when the host has configured the keyboard and one
- * second has passed since. While the keyboard is not configured, a time-out
- * runs: the first two reconnect the device, the third gives up and leaves the
- * bus. Only the runner's thread calls these functions; the suspend limit reads
- * the identity from the system work queue.
+ * The look reads whether the keyboard is ready, the time of its latest join
+ * and whether the bus is suspended. It notes each configuration that it sees,
+ * and each that it finds gone, and starts the one-second hold-off at the first
+ * configuration after the chip's start, and at no later one. It keeps the
+ * LED's enumeration category open while the keyboard is presented and not
+ * ready, and through the hold-off.
+ *
+ * Each presentation of the keyboard is followed by the wait for the host,
+ * which ends when the keyboard is ready and the hold-off has passed. While the
+ * keyboard is not ready, a time-out runs from the presentation, and again from
+ * each look that finds a configuration gone; a suspend does not stop it. The
+ * first two time-outs present the keyboard again, the third requests arming.
+ * Every configuration seen starts the count again.
  */
 
 #include <errno.h>
@@ -26,7 +35,6 @@
 #include <zephyr/devicetree.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
-#include <zephyr/sys/atomic.h>
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 
@@ -38,11 +46,18 @@
 
 LOG_MODULE_DECLARE(app, CONFIG_APP_LOG_LEVEL);
 
-/* No report, no first step and no return of a statement earlier after a configuration. */
+/* No report, no first step and no return of a statement earlier after the first configuration. */
 #define HOLD_OFF_MS 1000
 
-/* The third time-out of a wait gives up. */
+/* The third time-out of a wait for the host requests arming. */
 #define WAIT_ATTEMPTS 3U
+
+/*
+ * While the bus is suspended, a report's wait looks again this often: the
+ * resume reaches the runner only as a message of the stack, which drops a
+ * message when its pool is full.
+ */
+#define SUSPENDED_LOOK_MS 500
 
 BUILD_ASSERT(PNP_VM_STRING_MAX <= PNP_USB_KEYBOARD_STR_MAX,
 	     "every string of a statement must fit the keyboard's strings");
@@ -58,16 +73,16 @@ static const struct device *const udc = DEVICE_DT_GET(DT_NODELABEL(zephyr_udc0))
 static const char *const wait_names[] = {
 	[START_WAIT_FIRST] = "default keyboard",
 	[START_WAIT_STATEMENT] = "attack mode statement",
-	[START_WAIT_REPORT] = "report",
 };
 
 /* The strings of the default keyboard. */
 static const uint16_t default_name[] = u"USB Input Device";
 static const uint16_t default_serial[] = u"111111111111";
 
-/* Read by the suspend limit on the system work queue. */
-static atomic_t identity = ATOMIC_INIT(IDENTITY_NONE);
-static atomic_t gave_up;
+static enum identity_state identity = IDENTITY_NONE;
+
+/* The device has armed: it presents nothing any more. */
+static bool armed;
 
 /* The identity presented last, or being presented. */
 static struct start_identity current;
@@ -78,6 +93,25 @@ static int64_t detached_ms;
 
 /* The latest usbd_enable(), from which a presentation's time-out runs. */
 static int64_t enabled_ms;
+
+/* What the looks found. */
+static struct {
+	/* The keyboard was ready at the latest look, and its latest join then. */
+	bool ready;
+	int64_t join_ms;
+	/* The bus was suspended at the latest look. */
+	bool suspended;
+	/* Changed by each look that sees a configuration, and by each that finds one gone. */
+	uint32_t seen;
+	uint32_t gone;
+	/* The look that found the latest one gone. */
+	int64_t gone_ms;
+	/* The first configuration was seen, and its hold-off ends then. */
+	bool held;
+	int64_t hold_until;
+	/* The LED's enumeration category is open. */
+	bool enumeration;
+} look;
 
 static void string_default(struct start_string *str, const uint16_t *text, size_t len)
 {
@@ -145,16 +179,21 @@ void start_keyboard_init(void)
 	const int err = pnp_usb_keyboard_init();
 
 	if (err != 0) {
-		/* Every presentation then fails, and the waits give up. */
+		/* Every presentation then fails, and the wait for the host requests arming. */
 		LOG_ERR("keyboard init failed (%d)", err);
 	}
 }
 
-/* Notes a disconnect: the next connect keeps the detach time from now. */
+/*
+ * Notes a disconnect: the next connect keeps the detach time from now. The
+ * configuration that the device leaves is no host's doing, so the next look
+ * does not find it gone.
+ */
 static void note_detach(void)
 {
 	detached = true;
 	detached_ms = k_uptime_get();
+	look.ready = false;
 }
 
 void start_leave_bus(void)
@@ -204,7 +243,7 @@ static int keyboard_connect(void)
 	start_led_close(START_LED_ATTACKMODE);
 
 	if (err != 0) {
-		/* The wait times out, and its reconnects try again. */
+		/* The wait for the host times out, and presents the keyboard again. */
 		LOG_ERR("keyboard %04x:%04x not presented (%d)", kid.vid, kid.pid, err);
 	} else {
 		LOG_INF("keyboard %04x:%04x presented", kid.vid, kid.pid);
@@ -218,25 +257,145 @@ static bool identity_presented(const struct start_identity *id)
 	struct pnp_usb_keyboard_identity kid;
 
 	if (id->mode == PNP_VM_MODE_OFF) {
-		return atomic_get(&identity) == IDENTITY_OFF;
+		return identity == IDENTITY_OFF;
 	}
 
 	keyboard_identity(id, &kid);
 
-	return (atomic_get(&identity) == IDENTITY_HID) && pnp_usb_keyboard_is_presented(&kid);
+	return (identity == IDENTITY_HID) && pnp_usb_keyboard_is_presented(&kid);
 }
 
-int start_present(const struct start_identity *id, enum start_wait kind)
+void start_keyboard_look(void)
 {
-	unsigned int timeouts = 0U;
+	const int64_t now = k_uptime_get();
+	int64_t join_ms;
+	const bool ready = pnp_usb_keyboard_ready(&join_ms);
+	/* A join and a leave between two looks: only the time of the join tells of them. */
+	const bool came_and_went = !ready && (join_ms != look.join_ms);
+	bool enumeration;
 
-	if (atomic_get(&gave_up) != 0) {
-		return -ECANCELED;
+	if (ready || came_and_went) {
+		look.seen++;
+		if (!look.held) {
+			/*
+			 * From the join that the library reports, its latest: never
+			 * early, and late by the time between two joins.
+			 */
+			look.held = true;
+			look.hold_until = join_ms + HOLD_OFF_MS;
+			LOG_INF("first configuration: hold-off until %lld ms", look.hold_until);
+		}
 	}
 
+	if ((look.ready && !ready) || came_and_went) {
+		look.gone++;
+		look.gone_ms = now;
+	}
+
+	look.ready = ready;
+	look.join_ms = join_ms;
+	look.suspended = pnp_usb_keyboard_suspended();
+
+	enumeration = start_keyboard_presented(NULL, NULL) && (!ready || (now < look.hold_until));
+	if (enumeration != look.enumeration) {
+		look.enumeration = enumeration;
+		start_led_waiting(enumeration);
+	}
+}
+
+bool start_keyboard_can_send(int64_t *deadline_ms)
+{
+	const int64_t now = k_uptime_get();
+
+	*deadline_ms = START_NO_DEADLINE;
+
+	if (look.suspended) {
+		*deadline_ms = now + SUSPENDED_LOOK_MS;
+		return false;
+	}
+
+	if (!look.ready) {
+		return false;
+	}
+
+	if (now < look.hold_until) {
+		*deadline_ms = look.hold_until;
+		return false;
+	}
+
+	return true;
+}
+
+/*
+ * The wait for the host after a presentation: until the keyboard is ready and
+ * the hold-off has passed, or until an end is requested.
+ */
+static void keyboard_wait(enum start_wait kind)
+{
+	int64_t timeout_from = enabled_ms;
+	unsigned int timeouts = 0U;
+	uint32_t seen;
+	uint32_t gone;
+
+	start_look();
+	seen = look.seen;
+	gone = look.gone;
+
+	for (;;) {
+		const int64_t now = k_uptime_get();
+		int64_t deadline;
+
+		if (start_requested()) {
+			return;
+		}
+
+		if (look.seen != seen) {
+			seen = look.seen;
+			timeouts = 0U;
+		}
+
+		if (look.gone != gone) {
+			gone = look.gone;
+			timeout_from = look.gone_ms;
+		}
+
+		if (look.ready) {
+			if (now >= look.hold_until) {
+				return;
+			}
+
+			deadline = look.hold_until;
+		} else if (now >= (timeout_from + CONFIG_PNP_START_ENUM_TIMEOUT_MS)) {
+			timeouts++;
+			if (timeouts >= WAIT_ATTEMPTS) {
+				LOG_ERR("%s: %u enumeration time-outs: no host", wait_names[kind],
+					timeouts);
+				start_request(START_REQUEST_NO_HOST);
+				return;
+			}
+
+			LOG_WRN("%s: enumeration time-out %u, presenting again", wait_names[kind],
+				timeouts);
+			(void)keyboard_connect();
+			timeout_from = enabled_ms;
+			continue;
+		} else {
+			deadline = timeout_from + CONFIG_PNP_START_ENUM_TIMEOUT_MS;
+		}
+
+		start_wait(deadline);
+	}
+}
+
+void start_present(const struct start_identity *id, enum start_wait kind)
+{
 	/* A restart's usual path: the same identity again. */
 	if (identity_presented(id)) {
-		return 0;
+		return;
+	}
+
+	if (identity == IDENTITY_NONE) {
+		start_running();
 	}
 
 	current = *id;
@@ -246,131 +405,30 @@ int start_present(const struct start_identity *id, enum start_wait kind)
 		start_led_open(START_LED_ATTACKMODE);
 		start_led_close(START_LED_ATTACKMODE);
 		start_leave_bus();
-		(void)atomic_set(&identity, IDENTITY_OFF);
+		identity = IDENTITY_OFF;
 		LOG_INF("identity OFF");
-		return 0;
+		return;
 	}
 
 	(void)keyboard_connect();
-	(void)atomic_set(&identity, IDENTITY_HID);
-
-	return start_keyboard_wait(kind, &timeouts);
+	identity = IDENTITY_HID;
+	keyboard_wait(kind);
 }
 
-int start_keyboard_timeout(enum start_wait kind, unsigned int *timeouts)
+void start_keyboard_arm(void)
 {
-	(*timeouts)++;
-	if (*timeouts < WAIT_ATTEMPTS) {
-		LOG_WRN("%s: enumeration time-out %u, reconnecting", wait_names[kind], *timeouts);
-		(void)keyboard_connect();
-		return 0;
-	}
-
-	LOG_ERR("%s: %u enumeration time-outs, giving up", wait_names[kind], *timeouts);
-	(void)atomic_set(&gave_up, 1);
+	armed = true;
 	start_leave_bus();
-	start_stop(START_STOP_GAVE_UP);
-
-	return -ECANCELED;
-}
-
-/*
- * The keyboard is configured, and its hold-off has passed. @p since receives
- * the time of its latest join, also when it is not configured.
- */
-static bool keyboard_ready(int64_t *since)
-{
-	if (!pnp_usb_keyboard_ready(since)) {
-		return false;
-	}
-
-	/* The suspend limit counts from the first configuration on. */
-	start_suspend_watch(true);
-
-	return k_uptime_get() >= (*since + HOLD_OFF_MS);
-}
-
-int start_keyboard_wait(enum start_wait kind, unsigned int *timeouts)
-{
-	int64_t timeout_from = (kind == START_WAIT_REPORT) ? k_uptime_get() : enabled_ms;
-	bool was_ready = false;
-	/* The latest join that the wait knows of. */
-	int64_t seen;
-	int err = 0;
-
-	if (atomic_get(&gave_up) != 0) {
-		return -ECANCELED;
-	}
-
-	/* The usual case of a report: nothing to wait for, and the LED stays as it is. */
-	if (keyboard_ready(&seen)) {
-		return 0;
-	}
-
-	start_led_waiting(true);
-
-	for (;;) {
-		int64_t now;
-		int64_t since;
-		k_timeout_t until;
-
-		if (atomic_get(&gave_up) != 0) {
-			err = -ECANCELED;
-			break;
-		}
-
-		if (pnp_usb_keyboard_ready(&since)) {
-			start_suspend_watch(true);
-			was_ready = true;
-			now = k_uptime_get();
-			if (now >= (since + HOLD_OFF_MS)) {
-				break;
-			}
-
-			until = K_TIMEOUT_ABS_MS(since + HOLD_OFF_MS);
-		} else {
-			now = k_uptime_get();
-			/*
-			 * The keyboard left: its time-out starts again. A join and a
-			 * leave between two wakes give one wake, and only the time of
-			 * the join tells of them.
-			 */
-			if (was_ready || (since != seen)) {
-				was_ready = false;
-				seen = since;
-				timeout_from = now;
-			}
-
-			if (now >= (timeout_from + CONFIG_PNP_START_ENUM_TIMEOUT_MS)) {
-				err = start_keyboard_timeout(kind, timeouts);
-				if (err != 0) {
-					break;
-				}
-
-				timeout_from = enabled_ms;
-				continue;
-			}
-
-			until = K_TIMEOUT_ABS_MS(timeout_from + CONFIG_PNP_START_ENUM_TIMEOUT_MS);
-		}
-
-		/* A change of the configuration, or the end of the hold-off or the time-out. */
-		(void)pnp_usb_keyboard_wait_change(until);
-	}
-
-	start_led_waiting(false);
-
-	return err;
 }
 
 bool start_has_identity(void)
 {
-	return atomic_get(&identity) != IDENTITY_NONE;
+	return identity != IDENTITY_NONE;
 }
 
 bool start_keyboard_presented(uint16_t *vid, uint16_t *pid)
 {
-	if ((atomic_get(&identity) != IDENTITY_HID) || (atomic_get(&gave_up) != 0)) {
+	if ((identity != IDENTITY_HID) || armed) {
 		return false;
 	}
 

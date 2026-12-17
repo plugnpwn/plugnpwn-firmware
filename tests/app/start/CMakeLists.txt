@@ -24,10 +24,13 @@ target_include_directories(app PRIVATE ${FLOW_DIR})
 # Where the flow takes the device off the bus, the test's host stops first and
 # takes its transfers back: the virtual bus loses a packet that no device
 # answers. The host records when the flow submits a report, as the host
-# receives it only when it polls. The host calls the __real_ functions, so a
-# lost --wrap fails the link.
+# receives it only when it polls, and refuses a submit where a case asks. A
+# listener that the flow sets for the device stack's messages hears them
+# through one of the host, which can withhold a message or hand it one. The
+# host calls the __real_ functions, so a lost --wrap fails the link.
 zephyr_link_libraries(
   -Wl,--wrap=usbd_disable
   -Wl,--wrap=pnp_usb_early_disconnect
   -Wl,--wrap=pnp_usb_keyboard_send
+  -Wl,--wrap=pnp_usb_device_set_listener
 )

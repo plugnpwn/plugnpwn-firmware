@@ -22,6 +22,7 @@
 #include <zephyr/usb/class/usbd_hid.h>
 #include <zephyr/usb/usb_ch9.h>
 #include <zephyr/usb/usbd.h>
+#include <zephyr/usb/usbd_msg.h>
 #include <zephyr/ztest.h>
 
 #include <plugnpwn/usb_early.h>
@@ -61,6 +62,12 @@
 
 /* The reports that the flow submits: more than any case submits. */
 #define SUBMIT_MAX 64U
+
+/* The submits that a case refuses at most. */
+#define REFUSAL_MAX 16U
+
+/* No message is withheld from the flow. */
+#define WITHHOLD_NONE (-1)
 
 static const struct device *const uhc = DEVICE_DT_GET(DT_NODELABEL(zephyr_uhc0));
 static const struct device *const udc = DEVICE_DT_GET(DT_NODELABEL(zephyr_udc0));
@@ -107,6 +114,19 @@ static size_t report_count;
 static struct k_spinlock submit_lock;
 static int64_t submits[SUBMIT_MAX];
 static size_t submit_count;
+
+/* The errors with which the wrap refuses the flow's next submits, and the next to use. */
+static int refusals[REFUSAL_MAX];
+static size_t refusal_count;
+static size_t refusal_next;
+
+/* The keyboard joined the first configuration that the host set at this uptime, or -1. */
+static int64_t first_join_ms = -1;
+
+/* The flow's listener of the device stack's messages, and what the test withholds from it. */
+static void (*flow_listener)(const struct usbd_msg *msg);
+static atomic_t withhold = ATOMIC_INIT(WITHHOLD_NONE);
+static atomic_t withheld;
 
 static struct host_disconnects disconnects;
 
@@ -506,6 +526,15 @@ void host_configure(void)
 
 	setup_make(setup, REQTYPE_DEVICE_OUT, USB_SREQ_SET_CONFIGURATION, 1U, 0U, 0U);
 	zassert_ok(host_control(setup, NULL, 0U, NULL), "Set Configuration failed");
+
+	if (first_join_ms < 0) {
+		zassert_true(pnp_usb_keyboard_ready(&first_join_ms), "the keyboard did not join");
+	}
+}
+
+int64_t host_first_join_ms(void)
+{
+	return first_join_ms;
 }
 
 size_t host_interface_classes(uint8_t *classes, size_t max)
@@ -653,13 +682,31 @@ int __wrap_pnp_usb_early_disconnect(const struct device *dev)
 
 int __real_pnp_usb_keyboard_send(const uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE]);
 
-/* Records when the flow submits a report: the host receives it only when it polls. */
+/*
+ * Records when the flow submits a report: the host receives it only when it
+ * polls. A refusal returns its error before the keyboard sees the report, as
+ * the keyboard does when it refuses one.
+ */
 int __wrap_pnp_usb_keyboard_send(const uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE])
 {
 	const int64_t called = k_uptime_get();
-	const int err = __real_pnp_usb_keyboard_send(report);
 	k_spinlock_key_t key;
+	int refusal = 0;
+	int err;
 
+	key = k_spin_lock(&submit_lock);
+	if (refusal_next < refusal_count) {
+		refusal = refusals[refusal_next];
+		refusal_next++;
+	}
+
+	k_spin_unlock(&submit_lock, key);
+
+	if (refusal != 0) {
+		return refusal;
+	}
+
+	err = __real_pnp_usb_keyboard_send(report);
 	if (err == 0) {
 		key = k_spin_lock(&submit_lock);
 		if (submit_count < SUBMIT_MAX) {
@@ -671,6 +718,91 @@ int __wrap_pnp_usb_keyboard_send(const uint8_t report[PNP_USB_KEYBOARD_REPORT_SI
 	}
 
 	return err;
+}
+
+size_t host_submit_count(void)
+{
+	k_spinlock_key_t key;
+	size_t count;
+
+	key = k_spin_lock(&submit_lock);
+	count = submit_count;
+	k_spin_unlock(&submit_lock, key);
+
+	return count;
+}
+
+void host_refuse_submits(const int *errs, size_t count)
+{
+	k_spinlock_key_t key;
+
+	zassert_true(count <= REFUSAL_MAX, "%zu refusals", count);
+
+	key = k_spin_lock(&submit_lock);
+	for (size_t i = 0U; i < count; i++) {
+		refusals[i] = errs[i];
+	}
+
+	refusal_count = count;
+	refusal_next = 0U;
+	k_spin_unlock(&submit_lock, key);
+}
+
+/* Runs on the system work queue, as the flow's listener does. */
+static void host_listener(const struct usbd_msg *msg)
+{
+	if (atomic_cas(&withhold, (atomic_val_t)msg->type, WITHHOLD_NONE)) {
+		(void)atomic_inc(&withheld);
+		return;
+	}
+
+	if (flow_listener != NULL) {
+		flow_listener(msg);
+	}
+}
+
+void __real_pnp_usb_device_set_listener(void (*cb)(const struct usbd_msg *msg));
+
+/* The flow's listener hears the stack through the test's. */
+void __wrap_pnp_usb_device_set_listener(void (*cb)(const struct usbd_msg *msg))
+{
+	flow_listener = cb;
+	__real_pnp_usb_device_set_listener((cb != NULL) ? host_listener : NULL);
+}
+
+void host_withhold_message(enum usbd_msg_type type)
+{
+	(void)atomic_set(&withhold, (atomic_val_t)type);
+}
+
+uint32_t host_withheld(void)
+{
+	return (uint32_t)atomic_get(&withheld);
+}
+
+/* Runs on the system work queue, where the device stack calls the flow's listener. */
+static void udc_error_handler(struct k_work *work)
+{
+	static const struct usbd_msg msg = {
+		.type = USBD_MSG_UDC_ERROR,
+		.status = -EIO,
+	};
+
+	ARG_UNUSED(work);
+
+	if (flow_listener != NULL) {
+		flow_listener(&msg);
+	}
+}
+
+static K_WORK_DEFINE(udc_error_work, udc_error_handler);
+
+void host_udc_error(void)
+{
+	struct k_work_sync sync;
+
+	(void)k_work_submit(&udc_error_work);
+	(void)k_work_flush(&udc_error_work, &sync);
 }
 
 int64_t host_first_submit_ms(int64_t from_ms)

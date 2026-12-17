@@ -9,31 +9,51 @@
  *
  * The flow connects the device to the host early, reads the payload from the
  * card while the host waits, presents the payload's keyboard identity and runs
- * the payload, a PnP Script image, as a keyboard. The status LED shows each
- * stage, and a terminal indication when the device has stopped.
+ * the payload, a PnP Script image, as a keyboard. It reports its state and the
+ * error that it latched. The status LED shows each stage, and a terminal
+ * indication when the payload could not run, ended early or found no host.
  */
 
 #ifndef PLUGNPWN_APP_START_H_
 #define PLUGNPWN_APP_START_H_
 
+#include <zephyr/toolchain.h>
+
 #include <plugnpwn/status_led.h>
 
-/** How the flow ended. */
-enum pnp_start_end {
-	/** The payload ran to its end. */
+/** The state of the flow. */
+enum pnp_start_state {
+	/** From the start until the payload's first identity is decided. */
+	PNP_START_BOOT,
+	/** The payload runs: its first identity is decided. */
+	PNP_START_RUNNING,
+	/**
+	 * The payload has ended after its first identity: at its end, by a
+	 * fault, or at a statement that this firmware cannot carry out.
+	 */
 	PNP_START_COMPLETE,
+	/**
+	 * The device is armed: the start found an error, the payload ended
+	 * before its first identity, or no host configured the keyboard three
+	 * times in a row. An armed device leaves the bus, or stays off it, and
+	 * presents nothing until the power goes.
+	 */
+	PNP_START_ARMING,
+};
+
+/** The error that the flow latched. The first one holds until the power goes. */
+enum pnp_start_error {
+	/** No error. */
+	PNP_START_ERROR_NONE,
 	/** No card, a card that could not be read, or a read past its deadline or its cap. */
-	PNP_START_NO_CARD,
+	PNP_START_ERROR_NO_CARD,
 	/** No FAT volume, or no payload file on it. */
-	PNP_START_NO_PAYLOAD,
-	/** The image was refused, or it ended before any identity was presented. */
-	PNP_START_INVALID,
-	/** The payload ended early, after an identity was presented. */
-	PNP_START_EARLY_END,
-	/** The host did not take the keyboard three times in a row. */
-	PNP_START_GAVE_UP,
-	/** The host kept the bus suspended longer than the limit. */
-	PNP_START_SUSPENDED,
+	PNP_START_ERROR_NO_PAYLOAD,
+	/**
+	 * The payload file was refused, the payload faulted, or it asked for
+	 * an identity that this firmware cannot present.
+	 */
+	PNP_START_ERROR_INVALID,
 };
 
 /**
@@ -47,18 +67,35 @@ enum pnp_start_end {
 typedef int (*pnp_start_led_output_t)(struct pnp_status_led_output *output);
 
 /**
+ * @brief Read the state of the flow.
+ *
+ * May be called from any thread, also before pnp_start_run().
+ *
+ * @return The state: #PNP_START_BOOT until the flow has decided the payload's
+ *         first identity or armed the device.
+ */
+enum pnp_start_state pnp_start_state(void);
+
+/**
+ * @brief Read the error that the flow latched.
+ *
+ * May be called from any thread, also before pnp_start_run().
+ *
+ * @return The first error latched, or #PNP_START_ERROR_NONE.
+ */
+enum pnp_start_error pnp_start_error(void);
+
+/**
  * @brief Run the start-up flow.
  *
  * Called once per boot, from a preemptible thread, which becomes the payload's
- * runner. It first connects the device to the host. It returns when the
- * payload has ended or the device has stopped; the device stays as the flow
- * left it, and the LED keeps showing its state.
+ * runner. It first connects the device to the host. It never returns: once the
+ * payload has ended or the device has armed, the thread goes on following the
+ * bus for the status LED for as long as the device is powered.
  *
  * @param led_output Makes the output of the status LED, after the early
  *                   connect.
- *
- * @return How the flow ended.
  */
-enum pnp_start_end pnp_start_run(pnp_start_led_output_t led_output);
+FUNC_NORETURN void pnp_start_run(pnp_start_led_output_t led_output);
 
 #endif /* PLUGNPWN_APP_START_H_ */

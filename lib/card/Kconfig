@@ -10,8 +10,9 @@ config PNP_CARD
 	depends on !FS_FATFS_EXFAT
 	help
 	  Reads one file whole from the FAT12, FAT16 or FAT32 volume of a
-	  disk, such as the SD card, into a buffer of the library, writes a
-	  file whole or adds to its end, and removes a file. It writes files
+	  disk, such as the SD card, into a buffer of the library, or the
+	  first bytes of a file into a buffer of the caller, writes a file
+	  whole or adds to its end, and removes a file. It writes files
 	  only: it never formats the disk and never sets the volume's label.
 	  It cannot be enabled while a mount may format a disk without a file
 	  system (FS_FATFS_MOUNT_MKFS), nor with exFAT support
@@ -43,17 +44,17 @@ config PNP_CARD_BUFFER_SIZE
 	default 131070
 	range 2 131070
 	help
-	  The longest file that a read takes. A longer file is refused before
-	  any of it is read.
+	  The longest file that pnp_card_read() takes. A longer file is
+	  refused before any of it is read.
 
 config PNP_CARD_READ_WAIT_MS
 	int "Longest wait of a read for the card [ms]"
 	default 0
 	range 0 60000
 	help
-	  How long pnp_card_read() waits while another owner holds the card. A
-	  read that does not get the card in that time reports it busy. With 0
-	  such a read returns at once.
+	  How long pnp_card_read() and pnp_card_read_head() wait while another
+	  owner holds the card. A read that does not get the card in that time
+	  reports it busy. With 0 such a read returns at once.
 
 module = PNP_CARD
 module-str = card

@@ -763,6 +763,18 @@ static void measure_remove(void *p1, void *p2, void *p3)
 	remove_card(NEW_PATH, &measure_res[0]);
 }
 
+/* A read of the first sector of the test file into a buffer of the test. */
+static void measure_read_head(void *p1, void *p2, void *p3)
+{
+	static uint8_t head[SECTOR_SIZE];
+
+	ARG_UNUSED(p1);
+	ARG_UNUSED(p2);
+	ARG_UNUSED(p3);
+
+	pnp_card_read_head(DISK_NAME, MOUNT_POINT, FILE_PATH, head, sizeof(head), &measure_res[0]);
+}
+
 /* Runs entry in a preemptible thread on a fresh stack: the bytes of the stack that it used. */
 static size_t stack_used_by(k_thread_entry_t entry)
 {
@@ -1938,15 +1950,309 @@ ZTEST(card, test_calls_from_system_work_queue_are_refused)
 	refuse_check();
 }
 
+/* One call that a timer's interrupt or the system work queue makes, into refused_res[0]. */
+static void (*refused_call)(struct pnp_card_result *res);
+
+static void call_one_refused(void)
+{
+	refused_call(&refused_res[0]);
+	k_sem_give(&refused_done);
+}
+
+static void one_from_interrupt(struct k_timer *timer)
+{
+	ARG_UNUSED(timer);
+
+	call_one_refused();
+}
+
+static void one_from_work(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	call_one_refused();
+}
+
+static K_TIMER_DEFINE(refuse_one_timer, one_from_interrupt, NULL);
+static K_WORK_DEFINE(refuse_one_work, one_from_work);
+
+/* The call reported -EPERM, the token stayed the test's, and nothing reached the disk. */
+static void refuse_one_check(void)
+{
+	zassert_ok(k_sem_take(&refused_done, K_SECONDS(1)), "the call did not end");
+	assert_result(&refused_res[0], PNP_CARD_FAILED, -EPERM, 0U);
+
+	zassert_equal(pnp_card_take(K_NO_WAIT), -EBUSY, "the call gave the token");
+	pnp_card_give();
+	zassert_equal(disk_state.inits, 0U, "the disk was initialised");
+	assert_disk_released(0U);
+}
+
+/* Makes call from a timer's interrupt, then from the system work queue: both are refused. */
+static void check_call_refused(void (*call)(struct pnp_card_result *res))
+{
+	refused_call = call;
+
+	refuse_begin();
+	k_timer_start(&refuse_one_timer, K_MSEC(1), K_NO_WAIT);
+	refuse_one_check();
+
+	refuse_begin();
+	zassert_true(k_work_submit(&refuse_one_work) >= 0);
+	refuse_one_check();
+}
+
+/* The length of the head reads: more than a sector, and not a whole number of sectors. */
+#define HEAD_SIZE 600U
+
+/* The bytes of the caller's buffer past those that a head read may write, and what they hold. */
+#define HEAD_GUARD  64U
+#define HEAD_UNREAD 0xa5U
+
+static uint8_t head_buf[HEAD_SIZE + HEAD_GUARD];
+
+/* A head read of at most size bytes of path into head_buf, filled with HEAD_UNREAD first. */
+static void read_head(const char *path, size_t size, struct pnp_card_result *res)
+{
+	memset(head_buf, HEAD_UNREAD, sizeof(head_buf));
+	pnp_card_read_head(DISK_NAME, MOUNT_POINT, path, head_buf, size, res);
+}
+
+/* Every byte of head_buf from the given one on holds what it held before the head read. */
+static void assert_head_unread(size_t from)
+{
+	for (size_t i = from; i < sizeof(head_buf); i++) {
+		zassert_equal(head_buf[i], HEAD_UNREAD, "byte %zu was written", i);
+	}
+}
+
+/*
+ * What a head read that succeeded leaves: len bytes of the test file's sequence, or of the data
+ * with data set, and the rest of the buffer as it was.
+ */
+static void assert_head_read(const struct pnp_card_result *res, size_t len, bool data)
+{
+	assert_result(res, PNP_CARD_OK, 0, len);
+	for (size_t i = 0U; i < len; i++) {
+		zassert_equal(head_buf[i], data ? data_byte(i) : pattern_byte(i),
+			      "byte %zu differs", i);
+	}
+	assert_head_unread(len);
+}
+
+ZTEST(card, test_head_of_file_is_read)
+{
+	/* Shorter than the head, as long as it, and longer. */
+	static const size_t lens[] = {100U, HEAD_SIZE, 4096U};
+	struct pnp_card_result res;
+
+	for (size_t i = 0U; i < ARRAY_SIZE(lens); i++) {
+		prepare(true, lens[i]);
+		read_head(FILE_PATH, HEAD_SIZE, &res);
+
+		assert_head_read(&res, MIN(lens[i], HEAD_SIZE), false);
+		assert_disk_released(1U);
+	}
+}
+
+ZTEST(card, test_head_of_empty_file_is_empty)
+{
+	struct pnp_card_result res;
+
+	prepare(true, 0U);
+	read_head(FILE_PATH, HEAD_SIZE, &res);
+
+	assert_head_read(&res, 0U, false);
+	assert_disk_released(1U);
+}
+
+ZTEST(card, test_head_of_missing_file_is_no_file)
+{
+	struct pnp_card_result res;
+
+	prepare(false, 0U);
+	read_head(FILE_PATH, HEAD_SIZE, &res);
+
+	assert_result(&res, PNP_CARD_NO_FILE, -ENOENT, 0U);
+	assert_head_unread(0U);
+	assert_disk_released(1U);
+}
+
+ZTEST(card, test_head_of_file_over_buffer_is_read)
+{
+	struct pnp_card_result res;
+
+	/* A whole read refuses this file. */
+	prepare(true, BUFFER_SIZE + 1U);
+	read_head(FILE_PATH, HEAD_SIZE, &res);
+
+	assert_head_read(&res, HEAD_SIZE, false);
+	assert_disk_released(1U);
+}
+
+ZTEST(card, test_head_read_keeps_library_buffer)
+{
+	struct pnp_card_result whole;
+	struct pnp_card_result res;
+
+	prepare(true, 4096U);
+	write_card(NEW_PATH, 4096U, PNP_CARD_REPLACE, &res);
+	assert_result(&res, PNP_CARD_OK, 0, 4096U);
+	read_card(&whole);
+	assert_file_read(&whole, 4096U);
+
+	/* Another file, of other bytes. */
+	read_head(NEW_PATH, HEAD_SIZE, &res);
+	assert_head_read(&res, HEAD_SIZE, true);
+
+	/* The library's buffer still holds the file of the whole read. */
+	assert_file_read(&whole, 4096U);
+}
+
+ZTEST(card, test_head_read_reports_as_whole_read)
+{
+	struct pnp_card_result res;
+	uint32_t sector;
+
+	disk_state.init_err = -ENODEV;
+	read_head(FILE_PATH, HEAD_SIZE, &res);
+	assert_result(&res, PNP_CARD_NO_CARD, -ENODEV, 0U);
+	assert_disk_released(0U);
+
+	/* The disk is all zeros: it holds no FAT volume, and the read makes none. */
+	disk_state.init_err = 0;
+	read_head(FILE_PATH, HEAD_SIZE, &res);
+	assert_result(&res, PNP_CARD_NO_VOLUME, -ENODEV, 0U);
+	zassert_true(image_is_zero(), "the disk changed");
+	assert_disk_released(1U);
+
+	prepare(true, 4096U);
+	sector = file_first_sector();
+	zassert_true(sector < SECTOR_COUNT, "the file's data are not on the disk");
+	disk_state.fail_from = sector;
+	read_head(FILE_PATH, HEAD_SIZE, &res);
+	assert_result(&res, PNP_CARD_BAD_FILE, -EIO, 0U);
+	assert_disk_released(1U);
+}
+
+ZTEST(card, test_head_read_with_token_held_is_busy)
+{
+	struct pnp_card_result res;
+	int64_t start;
+
+	prepare(true, 4096U);
+	zassert_ok(pnp_card_take(K_NO_WAIT));
+
+	/* A head read waits as a whole read does: with the default, not at all. */
+	start = k_uptime_get();
+	read_head(FILE_PATH, HEAD_SIZE, &res);
+	if (CONFIG_PNP_CARD_READ_WAIT_MS == 0) {
+		assert_result(&res, PNP_CARD_BUSY, -EBUSY, 0U);
+	} else {
+		zassert_true(k_uptime_delta(&start) >= CONFIG_PNP_CARD_READ_WAIT_MS);
+		assert_result(&res, PNP_CARD_BUSY, -EAGAIN, 0U);
+	}
+	assert_head_unread(0U);
+
+	/* The busy read neither touched the disk nor gave the token back. */
+	zassert_equal(disk_state.inits, 0U, "the disk was initialised");
+	zassert_equal(pnp_card_take(K_NO_WAIT), -EBUSY, "the busy read gave the token");
+	pnp_card_give();
+	assert_disk_released(0U);
+
+	/* With the token free, the read goes through. */
+	read_head(FILE_PATH, HEAD_SIZE, &res);
+	assert_head_read(&res, HEAD_SIZE, false);
+	assert_disk_released(1U);
+}
+
+ZTEST(card, test_head_read_without_buffer_or_size_is_refused)
+{
+	struct pnp_card_result res;
+
+	prepare(true, 4096U);
+
+	pnp_card_read_head(DISK_NAME, MOUNT_POINT, FILE_PATH, NULL, HEAD_SIZE, &res);
+	assert_result(&res, PNP_CARD_FAILED, -EINVAL, 0U);
+
+	read_head(FILE_PATH, 0U, &res);
+	assert_result(&res, PNP_CARD_FAILED, -EINVAL, 0U);
+	assert_head_unread(0U);
+
+	/* Refused before the token and the disk. */
+	zassert_equal(disk_state.inits, 0U, "the disk was initialised");
+	assert_disk_released(0U);
+}
+
+ZTEST(card, test_head_read_of_bad_name_is_refused)
+{
+	static const char *const paths[] = {
+		/* A body of nine characters, a sign that FatFs rejects, and a byte above ASCII. */
+		MOUNT_POINT "/LONGNAME1.BIN",
+		MOUNT_POINT "/A+B.BIN",
+		MOUNT_POINT "/CAF\xc3\xa9.BIN",
+		/* The name of a device, and another mount point. */
+		MOUNT_POINT "/CON",
+		"/XD:/FILE.BIN",
+	};
+	struct pnp_card_result res;
+
+	prepare(true, 4096U);
+
+	for (size_t i = 0U; i < ARRAY_SIZE(paths); i++) {
+		read_head(paths[i], HEAD_SIZE, &res);
+		zassert_equal(res.status, PNP_CARD_FAILED, "%s: status %d", paths[i], res.status);
+		assert_result(&res, PNP_CARD_FAILED, -EINVAL, 0U);
+		assert_head_unread(0U);
+	}
+
+	zassert_equal(disk_state.inits, 0U, "the disk was initialised");
+	assert_disk_released(0U);
+}
+
+ZTEST(card, test_head_read_null_argument_changes_nothing)
+{
+	struct pnp_card_result res = {
+		.status = PNP_CARD_BAD_FILE,
+		.err = 1,
+		.len = 1U,
+	};
+
+	/* Only the default run-time checks return on a NULL argument. */
+	zassume_true(IS_ENABLED(CONFIG_RUNTIME_ERROR_CHECKS));
+
+	pnp_card_read_head(NULL, MOUNT_POINT, FILE_PATH, head_buf, HEAD_SIZE, &res);
+	pnp_card_read_head(DISK_NAME, NULL, FILE_PATH, head_buf, HEAD_SIZE, &res);
+	pnp_card_read_head(DISK_NAME, MOUNT_POINT, NULL, head_buf, HEAD_SIZE, &res);
+	pnp_card_read_head(DISK_NAME, MOUNT_POINT, FILE_PATH, head_buf, HEAD_SIZE, NULL);
+
+	zassert_equal(disk_state.inits, 0U, "the disk was initialised");
+	zassert_equal(res.status, PNP_CARD_BAD_FILE);
+	zassert_equal(res.err, 1);
+	zassert_equal(res.len, 1U);
+	assert_token_free();
+}
+
+static void read_head_refused(struct pnp_card_result *res)
+{
+	pnp_card_read_head(DISK_NAME, MOUNT_POINT, FILE_PATH, head_buf, HEAD_SIZE, res);
+}
+
+ZTEST(card, test_head_read_from_interrupt_or_work_queue_is_refused)
+{
+	check_call_refused(read_head_refused);
+}
+
 /*
  * The stack that each kind of call uses, in a preemptible thread as the library's callers are. On
- * mps2/an385 with this test's disk in RAM, a read used 384 bytes, a write 440 and a removal 424.
+ * mps2/an385 with this test's RAM disk, a read used 400 bytes, a head read 424 and a removal 424.
  * On a board the SD stack's frames come on top, below the disk layer: measure there before sizing
  * a thread that calls the library.
  */
 ZTEST(card, test_stack_use_is_measured)
 {
 	size_t read_used;
+	size_t head_used;
 	size_t write_used;
 	size_t remove_used;
 
@@ -1954,6 +2260,9 @@ ZTEST(card, test_stack_use_is_measured)
 
 	read_used = stack_used_by(measure_read);
 	assert_file_read(&measure_res[0], 4096U);
+
+	head_used = stack_used_by(measure_read_head);
+	assert_result(&measure_res[0], PNP_CARD_OK, 0, SECTOR_SIZE);
 
 	write_used = stack_used_by(measure_writes);
 	assert_result(&measure_res[0], PNP_CARD_OK, 0, 4096U);
@@ -1963,8 +2272,9 @@ ZTEST(card, test_stack_use_is_measured)
 	remove_used = stack_used_by(measure_remove);
 	assert_result(&measure_res[0], PNP_CARD_OK, 0, 0U);
 
-	TC_PRINT("stack used: read %zu, write %zu, remove %zu of %zu bytes\n", read_used,
-		 write_used, remove_used, (size_t)measure_thread.stack_info.size);
+	TC_PRINT("stack used: read %zu, head read %zu, write %zu, remove %zu of %zu bytes\n",
+		 read_used, head_used, write_used, remove_used,
+		 (size_t)measure_thread.stack_info.size);
 }
 
 /* Where the boot sector of FAT32 names the sector of its free count, and where that keeps it. */
@@ -2011,6 +2321,17 @@ ZTEST(card, test_fat32_file_is_read)
 	read_card(&res);
 
 	assert_file_read(&res, 4096U);
+	assert_disk_released(1U);
+}
+
+ZTEST(card, test_fat32_head_of_file_is_read)
+{
+	struct pnp_card_result res;
+
+	prepare_fat32(true, 4096U);
+	read_head(FILE_PATH, HEAD_SIZE, &res);
+
+	assert_head_read(&res, HEAD_SIZE, false);
 	assert_disk_released(1U);
 }
 

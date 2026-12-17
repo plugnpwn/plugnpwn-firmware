@@ -144,7 +144,12 @@ static bool is_short_path(const char *mount_point, const char *path)
 	return valid;
 }
 
-static void read_file(const char *path, struct pnp_card_result *res)
+/*
+ * Reads at most size bytes from the start of the file at path into buf. A whole read refuses a
+ * file longer than size; a read of the head takes the first size bytes of any file.
+ */
+static void read_file(const char *path, uint8_t *buf, size_t size, bool whole,
+		      struct pnp_card_result *res)
 {
 	struct fs_dirent entry;
 	struct fs_file_t file;
@@ -161,7 +166,7 @@ static void read_file(const char *path, struct pnp_card_result *res)
 	}
 
 	/* The length is checked before any byte is read. */
-	if (entry.size > sizeof(card_buf)) {
+	if (whole && (entry.size > size)) {
 		res->status = PNP_CARD_BAD_FILE;
 		res->err = -EFBIG;
 		return;
@@ -176,11 +181,11 @@ static void read_file(const char *path, struct pnp_card_result *res)
 	}
 
 	do {
-		rc = fs_read(&file, &card_buf[len], sizeof(card_buf) - len);
+		rc = fs_read(&file, &buf[len], size - len);
 		if (rc > 0) {
 			len += (size_t)rc;
 		}
-	} while ((rc > 0) && (len < sizeof(card_buf)));
+	} while ((rc > 0) && (len < size));
 
 	if (rc < 0) {
 		res->status = PNP_CARD_BAD_FILE;
@@ -382,7 +387,7 @@ void pnp_card_read(const char *disk, const char *mount_point, const char *path,
 
 	if (card_begin(disk, mount_point, FS_MOUNT_FLAG_NO_FORMAT | FS_MOUNT_FLAG_READ_ONLY,
 		       K_MSEC(CONFIG_PNP_CARD_READ_WAIT_MS), res)) {
-		read_file(path, res);
+		read_file(path, card_buf, sizeof(card_buf), true, res);
 		card_end(disk, true);
 	}
 }
@@ -390,6 +395,29 @@ void pnp_card_read(const char *disk, const char *mount_point, const char *path,
 const uint8_t *pnp_card_data(void)
 {
 	return card_buf;
+}
+
+void pnp_card_read_head(const char *disk, const char *mount_point, const char *path, void *buf,
+			size_t size, struct pnp_card_result *res)
+{
+	CHECKIF((disk == NULL) || (mount_point == NULL) || (path == NULL) || (res == NULL)) {
+		return;
+	}
+
+	res->len = 0U;
+
+	/* Checked before the token: a refused call touches nothing. */
+	if ((buf == NULL) || (size == 0U) || !is_short_path(mount_point, path)) {
+		res->status = PNP_CARD_FAILED;
+		res->err = -EINVAL;
+		return;
+	}
+
+	if (card_begin(disk, mount_point, FS_MOUNT_FLAG_NO_FORMAT | FS_MOUNT_FLAG_READ_ONLY,
+		       K_MSEC(CONFIG_PNP_CARD_READ_WAIT_MS), res)) {
+		read_file(path, buf, size, false, res);
+		card_end(disk, true);
+	}
 }
 
 void pnp_card_write(const char *disk, const char *mount_point, const char *path, const void *data,

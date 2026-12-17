@@ -5,14 +5,15 @@
 
 /**
  * @file
- * @brief Files on the FAT volume of a disk: read whole, written, removed.
+ * @brief Files on the FAT volume of a disk: read, written, removed.
  *
  * The library reads one file of a disk, such as the SD card, whole into a
- * buffer of its own, writes a file whole or adds to its end, and removes a
- * file. It writes files only: it never formats the disk and never sets the
- * volume's label. Names are 8.3: without long file names, FAT keeps a name of
- * at most eight characters, a dot and three more. Every call ends by giving
- * the disk back, so that the disk's driver can put the card to rest.
+ * buffer of its own, or the first bytes of a file into the caller's buffer
+ * with pnp_card_read_head(), writes a file whole or adds to its end, and
+ * removes a file. It writes files only: it never formats the disk and never
+ * sets the volume's label. Names are 8.3: without long file names, FAT keeps
+ * a name of at most eight characters, a dot and three more. Every call ends
+ * by giving the disk back, so that the disk's driver can put the card to rest.
  *
  * The card has one owner at a time, and a token stands for it. Every call of
  * the library takes the token for its whole duration. pnp_card_take() and
@@ -61,7 +62,7 @@ enum pnp_card_status {
 	PNP_CARD_NO_VOLUME,
 	/** The volume holds no such file. */
 	PNP_CARD_NO_FILE,
-	/** A read error, or a file longer than the buffer. */
+	/** A read error, or for a whole read a file longer than the library's buffer. */
 	PNP_CARD_BAD_FILE,
 	/** Another owner held the card for longer than the call waited for it. */
 	PNP_CARD_BUSY,
@@ -89,8 +90,9 @@ struct pnp_card_result {
 	/** The error of the step that decided the status; 0 with @ref PNP_CARD_OK. */
 	int err;
 	/**
-	 * With @ref PNP_CARD_OK the length of the file read or the number of bytes written,
-	 * with @ref PNP_CARD_FULL the number of bytes written, otherwise 0.
+	 * With @ref PNP_CARD_OK the number of bytes read or written, which for a whole read is
+	 * the length of the file; with @ref PNP_CARD_FULL the number of bytes of the data that
+	 * the file kept; otherwise 0.
 	 */
 	size_t len;
 };
@@ -179,13 +181,59 @@ void pnp_card_read(const char *disk, const char *mount_point, const char *path,
 		   struct pnp_card_result *res);
 
 /**
- * @brief Get the data of the last read.
+ * @brief Get the data of the last read of a whole file.
  *
- * @return The library's buffer of CONFIG_PNP_CARD_BUFFER_SIZE bytes. After a
- *         read with @ref PNP_CARD_OK its first @c len bytes hold the file,
- *         until the next read.
+ * @return The library's buffer of CONFIG_PNP_CARD_BUFFER_SIZE bytes. After
+ *         pnp_card_read() with @ref PNP_CARD_OK its first @c len bytes hold
+ *         the file, until the next pnp_card_read(): pnp_card_read_head()
+ *         leaves the buffer as it is.
  */
 const uint8_t *pnp_card_data(void);
+
+/**
+ * @brief Read the first bytes of a file on the FAT volume of a disk.
+ *
+ * Works as pnp_card_read() does: checks @p path in the same way, takes the
+ * card's token with the same wait of at most CONFIG_PNP_CARD_READ_WAIT_MS
+ * milliseconds, initialises @p disk, mounts its FAT volume at @p mount_point
+ * read-only and without formatting, and releases the disk and gives the token
+ * back before it returns. Nothing is written to the disk. It reads at most
+ * @p size bytes from the start of the file at @p path into @p buf, whatever
+ * the length of the file, and leaves the library's own buffer, which
+ * pnp_card_data() gives, as it was.
+ *
+ * The call blocks and may take seconds. The library owns @p disk for the whole
+ * call: nothing outside it may hold a reference to the disk meanwhile.
+ *
+ * A call from an interrupt or from the system work queue is refused before it
+ * takes the token: it reports @ref PNP_CARD_FAILED, @c err -EPERM, and the
+ * disk is not touched.
+ *
+ * The result in @p res:
+ * - @ref PNP_CARD_OK, @c err 0: @p buf holds the first @c len bytes of the
+ *   file: @p size bytes, or all of a shorter file; an empty file gives @c len
+ *   0. The bytes of @p buf past @c len are as they were.
+ * - @ref PNP_CARD_BUSY, @ref PNP_CARD_NO_CARD, @ref PNP_CARD_NO_VOLUME,
+ *   @ref PNP_CARD_NO_FILE: as for pnp_card_read(). @p buf is as it was.
+ * - @ref PNP_CARD_BAD_FILE: a read failed (@c err as the read gave it). @p buf
+ *   may hold part of the file.
+ * - @ref PNP_CARD_FAILED, @c err -EINVAL: a NULL @p buf, a @p size of 0, or a
+ *   path of another form than pnp_card_write() takes. The disk was not
+ *   touched.
+ *
+ * A NULL @p disk, @p mount_point, @p path or @p res breaks the contract. With
+ * the default run-time checks (CONFIG_RUNTIME_ERROR_CHECKS) the call then
+ * returns at once and changes nothing.
+ *
+ * @param disk Name of the disk in the disk access layer, such as "SD".
+ * @param mount_point Mount point of the FAT volume of @p disk, such as "/SD:".
+ * @param path Absolute path of the file, such as "/SD:/FILE.BIN".
+ * @param[out] buf Where the bytes go.
+ * @param size The most bytes to read: @p buf has room for at least as many.
+ * @param[out] res The result of the read.
+ */
+void pnp_card_read_head(const char *disk, const char *mount_point, const char *path, void *buf,
+			size_t size, struct pnp_card_result *res);
 
 /**
  * @brief Write a file on the FAT volume of a disk.

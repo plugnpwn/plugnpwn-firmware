@@ -236,7 +236,8 @@ static struct disk_info test_disk = {
  * FAT32 volume takes, of which only those written with data are kept in RAM. FAT32 needs more
  * than 65525 clusters, which with clusters of one sector and two FATs takes at least 66600
  * sectors. A sector never written, or last written with zeros, reads as zeros. It counts the
- * reads and writes that reach it, and keeps the most sectors that it held at once.
+ * reads and writes that reach it, and keeps the most sectors that it held at once. As the other
+ * disk does, it fails every write from a chosen sector on.
  */
 #define FAT32_SECTOR_COUNT 66700U
 #define FAT32_KEPT_MAX     64U
@@ -303,7 +304,7 @@ static int fat32_disk_write(struct disk_info *disk, const uint8_t *buf, uint32_t
 	ARG_UNUSED(disk);
 
 	disk_state.writes++;
-	if (!fat32_in_disk(sector, count)) {
+	if (!fat32_in_disk(sector, count) || ((sector + count) > disk_state.write_fail_from)) {
 		return -EIO;
 	}
 	for (uint32_t i = 0U; i < count; i++) {
@@ -450,14 +451,15 @@ static void test_unmount(void)
 }
 
 /*
- * Fills the volume with a file of the test, so that exactly gap bytes stay free, and clears the
- * counters.
+ * Fills the volume with a file of the test, of zeros, so that exactly gap bytes stay free, and
+ * clears the counters. Returns the length of that file.
  */
-static void fill_volume(size_t gap)
+static size_t fill_volume(size_t gap)
 {
 	static uint8_t chunk[4096];
 	struct fs_statvfs st;
 	struct fs_file_t file;
+	size_t len;
 	size_t left;
 	size_t n;
 
@@ -465,7 +467,8 @@ static void fill_volume(size_t gap)
 	zassert_ok(fs_statvfs(MOUNT_POINT, &st));
 	zassert_equal(gap % st.f_frsize, 0U, "clusters of %lu bytes", st.f_frsize);
 	zassert_true((st.f_bfree * st.f_frsize) > gap, "%lu clusters free", st.f_bfree);
-	left = (st.f_bfree * st.f_frsize) - gap;
+	len = (st.f_bfree * st.f_frsize) - gap;
+	left = len;
 
 	fs_file_t_init(&file);
 	zassert_ok(fs_open(&file, FILL_PATH, FS_O_CREATE | FS_O_WRITE));
@@ -481,6 +484,41 @@ static void fill_volume(size_t gap)
 	test_unmount();
 
 	reset_counts();
+
+	return len;
+}
+
+/* Checks with the test's own mount that the file of fill_volume() holds its len zeros still. */
+static void assert_fill_kept(size_t len)
+{
+	static uint8_t chunk[SECTOR_SIZE];
+	struct fs_dirent entry;
+	struct fs_file_t file;
+
+	test_mount();
+	zassert_ok(fs_stat(FILL_PATH, &entry));
+	zassert_equal(entry.size, len, "size %zu", entry.size);
+
+	fs_file_t_init(&file);
+	zassert_ok(fs_open(&file, FILL_PATH, FS_O_READ));
+	for (size_t done = 0U; done < len; done += sizeof(chunk)) {
+		zassert_equal(fs_read(&file, chunk, sizeof(chunk)), (ssize_t)sizeof(chunk));
+		zassert_true(sector_is_zero(chunk), "the file changed at byte %zu", done);
+	}
+	zassert_ok(fs_close(&file));
+	test_unmount();
+}
+
+/* The bytes that the volume has free, as the test's own mount counts them. */
+static size_t free_bytes(void)
+{
+	struct fs_statvfs st;
+
+	test_mount();
+	zassert_ok(fs_statvfs(MOUNT_POINT, &st));
+	test_unmount();
+
+	return st.f_bfree * st.f_frsize;
 }
 
 /* The first sector of the root directory of the FAT12 or FAT16 volume that fs_mkfs() made. */
@@ -742,7 +780,7 @@ static void measure_read(void *p1, void *p2, void *p3)
 	read_card(&measure_res[0]);
 }
 
-/* A new file, an append to it, and a replace that empties it first. */
+/* A new file, an append to it, and a replace that removes it first. */
 static void measure_writes(void *p1, void *p2, void *p3)
 {
 	ARG_UNUSED(p1);
@@ -1055,7 +1093,7 @@ ZTEST(card, test_replace_creates_file)
 	assert_file_holds(FILE_PATH, 0U, 1001U);
 }
 
-ZTEST(card, test_replace_empties_existing_file)
+ZTEST(card, test_replace_writes_existing_file_anew)
 {
 	struct pnp_card_result res;
 
@@ -1108,6 +1146,18 @@ ZTEST(card, test_empty_write_creates_or_keeps_file)
 	assert_result(&res, PNP_CARD_OK, 0, 0U);
 	assert_released(1U);
 	assert_file_holds(FILE_PATH, 4096U, 4096U);
+}
+
+ZTEST(card, test_empty_replace_leaves_file_of_no_byte)
+{
+	struct pnp_card_result res;
+
+	prepare(true, 4096U);
+	pnp_card_write(DISK_NAME, MOUNT_POINT, FILE_PATH, NULL, 0U, PNP_CARD_REPLACE, K_NO_WAIT,
+		       &res);
+
+	assert_written(&res, 0U);
+	assert_file_holds(FILE_PATH, 0U, 0U);
 }
 
 ZTEST(card, test_remove_deletes_file)
@@ -1219,15 +1269,47 @@ ZTEST(card, test_full_volume_is_full)
 	struct pnp_card_result res;
 
 	prepare(false, 0U);
-	fill_volume(FULL_GAP);
+	(void)fill_volume(FULL_GAP);
 
+	/* A replace keeps none of the data: the new file is removed, and its clusters freed. */
 	write_card(FILE_PATH, 2U * FULL_GAP, PNP_CARD_REPLACE, &res);
 
-	/* The bytes that fitted are in the file, closed and synced. */
+	assert_result(&res, PNP_CARD_FULL, -ENOSPC, 0U);
+	zassert_true(disk_state.syncs > 0U, "the disk was not synced");
+	assert_released(1U);
+	assert_stat(FILE_PATH, -ENOENT, FS_DIR_ENTRY_FILE);
+
+	/* An append keeps the bytes that fitted, closed and synced: all that the replace freed. */
+	reset_counts();
+	write_card(LOG_PATH, 2U * FULL_GAP, PNP_CARD_APPEND, &res);
+
 	assert_result(&res, PNP_CARD_FULL, -ENOSPC, FULL_GAP);
 	zassert_true(disk_state.syncs > 0U, "the disk was not synced");
 	assert_released(1U);
-	assert_file_holds(FILE_PATH, 0U, FULL_GAP);
+	assert_file_holds(LOG_PATH, 0U, FULL_GAP);
+}
+
+ZTEST(card, test_replace_at_full_volume_leaves_no_file)
+{
+	struct pnp_card_result res;
+	size_t fill;
+
+	prepare(true, 4096U);
+	write_card(LOG_PATH, 100U, PNP_CARD_APPEND, &res);
+	assert_result(&res, PNP_CARD_OK, 0, 100U);
+	fill = fill_volume(FULL_GAP);
+
+	/* The removal frees the file's 4096 bytes; the data need more than these and the gap. */
+	write_card(FILE_PATH, 2U * FULL_GAP, PNP_CARD_REPLACE, &res);
+
+	assert_result(&res, PNP_CARD_FULL, -ENOSPC, 0U);
+	assert_released(1U);
+	assert_stat(FILE_PATH, -ENOENT, FS_DIR_ENTRY_FILE);
+	zassert_equal(free_bytes(), FULL_GAP + 4096U, "the clusters were not freed");
+
+	/* Every other file is as it was. */
+	assert_file_holds(LOG_PATH, 0U, 100U);
+	assert_fill_kept(fill);
 }
 
 ZTEST(card, test_calls_on_disk_without_volume_are_no_volume)
@@ -1306,6 +1388,10 @@ ZTEST(card, test_close_error_is_failed)
 	zassert_mem_equal(&disk_image[first * SECTOR_SIZE], write_data, SECTOR_SIZE,
 			  "the write did not reach the disk");
 	assert_released(1U);
+
+	/* The close recorded no length, and the removal of the file failed as the close did. */
+	disk_state.write_fail_from = NO_FAILURE;
+	assert_file_holds(NEW_PATH, 0U, 0U);
 }
 
 ZTEST(card, test_uninit_status_during_write_releases_disk)
@@ -1365,23 +1451,28 @@ struct cut_case {
 	uint32_t outcomes;
 };
 
+/* What a cut leaves of a replace of a file: never part of the data. */
+#define REPLACE_OUTCOMES (BIT(CUT_OLD) | BIT(CUT_NO_FILE) | BIT(CUT_EMPTY) | BIT(CUT_NEW))
+
+/* An old directory entry over clusters that hold other bytes than the old file's. */
+#define OLD_ENTRY_OVER_DATA (BIT(CUT_OLD_OVER_NEW) | BIT(CUT_OLD_OVER_OTHER))
+
 /*
  * The file that the append finds ends inside a sector, which the append writes again. The file
  * of the last case lies within one cluster, behind a free cluster. After a mount, FAT12
  * looks for a free cluster from the start of the volume: the replace puts its data in that one,
- * and the FAT that frees the file's own cluster reaches the card before the entry. A write of
- * another file follows each of its cuts and takes the first free cluster.
+ * and the removal frees the file's own cluster. A write of another file follows each of its cuts
+ * and takes the first free cluster, which an entry left over a freed cluster would show.
  */
 static const struct cut_case cut_cases[] = {
-	{"a replace of a file", 4096U, 1001U, PNP_CARD_REPLACE, false,
-	 BIT(CUT_OLD) | BIT(CUT_OLD_OVER_NEW) | BIT(CUT_UNREADABLE) | BIT(CUT_NEW)},
+	{"a replace of a file", 4096U, 1001U, PNP_CARD_REPLACE, false, REPLACE_OUTCOMES},
 	{"an append to a file", 4000U, 1001U, PNP_CARD_APPEND, false, BIT(CUT_OLD) | BIT(CUT_NEW)},
 	{"a replace that creates the file", 0U, 1001U, PNP_CARD_REPLACE, false,
 	 BIT(CUT_NO_FILE) | BIT(CUT_EMPTY) | BIT(CUT_NEW)},
 	{"an append that creates the file", 0U, 1001U, PNP_CARD_APPEND, false,
 	 BIT(CUT_NO_FILE) | BIT(CUT_EMPTY) | BIT(CUT_NEW)},
 	{"a replace of a file within one cluster", 300U, 100U, PNP_CARD_REPLACE, true,
-	 BIT(CUT_OLD) | BIT(CUT_OLD_OVER_OTHER) | BIT(CUT_NEW)},
+	 REPLACE_OUTCOMES},
 };
 
 /*
@@ -1589,6 +1680,7 @@ ZTEST(card, test_power_cut_leaves_stated_outcome)
 
 	for (size_t i = 0U; i < ARRAY_SIZE(cut_cases); i++) {
 		const struct cut_case *c = &cut_cases[i];
+		uint32_t left = 0U;
 		uint32_t writes;
 
 		/* Uncut, the write leaves the new file: count the disk writes that it takes. */
@@ -1606,9 +1698,7 @@ ZTEST(card, test_power_cut_leaves_stated_outcome)
 				 cut_outcome_names[found]);
 			zassert_true((c->outcomes & BIT(found)) != 0U, "%s, cut after %u: %s",
 				     c->name, n, cut_outcome_names[found]);
-			if ((c->mode == PNP_CARD_REPLACE) && (c->old_len > 0U)) {
-				replaced |= BIT(found);
-			}
+			left |= BIT(found);
 
 			if (c->hole) {
 				write_other_file();
@@ -1621,14 +1711,121 @@ ZTEST(card, test_power_cut_leaves_stated_outcome)
 				taken |= BIT(found);
 			}
 		}
+
+		/* Each of the four outcomes of a replace of a file comes about at some cut. */
+		if ((c->mode == PNP_CARD_REPLACE) && (c->old_len > 0U)) {
+			zassert_equal(left & REPLACE_OUTCOMES, REPLACE_OUTCOMES, "%s: outcomes %#x",
+				      c->name, left);
+			replaced |= left;
+		}
 	}
 
-	/* The outcome that reads back whole, as neither the old file nor the new one. */
-	zassert_true((replaced & BIT(CUT_OLD_OVER_NEW)) != 0U,
-		     "no cut left the old entry over new data");
-	/* A file that read back as it was, over a cluster that the FAT had already freed. */
-	zassert_true((taken & BIT(CUT_OLD_OVER_OTHER)) != 0U,
-		     "no write of another file took the cluster of a cut file");
+	/* No cut left the old entry over new data or over another file's data. */
+	zassert_true((replaced & OLD_ENTRY_OVER_DATA) == 0U,
+		     "a cut left the old entry over other data");
+	/* Nor did a write of another file after a cut. */
+	zassert_true((taken & OLD_ENTRY_OVER_DATA) == 0U,
+		     "a write of another file left the old entry over other data");
+}
+
+/* A replace of the test file whose write fails at the data's second sector. */
+static const struct cut_case failed_replace = {
+	.name = "a replace whose write fails",
+	.old_len = 4096U,
+	.len = 4096U,
+	.mode = PNP_CARD_REPLACE,
+	.hole = false,
+	.outcomes = BIT(CUT_OLD) | BIT(CUT_NO_FILE) | BIT(CUT_EMPTY),
+};
+
+/* Prepares the test file, then makes the replace of failed_replace, every write after n lost. */
+static void failed_replace_write(uint32_t n, struct pnp_card_result *res)
+{
+	prepare(true, failed_replace.old_len);
+	disk_state.write_fail_from = data_first_sector() + 1U;
+	disk_state.cut_after = n;
+	write_card(FILE_PATH, failed_replace.len, failed_replace.mode, res);
+	disk_state.write_fail_from = NO_FAILURE;
+	disk_state.cut_after = NO_FAILURE;
+}
+
+ZTEST(card, test_replace_write_error_leaves_no_data)
+{
+	struct pnp_card_result res;
+	uint32_t writes;
+
+	/*
+	 * The removal, the new entry and the data's first sector reach the disk; the write of the
+	 * second sector fails. The replace then removes the new file.
+	 */
+	failed_replace_write(NO_FAILURE, &res);
+	writes = disk_state.writes;
+
+	assert_result(&res, PNP_CARD_FAILED, -EIO, 0U);
+	assert_released(1U);
+	assert_stat(FILE_PATH, -ENOENT, FS_DIR_ENTRY_FILE);
+
+	/*
+	 * Cut after each of those writes, the file is as it was, missing or of no byte, and never
+	 * holds part of the data: the close records no length after a failed write.
+	 */
+	for (uint32_t n = 0U; n <= writes; n++) {
+		enum cut_outcome found;
+
+		failed_replace_write(n, &res);
+		assert_result(&res, PNP_CARD_FAILED, -EIO, 0U);
+
+		found = classify_file(&failed_replace);
+		TC_PRINT("%s, cut after %u of %u writes: %s\n", failed_replace.name, n, writes,
+			 cut_outcome_names[found]);
+		zassert_true((failed_replace.outcomes & BIT(found)) != 0U, "cut after %u: %s", n,
+			     cut_outcome_names[found]);
+	}
+}
+
+/* A replace of the test file at a full volume: the data need more than the removal frees. */
+static const struct cut_case full_replace = {
+	.name = "a replace at a full volume",
+	.old_len = 4096U,
+	.len = 2U * FULL_GAP,
+	.mode = PNP_CARD_REPLACE,
+	.hole = false,
+	.outcomes = BIT(CUT_EMPTY),
+};
+
+/* Prepares the test file, fills the volume, then makes the replace of full_replace as above. */
+static void full_replace_write(uint32_t n, struct pnp_card_result *res)
+{
+	prepare(true, full_replace.old_len);
+	(void)fill_volume(FULL_GAP);
+	disk_state.cut_after = n;
+	write_card(FILE_PATH, full_replace.len, full_replace.mode, res);
+	disk_state.cut_after = NO_FAILURE;
+}
+
+ZTEST(card, test_power_cut_of_replace_at_full_volume_leaves_no_data)
+{
+	struct pnp_card_result res;
+	enum cut_outcome found;
+	uint32_t writes;
+
+	full_replace_write(NO_FAILURE, &res);
+	writes = disk_state.writes;
+	assert_result(&res, PNP_CARD_FULL, -ENOSPC, 0U);
+
+	/*
+	 * The removal of the new file, which then names no cluster, is the replace's last write.
+	 * Cut before it, the entry that the close wrote stays: it names no data only because the
+	 * file was emptied before the close.
+	 */
+	full_replace_write(writes - 1U, &res);
+	assert_result(&res, PNP_CARD_FULL, -ENOSPC, 0U);
+
+	found = classify_file(&full_replace);
+	TC_PRINT("%s, cut after %u of %u writes: %s\n", full_replace.name, writes - 1U, writes,
+		 cut_outcome_names[found]);
+	zassert_true((full_replace.outcomes & BIT(found)) != 0U, "cut after %u: %s", writes - 1U,
+		     cut_outcome_names[found]);
 }
 
 ZTEST(card, test_calls_keep_boot_sector_and_label)
@@ -2315,7 +2512,7 @@ ZTEST(card, test_head_read_from_interrupt_or_work_queue_is_refused)
  * The stack that each kind of call uses, in a preemptible thread as the library's callers are. On
  * mps2/an385 with this test's RAM disk, a read used 400 bytes, a head read 424 and a removal 424.
  * On a board the SD stack's frames come on top, below the disk layer: measure there before sizing
- * a thread that calls the library.
+ * a thread that calls the library. A write used 448 bytes on mps2/an385.
  */
 ZTEST(card, test_stack_use_is_measured)
 {
@@ -2381,6 +2578,32 @@ static uint8_t *fat32_free_count(void)
 	return &fat32_kept[at].data[FSI_FREE_COUNT];
 }
 
+/* Where the boot sector of FAT32 keeps the size of each FAT. */
+#define BPB_FAT_SZ32 36
+
+/* The FAT32 disk's copy of a sector that it keeps. The pointer holds until the next write. */
+static uint8_t *fat32_sector(uint32_t sector)
+{
+	const size_t at = fat32_find(sector);
+
+	zassert_true(at < fat32_kept_count, "sector %u is not kept", sector);
+
+	return fat32_kept[at].data;
+}
+
+/*
+ * The first sector of the data area of the FAT32 volume, past the reserved sectors and the FATs,
+ * whose counts the boot sector keeps where FAT12 does. The first cluster, of one sector, holds the
+ * root directory, and the first file that the volume gets takes the next.
+ */
+static uint32_t fat32_data_first_sector(void)
+{
+	const uint8_t *boot = fat32_sector(0U);
+
+	return sys_get_le16(&boot[BPB_RSVD_SEC_CNT]) +
+	       ((uint32_t)boot[BPB_NUM_FATS] * sys_get_le32(&boot[BPB_FAT_SZ32]));
+}
+
 ZTEST(card, test_fat32_file_is_read)
 {
 	struct pnp_card_result res;
@@ -2414,7 +2637,7 @@ ZTEST(card, test_fat32_replace_creates_file)
 	assert_file_holds(FILE_PATH, 0U, 1001U);
 }
 
-ZTEST(card, test_fat32_replace_empties_existing_file)
+ZTEST(card, test_fat32_replace_writes_existing_file_anew)
 {
 	struct pnp_card_result res;
 
@@ -2473,10 +2696,10 @@ ZTEST(card, test_fat32_stale_free_count_is_full)
 	sys_put_le32(0U, fat32_free_count());
 	write_card(NEW_PATH, 1001U, PNP_CARD_REPLACE, &res);
 
-	/* The file was created, but no cluster was found for its data. */
+	/* The file was created, but no cluster was found for its data: it was removed again. */
 	assert_result(&res, PNP_CARD_FULL, -ENOSPC, 0U);
 	assert_released(1U);
-	assert_file_holds(NEW_PATH, 0U, 0U);
+	assert_stat(NEW_PATH, -ENOENT, FS_DIR_ENTRY_FILE);
 
 	/* A host's check of the volume would write the true count back: then the write fits. */
 	sys_put_le32(count, fat32_free_count());
@@ -2488,4 +2711,113 @@ ZTEST(card, test_fat32_stale_free_count_is_full)
 
 	TC_PRINT("FAT32 disk: at most %zu of %u sectors kept so far\n", fat32_kept_peak,
 		 FAT32_KEPT_MAX);
+}
+
+ZTEST(card, test_fat32_replace_at_zero_free_count_leaves_no_file)
+{
+	struct pnp_card_result res;
+
+	prepare_fat32(true, 4096U);
+	write_card(LOG_PATH, 100U, PNP_CARD_APPEND, &res);
+	assert_result(&res, PNP_CARD_OK, 0, 100U);
+
+	/*
+	 * The count says that no cluster is free. The removal frees the file's 4096 bytes, which
+	 * count as free again, and the data need more than these.
+	 */
+	sys_put_le32(0U, fat32_free_count());
+	reset_counts();
+	write_card(FILE_PATH, 8192U, PNP_CARD_REPLACE, &res);
+
+	assert_result(&res, PNP_CARD_FULL, -ENOSPC, 0U);
+	assert_released(1U);
+	assert_stat(FILE_PATH, -ENOENT, FS_DIR_ENTRY_FILE);
+
+	/* The other file is as it was. */
+	assert_file_holds(LOG_PATH, 0U, 100U);
+}
+
+ZTEST(card, test_fat32_empty_replace_leaves_file_of_no_byte)
+{
+	struct pnp_card_result res;
+
+	prepare_fat32(true, 4096U);
+	pnp_card_write(DISK_NAME, MOUNT_POINT, FILE_PATH, NULL, 0U, PNP_CARD_REPLACE, K_NO_WAIT,
+		       &res);
+
+	assert_written(&res, 0U);
+	assert_file_holds(FILE_PATH, 0U, 0U);
+}
+
+ZTEST(card, test_fat32_replace_of_directory_or_read_only_file_is_refused)
+{
+	struct pnp_card_result res;
+	uint8_t *root;
+	size_t at = 0U;
+
+	prepare_fat32(true, 4096U);
+	test_mount();
+	zassert_ok(fs_mkdir(DIR_PATH));
+	test_unmount();
+
+	/* The root directory's first sector holds the entries of the file and of the directory. */
+	root = fat32_sector(fat32_data_first_sector());
+	while ((at < SECTOR_SIZE) && (memcmp(&root[at], FILE_ENTRY, DIR_NAME_SIZE) != 0)) {
+		at += DIR_ENTRY_SIZE;
+	}
+	zassert_true(at < SECTOR_SIZE, "no entry %s in the root directory", FILE_ENTRY);
+	root[at + DIR_ATTR] |= ATTR_READ_ONLY;
+	reset_counts();
+
+	write_card(FILE_PATH, 1001U, PNP_CARD_REPLACE, &res);
+	assert_result(&res, PNP_CARD_FAILED, -EACCES, 0U);
+
+	write_card(DIR_PATH, 100U, PNP_CARD_REPLACE, &res);
+	assert_result(&res, PNP_CARD_FAILED, -EACCES, 0U);
+
+	assert_disk_released(2U);
+	assert_file_holds(FILE_PATH, 4096U, 4096U);
+	assert_stat(DIR_PATH, 0, FS_DIR_ENTRY_DIR);
+}
+
+ZTEST(card, test_fat32_replace_write_error_leaves_no_file)
+{
+	struct pnp_card_result res;
+
+	prepare_fat32(true, 4096U);
+	/*
+	 * Every write past the root directory's sector fails: the removal and the new entry reach
+	 * the disk, the data do not. The replace then removes the new file.
+	 */
+	disk_state.write_fail_from = fat32_data_first_sector() + 1U;
+	write_card(FILE_PATH, 4096U, PNP_CARD_REPLACE, &res);
+	disk_state.write_fail_from = NO_FAILURE;
+
+	assert_result(&res, PNP_CARD_FAILED, -EIO, 0U);
+	assert_released(1U);
+	assert_stat(FILE_PATH, -ENOENT, FS_DIR_ENTRY_FILE);
+}
+
+ZTEST(card, test_fat32_replace_close_error_leaves_file_of_no_byte)
+{
+	struct pnp_card_result res;
+	uint32_t first;
+
+	prepare_fat32(false, 0U);
+	/*
+	 * The new file takes the cluster after the root directory's, and every write after its
+	 * first sector fails. As on the other disk, the write succeeds and the close fails.
+	 */
+	first = fat32_data_first_sector() + 1U;
+	disk_state.write_fail_from = first + 1U;
+	write_card(NEW_PATH, 1001U, PNP_CARD_REPLACE, &res);
+	disk_state.write_fail_from = NO_FAILURE;
+
+	assert_result(&res, PNP_CARD_FAILED, -EIO, 0U);
+	zassert_mem_equal(fat32_sector(first), write_data, SECTOR_SIZE,
+			  "the write did not reach the disk");
+	assert_released(1U);
+
+	/* The close recorded no length, and the removal of the file failed as the close did. */
+	assert_file_holds(NEW_PATH, 0U, 0U);
 }

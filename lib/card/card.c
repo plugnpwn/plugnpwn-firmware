@@ -203,25 +203,71 @@ static void read_file(const char *path, uint8_t *buf, size_t size, bool whole,
 	}
 }
 
-/* Writes the data at the end of the file, which a replace empties as it opens it. */
+/*
+ * Removes the file at path, which a replace then creates anew. Emptied in place, the file would
+ * give its clusters away while its entry on the card still named them, and a restart could leave
+ * that entry over the new data or over another file's. A removal takes the entry off the card
+ * before it frees the clusters. A directory at path is left to the open, which refuses it.
+ */
+static int remove_replaced(const char *path)
+{
+	struct fs_dirent entry;
+	int err;
+
+	/* fs_stat() reports a missing entry without the error log of fs_unlink(). */
+	err = fs_stat(path, &entry);
+	if (err == -ENOENT) {
+		/* Nothing to remove. A missing directory of the path fails at the open. */
+		return 0;
+	}
+	if ((err == 0) && (entry.type == FS_DIR_ENTRY_FILE)) {
+		err = fs_unlink(path);
+	}
+
+	return err;
+}
+
+/*
+ * Writes the data at the end of the file in one write. A replace removes the file first and
+ * creates it anew; when the data cannot be written whole, it removes the new file again, so that
+ * no part of them stays at the path.
+ */
 static void write_file(const char *path, const void *data, size_t len,
 		       enum pnp_card_write_mode mode, struct pnp_card_result *res)
 {
 	const fs_mode_t flags =
-		FS_O_CREATE | FS_O_WRITE | ((mode == PNP_CARD_APPEND) ? FS_O_APPEND : FS_O_TRUNC);
+		FS_O_CREATE | FS_O_WRITE | ((mode == PNP_CARD_APPEND) ? FS_O_APPEND : 0);
+	const bool replace = (mode == PNP_CARD_REPLACE);
 	struct fs_file_t file;
-	ssize_t rc;
-	int err;
+	ssize_t rc = 0;
+	int err = 0;
 
-	fs_file_t_init(&file);
-	err = fs_open(&file, path, flags);
+	if (replace) {
+		err = remove_replaced(path);
+	}
+	if (err == 0) {
+		fs_file_t_init(&file);
+		err = fs_open(&file, path, flags);
+	}
 	if (err != 0) {
 		res->status = PNP_CARD_FAILED;
 		res->err = err;
 		return;
 	}
 
-	rc = fs_write(&file, data, len);
+	/*
+	 * A replace puts the new file's entry on the card at once, with no cluster and no length.
+	 * The sync also clears the file system's mark that the file changed, which only a write
+	 * that succeeds or stops short sets again. The close records the cluster and the length
+	 * only with the mark set: after a failed write the entry keeps no byte of the data.
+	 */
+	if (replace) {
+		rc = fs_sync(&file);
+	}
+	if (rc == 0) {
+		rc = fs_write(&file, data, len);
+	}
+
 	if (rc < 0) {
 		res->status = PNP_CARD_FAILED;
 		res->err = (int)rc;
@@ -229,11 +275,23 @@ static void write_file(const char *path, const void *data, size_t len,
 		/* At a full volume FatFs stops and reports the bytes written, not an error. */
 		res->status = PNP_CARD_FULL;
 		res->err = -ENOSPC;
-		res->len = (size_t)rc;
+		res->len = replace ? 0U : (size_t)rc;
 	} else {
 		res->status = PNP_CARD_OK;
 		res->err = 0;
 		res->len = len;
+	}
+
+	if (replace && (res->status == PNP_CARD_FULL)) {
+		/*
+		 * Emptied before the close, the file has no length for the close to record. The
+		 * file system sets its cluster and length to none even when freeing the clusters
+		 * fails, which then only loses space.
+		 */
+		err = fs_truncate(&file, 0);
+		if (err != 0) {
+			LOG_WRN("emptying failed (%d)", err);
+		}
 	}
 
 	/*
@@ -246,6 +304,17 @@ static void write_file(const char *path, const void *data, size_t len,
 		res->status = PNP_CARD_FAILED;
 		res->err = err;
 		res->len = 0U;
+	}
+
+	/*
+	 * At best no file stays. Where the card refuses the removal, the path keeps a file of no
+	 * byte or, after a failed close, possibly the whole file.
+	 */
+	if (replace && (res->status != PNP_CARD_OK)) {
+		err = fs_unlink(path);
+		if (err != 0) {
+			LOG_WRN("removal of the unfinished file failed (%d)", err);
+		}
 	}
 }
 

@@ -20,12 +20,12 @@ config PNP_CARD
 	  boot sector. Names are 8.3: at most eight characters, a dot and
 	  three more. No write or removal is safe against a power loss: one
 	  that a loss stops can leave a new file missing or empty, a file it
-	  appends to as it was, and a file it replaces as it was, unreadable,
-	  or as its old entry over new data, which reads back whole with the
-	  old length. A file within one cluster can also read back as it was
-	  while its cluster is marked free, so that a later write can change
-	  it. The data of a write that returns OK or FULL are on the
-	  card. On FAT32 the volume's stored count of free clusters is
+	  appends to as it was, and a file it replaces as it was, missing or
+	  empty, but never with part of the new data. A replace that cannot
+	  write its data whole removes the new file again and never leaves
+	  part of the data. The data of a write that returns OK are on the
+	  card, and so are the bytes of the data that an append kept with
+	  FULL. On FAT32 the volume's stored count of free clusters is
 	  trusted: while it is stale at zero, a write that needs a new cluster
 	  reports FULL although the volume has space. A removal leaves the
 	  long name that a host gave a file in the directory. Files get a

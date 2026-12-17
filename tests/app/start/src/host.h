@@ -13,7 +13,9 @@
  * wraps stop the host, take its transfer back, wait for it and only then call
  * the real function. The host starts again when the device connects again.
  * The test also wraps pnp_usb_keyboard_send(), to record when the flow submits
- * each report.
+ * each report and to refuse a submit with an error, and
+ * pnp_usb_device_set_listener(), to withhold a message of the device stack
+ * from the flow and to hand the flow one that the stack does not send here.
  */
 
 #ifndef TEST_APP_START_HOST_H_
@@ -25,6 +27,7 @@
 
 #include <zephyr/kernel.h>
 #include <zephyr/usb/usb_ch9.h>
+#include <zephyr/usb/usbd_msg.h>
 
 /* The address that the host gives the device. */
 #define HOST_ADDRESS 4U
@@ -100,6 +103,9 @@ void host_check_strings(const struct usb_device_descriptor *desc, const char *ma
 /* Reads the configuration and sets it: the keyboard joins it. */
 void host_configure(void);
 
+/* The uptime at which the keyboard joined the first configuration that the host set, or -1. */
+int64_t host_first_join_ms(void);
+
 /*
  * The interfaces of the configuration that host_configure() read: copies up to
  * @p max of their classes, and returns their number.
@@ -117,6 +123,29 @@ void host_send_leds(uint8_t leds);
  * keyboard accepted, at or after @p from_ms; -1 when it submitted none.
  */
 int64_t host_first_submit_ms(int64_t from_ms);
+
+/* The flow's submits that the keyboard accepted so far. */
+size_t host_submit_count(void);
+
+/*
+ * The flow's next @p count submits, counted from this call, return the
+ * errors of @p errs in turn instead of reaching the keyboard; a 0 lets that
+ * submit through.
+ */
+void host_refuse_submits(const int *errs, size_t count);
+
+/* The next message of @p type that the device stack sends does not reach the flow. */
+void host_withhold_message(enum usbd_msg_type type);
+
+/* The messages withheld from the flow so far. */
+uint32_t host_withheld(void);
+
+/*
+ * Hands the flow's listener an error of the controller, which no case of the
+ * suite causes on the virtual controller, and returns once the listener has
+ * run.
+ */
+void host_udc_error(void);
 
 /* Forgets the reports received so far. */
 void host_clear_reports(void);

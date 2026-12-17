@@ -53,11 +53,12 @@ device's button with it, as the key `INPUT_KEY_0`. The driver builds; it has not
 device.
 
 A library under `lib/card/` reads one file whole from the FAT volume of the microSD card,
-writes a file whole or adds to its end, and removes a file. A read mounts the volume
-read-only; a write or a removal mounts it without formatting, and the library never formats
-the card or sets its label. The card has one owner at a time: each call holds it for its
-duration, and an owner outside the library can hold it too. It has run only in emulation,
-in QEMU against a disk in RAM. It builds for the device's board but has not run there.
+or the first bytes of a file into a buffer of the caller, writes a file whole or adds to its
+end, and removes a file. A read mounts the volume read-only; a write or a removal mounts it
+without formatting, and the library never formats the card or sets its label. The card has
+one owner at a time: each call holds it for its duration, and an owner outside the library
+can hold it too. It has run only in emulation, in QEMU against a disk in RAM. It builds for
+the device's board but has not run there.
 
 A library under `lib/drive/` registers a disk that stands in front of the card's disk, for a
 logical unit of Zephyr's USB mass-storage class to name, such as the drive function of

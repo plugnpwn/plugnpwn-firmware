@@ -10,8 +10,9 @@ config PNP_CARD
 	depends on !FS_FATFS_EXFAT
 	help
 	  Reads one file whole from the FAT12, FAT16 or FAT32 volume of a
-	  disk, such as the SD card, into a buffer of the library, writes a
-	  file whole or adds to its end, and removes a file. It writes files
+	  disk, such as the SD card, into a buffer of the library, or the
+	  first bytes of a file into a buffer of the caller, writes a file
+	  whole or adds to its end, and removes a file. It writes files
 	  only: it never formats the disk and never sets the volume's label.
 	  It cannot be enabled while a mount may format a disk without a file
 	  system (FS_FATFS_MOUNT_MKFS), nor with exFAT support
@@ -19,12 +20,12 @@ config PNP_CARD
 	  boot sector. Names are 8.3: at most eight characters, a dot and
 	  three more. No write or removal is safe against a power loss: one
 	  that a loss stops can leave a new file missing or empty, a file it
-	  appends to as it was, and a file it replaces as it was, unreadable,
-	  or as its old entry over new data, which reads back whole with the
-	  old length. A file within one cluster can also read back as it was
-	  while its cluster is marked free, so that a later write can change
-	  it. The data of a write that returns OK or FULL are on the
-	  card. On FAT32 the volume's stored count of free clusters is
+	  appends to as it was, and a file it replaces as it was, missing or
+	  empty, but never with part of the new data. A replace that cannot
+	  write its data whole removes the new file again and never leaves
+	  part of the data. The data of a write that returns OK are on the
+	  card, and so are the bytes of the data that an append kept with
+	  FULL. On FAT32 the volume's stored count of free clusters is
 	  trusted: while it is stale at zero, a write that needs a new cluster
 	  reports FULL although the volume has space. A removal leaves the
 	  long name that a host gave a file in the directory. Files get a
@@ -43,17 +44,17 @@ config PNP_CARD_BUFFER_SIZE
 	default 131070
 	range 2 131070
 	help
-	  The longest file that a read takes. A longer file is refused before
-	  any of it is read.
+	  The longest file that pnp_card_read() takes. A longer file is
+	  refused before any of it is read.
 
 config PNP_CARD_READ_WAIT_MS
 	int "Longest wait of a read for the card [ms]"
 	default 0
 	range 0 60000
 	help
-	  How long pnp_card_read() waits while another owner holds the card. A
-	  read that does not get the card in that time reports it busy. With 0
-	  such a read returns at once.
+	  How long pnp_card_read() and pnp_card_read_head() wait while another
+	  owner holds the card. A read that does not get the card in that time
+	  reports it busy. With 0 such a read returns at once.
 
 module = PNP_CARD
 module-str = card

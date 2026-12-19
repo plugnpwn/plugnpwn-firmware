@@ -25,9 +25,12 @@
 #include <zephyr/usb/usbd_msg.h>
 #include <zephyr/ztest.h>
 
+#include <plugnpwn/drive.h>
+#include <plugnpwn/usb_device.h>
 #include <plugnpwn/usb_early.h>
 #include <plugnpwn/usb_keyboard.h>
 
+#include "bot.h"
 #include "host.h"
 
 /* Every wait polls once per millisecond and sleeps in between. */
@@ -44,6 +47,7 @@
 /* bmRequestType: direction, type and recipient. */
 #define REQTYPE_DEVICE_IN       0x80U
 #define REQTYPE_DEVICE_OUT      0x00U
+#define REQTYPE_ENDPOINT_OUT    0x02U
 #define REQTYPE_CLASS_IFACE_OUT 0x21U
 
 /* The keyboard's interface, the only one of its configuration, as wIndex. */
@@ -69,6 +73,18 @@
 /* No message is withheld from the flow. */
 #define WITHHOLD_NONE (-1)
 
+/* The flow's looks that the record keeps, the latest ones: more than any window of a case. */
+#define LOOK_MAX 256U
+
+/* The flow's calls of each kind that the record keeps: more than any case makes. */
+#define CALL_MAX 8U
+
+/* The block that the host reads again and again. */
+#define READ_BLOCK_SIZE 512U
+
+BUILD_ASSERT(HOST_XFER_MAX <= (CONFIG_UHC_BUF_POOL_SIZE / 2U),
+	     "the host's transfers do not fit in its buffer pool");
+
 static const struct device *const uhc = DEVICE_DT_GET(DT_NODELABEL(zephyr_uhc0));
 static const struct device *const udc = DEVICE_DT_GET(DT_NODELABEL(zephyr_udc0));
 
@@ -77,8 +93,11 @@ static struct usb_device test_udev = {
 	.dev_desc = {.bMaxPacketSize0 = CONTROL_MPS},
 };
 
-/* The configuration descriptor as the device sent it: the host's view of the endpoints. */
-static uint8_t config_desc[64];
+/*
+ * The configuration descriptor as the device sent it: the host's view of the
+ * endpoints. The set of both functions takes 64 bytes.
+ */
+static uint8_t config_desc[128];
 static size_t config_len;
 
 static K_SEM_DEFINE(host_connected, 0, 1);
@@ -120,8 +139,10 @@ static int refusals[REFUSAL_MAX];
 static size_t refusal_count;
 static size_t refusal_next;
 
-/* The keyboard joined the first configuration that the host set at this uptime, or -1. */
-static int64_t first_join_ms = -1;
+/* The first configuration that the host set, as host_first_config_ms() tells it, or -1. */
+static int64_t first_config_ms = -1;
+/* The host sent its latest SET_CONFIGURATION at this uptime. */
+static int64_t config_ms = -1;
 
 /* The flow's listener of the device stack's messages, and what the test withholds from it. */
 static void (*flow_listener)(const struct usbd_msg *msg);
@@ -129,6 +150,19 @@ static atomic_t withhold = ATOMIC_INIT(WITHHOLD_NONE);
 static atomic_t withheld;
 
 static struct host_disconnects disconnects;
+
+/* The flow's thread: the wraps record its looks and calls, and no other thread's. */
+static k_tid_t flow_tid;
+
+/* The flow's looks and calls, under the lock: the flow's thread writes them. */
+static struct k_spinlock record_lock;
+static int64_t looks[LOOK_MAX];
+static size_t look_count;
+static struct host_call calls[HOST_CALL_KINDS][CALL_MAX];
+static size_t call_counts[HOST_CALL_KINDS];
+
+/* The error with which the wrap fails the flow's next presentation, or 0. */
+static atomic_t present_failure;
 
 /* Runs on the system work queue: it only records and gives. */
 static int host_event(const struct device *dev, const struct uhc_event *const event)
@@ -163,6 +197,11 @@ void host_init(void)
 {
 	zassert_ok(uhc_init(uhc, host_event, NULL));
 	zassert_ok(uhc_enable(uhc));
+}
+
+void host_flow_thread(k_tid_t thread)
+{
+	flow_tid = thread;
 }
 
 int host_wait_connect(k_timeout_t timeout)
@@ -325,14 +364,14 @@ void host_suspend(void)
 	zassert_equal(atomic_get(&req_queued), 0, "a transfer is queued");
 	zassert_ok(uhc_bus_suspend(uhc));
 	host_suspended = true;
-	zassert_true(WAIT_MS(pnp_usb_keyboard_suspended(), 1000), "the device did not suspend");
+	zassert_true(WAIT_MS(pnp_usb_device_suspended(), 1000), "the device did not suspend");
 }
 
 void host_resume(void)
 {
 	zassert_ok(uhc_bus_resume(uhc));
 	host_suspended = false;
-	zassert_true(WAIT_MS(!pnp_usb_keyboard_suspended(), 1000), "the device did not resume");
+	zassert_true(WAIT_MS(!pnp_usb_device_suspended(), 1000), "the device did not resume");
 }
 
 static void setup_make(uint8_t setup[8], const uint8_t type, const uint8_t request,
@@ -499,9 +538,25 @@ void host_check_strings(const struct usb_device_descriptor *desc, const char *ma
 	host_check_string(desc->iSerialNumber, serial);
 }
 
+/* The configuration that host_configure() read has an interface of @p class. */
+static bool config_has_class(const uint8_t class)
+{
+	uint8_t classes[4];
+	const size_t n = host_interface_classes(classes, ARRAY_SIZE(classes));
+
+	for (size_t i = 0U; i < MIN(n, ARRAY_SIZE(classes)); i++) {
+		if (classes[i] == class) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
 void host_configure(void)
 {
 	uint8_t setup[8];
+	int64_t sent;
 	size_t len;
 
 	zassert_ok(host_get_descriptor(USB_DESC_CONFIGURATION, 0U, 0U, config_desc,
@@ -525,16 +580,29 @@ void host_configure(void)
 	}
 
 	setup_make(setup, REQTYPE_DEVICE_OUT, USB_SREQ_SET_CONFIGURATION, 1U, 0U, 0U);
+	sent = k_uptime_get();
 	zassert_ok(host_control(setup, NULL, 0U, NULL), "Set Configuration failed");
+	config_ms = sent;
 
-	if (first_join_ms < 0) {
-		zassert_true(pnp_usb_keyboard_ready(&first_join_ms), "the keyboard did not join");
+	if (first_config_ms < 0) {
+		if (config_has_class(USB_BCC_HID)) {
+			zassert_true(pnp_usb_keyboard_ready(&first_config_ms),
+				     "the keyboard did not join");
+		} else {
+			/* No device is configured before the host asks. */
+			first_config_ms = sent;
+		}
 	}
 }
 
-int64_t host_first_join_ms(void)
+int64_t host_first_config_ms(void)
 {
-	return first_join_ms;
+	return first_config_ms;
+}
+
+int64_t host_config_ms(void)
+{
+	return config_ms;
 }
 
 size_t host_interface_classes(uint8_t *classes, size_t max)
@@ -641,6 +709,314 @@ void host_disconnects(struct host_disconnects *out)
 	k_mutex_lock(&host_mutex, K_FOREVER);
 	*out = disconnects;
 	k_mutex_unlock(&host_mutex);
+}
+
+/* Queues the transfer in req and waits for it: -ECANCELED once a wrap has stopped the host. */
+static int pipe_run(void)
+{
+	int err = host_submit();
+
+	if (err == 0) {
+		err = host_wait(K_SECONDS(1));
+		zassert_not_equal(err, -EAGAIN, "the bulk transfer did not come back");
+	}
+
+	return err;
+}
+
+/* One bulk OUT transfer. */
+static int pipe_out(const uint8_t ep, const uint8_t *const data, const size_t len)
+{
+	int err;
+
+	host_alloc(ep, len);
+	net_buf_add_mem(req.buf, data, len);
+	err = pipe_run();
+	host_free();
+
+	return err;
+}
+
+/* One bulk IN transfer, which a short packet ends. */
+static int pipe_in(const uint8_t ep, uint8_t *const data, const size_t size, size_t *const len)
+{
+	int err;
+
+	host_alloc(ep, size);
+	err = pipe_run();
+	*len = 0U;
+	if (err == 0) {
+		*len = req.buf->len;
+		memcpy(data, req.buf->data, req.buf->len);
+	}
+
+	host_free();
+
+	return err;
+}
+
+static int pipe_clear_halt(const uint8_t ep)
+{
+	uint8_t setup[8];
+
+	setup_make(setup, REQTYPE_ENDPOINT_OUT, USB_SREQ_CLEAR_FEATURE, USB_SFS_ENDPOINT_HALT, ep,
+		   0U);
+
+	return host_control(setup, NULL, 0U, NULL);
+}
+
+static const struct bot_pipes host_pipes = {
+	.out = pipe_out,
+	.in = pipe_in,
+	.clear_halt = pipe_clear_halt,
+};
+
+void host_drive_lun(struct bot_lun *lun)
+{
+	bool drive = false;
+	uint8_t in = 0U;
+	uint8_t out = 0U;
+
+	/* host_configure() has checked the length of every descriptor. */
+	for (size_t off = 0U; (off + 2U) <= config_len; off += config_desc[off]) {
+		const struct usb_if_descriptor *const ifd = (const void *)&config_desc[off];
+		const struct usb_ep_descriptor *const ep = (const void *)&config_desc[off];
+
+		if ((config_desc[off + 1U] == USB_DESC_INTERFACE) &&
+		    ((off + sizeof(*ifd)) <= config_len)) {
+			drive = ifd->bInterfaceClass == USB_BCC_MASS_STORAGE;
+		} else if (drive && (config_desc[off + 1U] == USB_DESC_ENDPOINT) &&
+			   ((off + sizeof(*ep)) <= config_len)) {
+			if (USB_EP_DIR_IS_IN(ep->bEndpointAddress)) {
+				in = ep->bEndpointAddress;
+			} else {
+				out = ep->bEndpointAddress;
+			}
+		}
+	}
+
+	zassert_true((in != 0U) && (out != 0U), "no mass storage interface with two endpoints");
+	*lun = (struct bot_lun){
+		.pipes = &host_pipes,
+		.xfer_max = HOST_XFER_MAX,
+		.ep_in = in,
+		.ep_out = out,
+		.lun = 0U,
+	};
+}
+
+uint32_t host_drive_read_on(struct bot_lun *lun)
+{
+	static uint8_t block[READ_BLOCK_SIZE];
+	struct bot_result res;
+	uint8_t cb[BOT_CB_MAX];
+	const size_t cb_len = bot_cb_read(cb, 0U, 1U);
+	uint32_t passed = 0U;
+
+	while ((bot_command(lun, cb, cb_len, BOT_DIR_IN, block, sizeof(block), &res) == 0) &&
+	       (res.status == BOT_STATUS_PASSED)) {
+		passed++;
+	}
+
+	return passed;
+}
+
+/* The flow's thread is the caller. */
+static bool flow_calls(void)
+{
+	return (flow_tid != NULL) && (k_current_get() == flow_tid);
+}
+
+static void call_begin(struct host_call *call)
+{
+	call->called_ms = k_uptime_get();
+	call->functions = pnp_usb_device_functions();
+	call->lent = pnp_drive_is_lent();
+}
+
+static void call_end(enum host_call_kind kind, struct host_call *call, int ret)
+{
+	k_spinlock_key_t key;
+
+	call->returned_ms = k_uptime_get();
+	call->ret = ret;
+
+	key = k_spin_lock(&record_lock);
+	if (call_counts[kind] < CALL_MAX) {
+		calls[kind][call_counts[kind]] = *call;
+	}
+
+	call_counts[kind]++;
+	k_spin_unlock(&record_lock, key);
+}
+
+size_t host_calls(enum host_call_kind kind, struct host_call *out, size_t max)
+{
+	k_spinlock_key_t key;
+	size_t count;
+
+	key = k_spin_lock(&record_lock);
+	count = call_counts[kind];
+	for (size_t i = 0U; i < MIN(MIN(count, (size_t)CALL_MAX), max); i++) {
+		out[i] = calls[kind][i];
+	}
+
+	k_spin_unlock(&record_lock, key);
+
+	return count;
+}
+
+size_t host_looks(int64_t from_ms, int64_t to_ms, int64_t *gap_max)
+{
+	k_spinlock_key_t key;
+	int64_t last = from_ms;
+	size_t first;
+	size_t n = 0U;
+	bool whole;
+
+	*gap_max = 0;
+
+	key = k_spin_lock(&record_lock);
+	first = (look_count > LOOK_MAX) ? (look_count - LOOK_MAX) : 0U;
+	/* The record reaches back to the window, or holds every look. */
+	whole = (first == 0U) || (looks[first % LOOK_MAX] <= from_ms);
+	for (size_t i = first; i < look_count; i++) {
+		const int64_t at = looks[i % LOOK_MAX];
+
+		if ((at < from_ms) || (at > to_ms)) {
+			continue;
+		}
+
+		*gap_max = MAX(*gap_max, at - last);
+		last = at;
+		n++;
+	}
+
+	*gap_max = MAX(*gap_max, to_ms - last);
+	k_spin_unlock(&record_lock, key);
+
+	zassert_true(whole, "the record of the looks does not reach back to %lld ms", from_ms);
+
+	return n;
+}
+
+bool __real_pnp_usb_keyboard_suspended(void);
+
+/* Every look of the flow calls this once, in every set: the record holds the time of each. */
+bool __wrap_pnp_usb_keyboard_suspended(void)
+{
+	k_spinlock_key_t key;
+
+	if (flow_calls()) {
+		key = k_spin_lock(&record_lock);
+		looks[look_count % LOOK_MAX] = k_uptime_get();
+		look_count++;
+		k_spin_unlock(&record_lock, key);
+	}
+
+	return __real_pnp_usb_keyboard_suspended();
+}
+
+int __real_pnp_drive_lend(k_timeout_t take);
+
+int __wrap_pnp_drive_lend(k_timeout_t take)
+{
+	struct host_call call;
+	int ret;
+
+	if (!flow_calls()) {
+		return __real_pnp_drive_lend(take);
+	}
+
+	call_begin(&call);
+	ret = __real_pnp_drive_lend(take);
+	call_end(HOST_CALL_LEND, &call, ret);
+
+	return ret;
+}
+
+int __real_pnp_drive_withdraw(void);
+
+int __wrap_pnp_drive_withdraw(void)
+{
+	struct host_call call;
+	int ret;
+
+	if (!flow_calls()) {
+		return __real_pnp_drive_withdraw();
+	}
+
+	call_begin(&call);
+	ret = __real_pnp_drive_withdraw();
+	call_end(HOST_CALL_WITHDRAW, &call, ret);
+
+	return ret;
+}
+
+int __real_pnp_drive_wait_quiet(k_timeout_t quiet, k_timeout_t limit);
+
+int __wrap_pnp_drive_wait_quiet(k_timeout_t quiet, k_timeout_t limit)
+{
+	struct host_call call;
+	int ret;
+
+	if (!flow_calls()) {
+		return __real_pnp_drive_wait_quiet(quiet, limit);
+	}
+
+	call_begin(&call);
+	ret = __real_pnp_drive_wait_quiet(quiet, limit);
+	call_end(HOST_CALL_QUIET, &call, ret);
+
+	return ret;
+}
+
+int __real_pnp_usb_device_remove(void);
+
+int __wrap_pnp_usb_device_remove(void)
+{
+	struct host_call call;
+	int ret;
+
+	if (!flow_calls()) {
+		return __real_pnp_usb_device_remove();
+	}
+
+	call_begin(&call);
+	ret = __real_pnp_usb_device_remove();
+	call_end(HOST_CALL_REMOVE, &call, ret);
+
+	return ret;
+}
+
+int __real_pnp_usb_device_present(uint32_t functions, const struct pnp_usb_identity *id,
+				  const struct pnp_usb_drive_texts *texts);
+
+/* A presentation that the test fails returns its error before the device library sees it. */
+int __wrap_pnp_usb_device_present(uint32_t functions, const struct pnp_usb_identity *id,
+				  const struct pnp_usb_drive_texts *texts)
+{
+	struct host_call call;
+	int ret;
+
+	if (!flow_calls()) {
+		return __real_pnp_usb_device_present(functions, id, texts);
+	}
+
+	call_begin(&call);
+	ret = (int)atomic_set(&present_failure, 0);
+	if (ret == 0) {
+		ret = __real_pnp_usb_device_present(functions, id, texts);
+	}
+
+	call_end(HOST_CALL_PRESENT, &call, ret);
+
+	return ret;
+}
+
+void host_fail_present(int err)
+{
+	(void)atomic_set(&present_failure, (atomic_val_t)err);
 }
 
 /* Called by both wraps: stops the host and takes its transfer back. */
@@ -828,7 +1204,12 @@ void host_down(void)
 	zassert_true(host_cancel(true), "the poll did not come back");
 	host_free();
 	k_sem_reset(&host_removed);
-	zassert_ok(pnp_usb_keyboard_remove());
+	if (pnp_drive_is_lent()) {
+		/* The device library removes no set whose drive holds the card. */
+		zassert_ok(pnp_drive_withdraw());
+	}
+
+	zassert_ok(pnp_usb_device_remove());
 	zassert_ok(host_wait_removed(K_SECONDS(1)), "the host did not see the device go");
 }
 
@@ -845,8 +1226,12 @@ void host_cleanup(void)
 	(void)host_cancel(true);
 	host_free();
 
+	if (pnp_drive_is_lent()) {
+		(void)pnp_drive_withdraw();
+	}
+
 	/* -EALREADY when nothing is presented. */
-	if (pnp_usb_keyboard_remove() == 0) {
+	if (pnp_usb_device_remove() == 0) {
 		(void)host_wait_removed(K_SECONDS(1));
 	}
 

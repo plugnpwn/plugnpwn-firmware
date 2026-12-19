@@ -547,6 +547,8 @@ static void flow_start(void)
 {
 	flow_start_ms = k_uptime_get();
 	flow_started = true;
+	/* The wraps record the looks and calls of the flow's thread from its first step. */
+	host_flow_thread(&flow_thread);
 	(void)k_thread_create(&flow_thread, flow_stack, K_THREAD_STACK_SIZEOF(flow_stack),
 			      flow_entry, NULL, NULL, NULL, FLOW_PRIO, 0, K_NO_WAIT);
 	(void)k_thread_name_set(&flow_thread, "flow");
@@ -779,7 +781,7 @@ static void check_identity_default(void)
 static void check_typed(const uint8_t (*expected)[REPORT_SIZE], size_t count)
 {
 	const struct host_report *reports;
-	const int64_t first = host_first_join_ms();
+	const int64_t first = host_first_config_ms();
 	int64_t submitted;
 	int64_t since;
 
@@ -789,7 +791,8 @@ static void check_typed(const uint8_t (*expected)[REPORT_SIZE], size_t count)
 	zassert_equal(host_reports(&reports), count);
 
 	submitted = host_first_submit_ms(since);
-	TC_PRINT("keyboard configured first at %lld ms, latest at %lld ms\n", first, since);
+	TC_PRINT("first configuration at %lld ms, the keyboard's latest at %lld ms\n", first,
+		 since);
 	TC_PRINT("first report since then submitted at %lld ms, received at %lld ms\n", submitted,
 		 reports[0].ms);
 	zassert_true(submitted >= 0, "no report submitted since the configuration");
@@ -827,7 +830,7 @@ static void check_prompt(int64_t joined_ms)
 static int64_t check_end(enum pnp_status_led_colour colour, uint32_t early, uint32_t disables)
 {
 	const int64_t end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, 5000);
-	const int64_t first = host_first_join_ms();
+	const int64_t first = host_first_config_ms();
 
 	/* No step, and no return of a statement, within the hold-off. */
 	zassert_true(pnp_usb_keyboard_ready(NULL), "the keyboard is not configured");

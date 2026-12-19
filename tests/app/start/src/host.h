@@ -16,6 +16,13 @@
  * each report and to refuse a submit with an error, and
  * pnp_usb_device_set_listener(), to withhold a message of the device stack
  * from the flow and to hand the flow one that the stack does not send here.
+ *
+ * The host reaches the drive over bulk pipes, with the Bulk-Only Transport of
+ * bot.c. Further wraps record what the flow's thread does: each look, through
+ * the one call of pnp_usb_keyboard_suspended() that every look makes, and
+ * each lend, withdraw, wait for a pause of the host, presentation and removal
+ * of a set. The wrap of pnp_usb_device_present() can also fail the flow's next
+ * presentation.
  */
 
 #ifndef TEST_APP_START_HOST_H_
@@ -28,6 +35,8 @@
 #include <zephyr/kernel.h>
 #include <zephyr/usb/usb_ch9.h>
 #include <zephyr/usb/usbd_msg.h>
+
+#include "bot.h"
 
 /* The address that the host gives the device. */
 #define HOST_ADDRESS 4U
@@ -52,8 +61,45 @@ struct host_disconnects {
 	bool stuck;
 };
 
+/*
+ * The host's longest bulk transfer, a multiple of the bulk packet size. Its
+ * buffers come from a heap of CONFIG_UHC_BUF_POOL_SIZE bytes that keeps its
+ * own records in those bytes, so the host moves at most half of the pool at a
+ * time.
+ */
+#define HOST_XFER_MAX 512U
+
+/* What the flow's thread called, recorded by the wraps. */
+enum host_call_kind {
+	/* pnp_drive_lend(). */
+	HOST_CALL_LEND,
+	/* pnp_drive_withdraw(). */
+	HOST_CALL_WITHDRAW,
+	/* pnp_drive_wait_quiet(). */
+	HOST_CALL_QUIET,
+	/* pnp_usb_device_remove(). */
+	HOST_CALL_REMOVE,
+	/* pnp_usb_device_present(), also one that the wrap failed. */
+	HOST_CALL_PRESENT,
+	HOST_CALL_KINDS,
+};
+
+/* One call of the flow's thread. */
+struct host_call {
+	/* Uptimes at the call and at its return, and what it returned. */
+	int64_t called_ms;
+	int64_t returned_ms;
+	int ret;
+	/* At the call: the set presented, and whether the drive was lent. */
+	uint32_t functions;
+	bool lent;
+};
+
 /* Enables the host controller. Once, before the flow starts. */
 void host_init(void);
+
+/* The thread whose looks and calls the wraps record: the flow's. */
+void host_flow_thread(k_tid_t thread);
 
 /* Waits for the device to connect, and lets the host send again. */
 int host_wait_connect(k_timeout_t timeout);
@@ -100,11 +146,18 @@ void host_attach(struct usb_device_descriptor *desc);
 void host_check_strings(const struct usb_device_descriptor *desc, const char *manufacturer,
 			const char *product, const char *serial);
 
-/* Reads the configuration and sets it: the keyboard joins it. */
+/* Reads the configuration and sets it: the set's functions join it. */
 void host_configure(void);
 
-/* The uptime at which the keyboard joined the first configuration that the host set, or -1. */
-int64_t host_first_join_ms(void);
+/*
+ * The uptime of the first configuration that the host set, or -1: the time at
+ * which the keyboard joined it, or for the drive alone, which reports no join,
+ * the time at which the host sent the request.
+ */
+int64_t host_first_config_ms(void);
+
+/* The uptime at which the host sent its latest SET_CONFIGURATION. */
+int64_t host_config_ms(void);
 
 /*
  * The interfaces of the configuration that host_configure() read: copies up to
@@ -166,7 +219,40 @@ size_t host_reports(const struct host_report **reports);
 /* What the wraps have seen. */
 void host_disconnects(struct host_disconnects *out);
 
-/* The test's own removal of the keyboard, once the payload has ended. */
+/*
+ * The drive's logical unit in the configuration that host_configure() read:
+ * its bulk endpoints, over the host's pipes.
+ */
+void host_drive_lun(struct bot_lun *lun);
+
+/*
+ * Reads the drive's first block again and again, each command at once after
+ * the one before, until a command fails or the device leaves the bus. Returns
+ * the commands that passed.
+ */
+uint32_t host_drive_read_on(struct bot_lun *lun);
+
+/*
+ * Copies up to @p max of the flow's calls of @p kind, oldest first, and returns
+ * their number, which may be larger than @p max.
+ */
+size_t host_calls(enum host_call_kind kind, struct host_call *out, size_t max);
+
+/*
+ * The flow's next pnp_usb_device_present() returns @p err without reaching the
+ * device library, so nothing is presented; the presentations after it go on
+ * as usual.
+ */
+void host_fail_present(int err);
+
+/*
+ * The flow's looks from @p from_ms to @p to_ms: returns their number, and in
+ * @p gap_max the longest time without a look, from @p from_ms to the first,
+ * between two of them, or from the last to @p to_ms.
+ */
+size_t host_looks(int64_t from_ms, int64_t to_ms, int64_t *gap_max);
+
+/* The test's own removal of the set, once the payload has ended: the drive is withdrawn first. */
 void host_down(void);
 
 /* After a case: takes everything back and the device off the bus, without asserting. */

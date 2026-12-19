@@ -8,8 +8,10 @@
  * @brief The start-up flow of the firmware.
  *
  * The flow connects the device to the host early, reads the payload from the
- * card while the host waits, presents the payload's keyboard identity and runs
- * the payload, a PnP Script image, as a keyboard. It reports its state and the
+ * card while the host waits, and runs the payload, a PnP Script image. What
+ * the device presents to the host is the payload's choice: the keyboard, the
+ * drive, which lends the card to the host, both, or nothing; a payload that
+ * does not choose first gets the keyboard. The flow reports its state and the
  * error that it latched. The status LED shows each stage, and a terminal
  * indication when the payload could not run, ended early or found no host.
  */
@@ -28,15 +30,16 @@ enum pnp_start_state {
 	/** The payload runs: its first identity is decided. */
 	PNP_START_RUNNING,
 	/**
-	 * The payload has ended after its first identity: at its end, by a
-	 * fault, or at a statement that this firmware cannot carry out.
+	 * The payload has ended after its first identity: at its end, or by a
+	 * fault, such as a statement that this firmware cannot carry out.
 	 */
 	PNP_START_COMPLETE,
 	/**
 	 * The device is armed: the start found an error, the payload ended
-	 * before its first identity, or no host configured the keyboard three
-	 * times in a row. An armed device leaves the bus, or stays off it, and
-	 * presents nothing until the power goes.
+	 * before its first identity, or no host configured the set presented
+	 * three times in a row. An armed device takes the card back from the
+	 * host, leaves the bus, or stays off it, and presents nothing until the
+	 * power goes.
 	 */
 	PNP_START_ARMING,
 };
@@ -49,10 +52,7 @@ enum pnp_start_error {
 	PNP_START_ERROR_NO_CARD,
 	/** No FAT volume, or no payload file on it. */
 	PNP_START_ERROR_NO_PAYLOAD,
-	/**
-	 * The payload file was refused, the payload faulted, or it asked for
-	 * an identity that this firmware cannot present.
-	 */
+	/** The payload file was refused, or the payload faulted. */
 	PNP_START_ERROR_INVALID,
 };
 

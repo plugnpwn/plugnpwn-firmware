@@ -6,7 +6,11 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(app_start_test)
 
 # The application's flow, without its main(): the test runs the flow itself.
-set(FLOW_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../app/src)
+set(APP_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../app)
+set(FLOW_DIR ${APP_DIR}/src)
+
+# The host's side of the drive's transport, which the drive's own test uses too.
+set(BOT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../lib/usb_device/src)
 
 target_sources(app PRIVATE
   ${FLOW_DIR}/card_read.c
@@ -14,12 +18,13 @@ target_sources(app PRIVATE
   ${FLOW_DIR}/led.c
   ${FLOW_DIR}/port.c
   ${FLOW_DIR}/start.c
+  ${BOT_DIR}/bot.c
   src/disk.c
   src/fake_led.c
   src/host.c
   src/main.c
 )
-target_include_directories(app PRIVATE ${FLOW_DIR})
+target_include_directories(app PRIVATE ${FLOW_DIR} ${BOT_DIR})
 
 # Where the flow takes the device off the bus, the test's host stops first and
 # takes its transfers back: the virtual bus loses a packet that no device
@@ -27,10 +32,38 @@ target_include_directories(app PRIVATE ${FLOW_DIR})
 # receives it only when it polls, and refuses a submit where a case asks. A
 # listener that the flow sets for the device stack's messages hears them
 # through one of the host, which can withhold a message or hand it one. The
-# host calls the __real_ functions, so a lost --wrap fails the link.
+# host records the time of each look of the flow, through the call of the
+# keyboard's suspend state that each look makes, and each lend, withdraw,
+# wait for a pause of the host, presentation and removal of a set that the
+# flow makes, and fails a presentation where a case asks. The host calls the
+# __real_ functions, so a lost --wrap fails the link.
 zephyr_link_libraries(
   -Wl,--wrap=usbd_disable
   -Wl,--wrap=pnp_usb_early_disconnect
   -Wl,--wrap=pnp_usb_keyboard_send
   -Wl,--wrap=pnp_usb_device_set_listener
+  -Wl,--wrap=pnp_usb_keyboard_suspended
+  -Wl,--wrap=pnp_usb_device_present
+  -Wl,--wrap=pnp_usb_device_remove
+  -Wl,--wrap=pnp_drive_lend
+  -Wl,--wrap=pnp_drive_withdraw
+  -Wl,--wrap=pnp_drive_wait_quiet
 )
+
+# The flow gives the drive the application's version as its revision. The
+# build of the application generates zephyr/app_version.h from its VERSION
+# file; this test is built from its own directory, so it generates the header
+# from the same file, with the script that the build of the application runs.
+set(APP_VERSION_DIR ${CMAKE_CURRENT_BINARY_DIR}/app_version)
+set(APP_VERSION_H ${APP_VERSION_DIR}/zephyr/app_version.h)
+add_custom_command(
+  OUTPUT ${APP_VERSION_H}
+  COMMAND ${CMAKE_COMMAND} -DZEPHYR_BASE=${ZEPHYR_BASE}
+    -DOUT_FILE=${APP_VERSION_H}
+    -DVERSION_TYPE=APP
+    -DVERSION_FILE=${APP_DIR}/VERSION
+    -P ${ZEPHYR_BASE}/cmake/gen_version_h.cmake
+  DEPENDS ${APP_DIR}/VERSION)
+add_custom_target(start_app_version_h DEPENDS ${APP_VERSION_H})
+add_dependencies(app start_app_version_h)
+target_include_directories(app PRIVATE ${APP_VERSION_DIR})

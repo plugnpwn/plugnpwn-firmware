@@ -4,13 +4,17 @@
  */
 
 /*
- * The machine's port: what a payload does, carried out on the device. A report
- * waits until the host can take it, however long that takes: the keyboard
- * configured, the bus awake and the hold-off passed. It then waits until it has
- * finished, and goes again when the keyboard library reports it cancelled
- * rather than taken. An attack mode statement presents its identity. The LED
- * commands and flags go to the status LED, and the current identity answers
+ * The machine's port: what a payload does, carried out on the device.
+ * A report of a persona with the keyboard waits until the host can
+ * take it, however long that takes: the keyboard configured, the bus
+ * awake and the hold-off passed. It then waits until it has finished,
+ * and goes again when the keyboard library reports it cancelled rather
+ * than taken. Without the keyboard a report is dropped at once. An
+ * attack mode statement presents its persona. The LED commands and
+ * flags go to the status LED, and the current persona answers
  * the reserved variables that describe it.
+ *
+ * A save and a restore of the attack mode go to the slot that keeps one.
  */
 
 #include <errno.h>
@@ -99,8 +103,11 @@ static void port_report(void *ctx, const uint8_t report[PNP_VM_REPORT_SIZE])
 
 	ARG_UNUSED(ctx);
 
-	/* Identity OFF, the device armed, or an end that waits to be carried out. */
-	if (!start_keyboard_presented(NULL, NULL) || start_requested()) {
+	/*
+	 * No identity yet, OFF, the drive alone, the device armed, or an end that
+	 * waits to be carried out.
+	 */
+	if (!start_keyboard_presented() || start_requested()) {
 		return;
 	}
 
@@ -147,13 +154,6 @@ static void port_attackmode(void *ctx, const struct pnp_vm_attackmode *mode)
 
 	ARG_UNUSED(ctx);
 
-	if (mode->mode == PNP_VM_MODE_STORAGE) {
-		/* Nothing to present: the run loop ends the payload before its next step. */
-		LOG_WRN("ATTACKMODE STORAGE is not supported");
-		start_request(START_REQUEST_STORAGE);
-		return;
-	}
-
 	start_identity_from(mode, &id);
 	start_present(&id, START_WAIT_STATEMENT);
 }
@@ -162,20 +162,21 @@ static bool port_reserved_get(void *ctx, uint16_t id, uint16_t *value)
 {
 	uint16_t vid;
 	uint16_t pid;
-	const bool keyboard = start_keyboard_presented(&vid, &pid);
+	/* OFF, with both ids 0, before the first identity, under OFF and after arming. */
+	const enum pnp_vm_mode mode = start_persona(&vid, &pid);
 
 	ARG_UNUSED(ctx);
 
 	switch (id) {
 	case RESERVED_CURRENT_ATTACKMODE:
-		*value = keyboard ? (uint16_t)PNP_VM_MODE_HID : 0U;
+		*value = (uint16_t)mode;
 		return true;
 	case RESERVED_CURRENT_VID:
 		/* The register form, as an attack mode statement hands it over. */
-		*value = keyboard ? BSWAP_16(vid) : 0U;
+		*value = BSWAP_16(vid);
 		return true;
 	case RESERVED_CURRENT_PID:
-		*value = keyboard ? BSWAP_16(pid) : 0U;
+		*value = BSWAP_16(pid);
 		return true;
 	default:
 		break;
@@ -198,6 +199,18 @@ static void port_reserved_set(void *ctx, uint16_t id, uint16_t value)
 	start_led_flag(id, value);
 }
 
+/* Returns once the persona has changed, if it does: the step does nothing after the call. */
+static void port_mode_slot(void *ctx, enum pnp_vm_mode_slot what)
+{
+	ARG_UNUSED(ctx);
+
+	if (what == PNP_VM_MODE_SLOT_SAVE) {
+		start_slot_save();
+	} else {
+		start_slot_restore();
+	}
+}
+
 const struct pnp_vm_port start_port = {
 	.report = port_report,
 	.led = port_led,
@@ -206,12 +219,13 @@ const struct pnp_vm_port start_port = {
 	.reserved_get = port_reserved_get,
 	.reserved_set = port_reserved_set,
 	.trace = NULL,
+	.mode_slot = port_mode_slot,
 };
 
 void start_release_keys(void)
 {
 	/* A key that stays down at the host would repeat there. */
-	if (start_keyboard_presented(NULL, NULL) && !last_empty) {
+	if (start_keyboard_presented() && !last_empty) {
 		port_report(NULL, empty_report);
 	}
 }

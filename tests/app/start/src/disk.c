@@ -33,8 +33,8 @@
 #define DISK_NAME    "SD"
 #define MOUNT_POINT  "/SD:"
 #define FILE_PATH    MOUNT_POINT "/inject.bin"
-#define SECTOR_SIZE  512U
-#define SECTOR_COUNT 128U
+#define SECTOR_SIZE  DISK_SECTOR_SIZE
+#define SECTOR_COUNT DISK_SECTOR_COUNT
 
 /* Sectors that are not all zeros, at most. */
 #define SLOT_COUNT 16U
@@ -51,6 +51,11 @@ static int init_err;
 static int32_t init_delay_ms;
 static bool init_gated;
 static K_SEM_DEFINE(init_gate, 0, 1);
+
+/* The initialisation, counted from 1, that ends otherwise; 0 for none. */
+static uint32_t init_nth;
+static int init_nth_err;
+static int32_t init_nth_delay_ms;
 
 static bool initialised;
 static atomic_t inits;
@@ -114,25 +119,33 @@ static int sector_write(uint32_t sector, const uint8_t *buf)
 
 static int test_disk_init(struct disk_info *disk)
 {
+	const uint32_t nth = (uint32_t)atomic_inc(&inits) + 1U;
+	int32_t delay_ms = init_delay_ms;
+	int err = init_err;
+
 	ARG_UNUSED(disk);
 
-	if (atomic_inc(&inits) == 0) {
+	if (nth == 1U) {
 		first_init_ms = k_uptime_get();
+		if (init_gated) {
+			(void)k_sem_take(&init_gate, K_FOREVER);
+		}
 	}
 
-	if (init_gated) {
-		(void)k_sem_take(&init_gate, K_FOREVER);
+	if (nth == init_nth) {
+		err = init_nth_err;
+		delay_ms = init_nth_delay_ms;
 	}
 
-	if (init_delay_ms > 0) {
-		(void)k_msleep(init_delay_ms);
+	if (delay_ms > 0) {
+		(void)k_msleep(delay_ms);
 	}
 
-	if (init_err == 0) {
+	if (err == 0) {
 		initialised = true;
 	}
 
-	return init_err;
+	return err;
 }
 
 static int test_disk_status(struct disk_info *disk)
@@ -189,6 +202,10 @@ static void deinit_stack_note(void)
 {
 	const struct k_thread *const thread = k_current_get();
 	size_t unused;
+
+	if (deinit_stack_known) {
+		return;
+	}
 
 	if (k_thread_stack_space_get(thread, &unused) == 0) {
 		deinit_stack_used = thread->stack_info.size - unused;
@@ -298,6 +315,13 @@ void disk_set_init(int err, int32_t delay_ms, bool gated)
 	init_err = err;
 	init_delay_ms = delay_ms;
 	init_gated = gated;
+}
+
+void disk_set_init_at(uint32_t nth, int err, int32_t delay_ms)
+{
+	init_nth = nth;
+	init_nth_err = err;
+	init_nth_delay_ms = delay_ms;
 }
 
 void disk_open_gate(void)

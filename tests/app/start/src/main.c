@@ -6,7 +6,8 @@
 /*
  * The start-up flow, whole, on Zephyr's virtual controller pair. The test is
  * the host, the card is a disk of the test and the status LED a fake that
- * records its changes. The flow runs in a thread of its own, as main() runs
+ * records its changes. The host reaches the drive with the commands of the
+ * Bulk-Only Transport. The flow runs in a thread of its own, as main() runs
  * it in the product. The flow never returns: the test reads its state, and
  * waits for a state.
  *
@@ -23,19 +24,26 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
+#include <zephyr/app_version.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/byteorder.h>
+#include <zephyr/sys/printk.h>
 #include <zephyr/sys/util.h>
 #include <zephyr/usb/class/hid.h>
 #include <zephyr/usb/usb_ch9.h>
 #include <zephyr/ztest.h>
 
+#include <plugnpwn/drive.h>
 #include <plugnpwn/status_led.h>
+#include <plugnpwn/usb_device.h>
 #include <plugnpwn/usb_early.h>
 #include <plugnpwn/usb_keyboard.h>
+#include <plugnpwn/vm.h>
 
+#include "bot.h"
 #include "disk.h"
 #include "fake_led.h"
 #include "host.h"
@@ -138,6 +146,36 @@ BUILD_ASSERT(ENUMERATION_SHOWN_MS < (CONFIG_PNP_START_ENUM_TIMEOUT_MS - LATE_MS)
 /* The strings of the default keyboard. */
 #define DEFAULT_NAME   "USB Input Device"
 #define DEFAULT_SERIAL "111111111111"
+
+/*
+ * Before a set whose drive is lent leaves the bus, the flow waits for a pause
+ * of the host of this long, and at most this long for it.
+ */
+#define DRIVE_QUIET_MS       100
+#define DRIVE_QUIET_LIMIT_MS 2000
+
+/* Under the drive alone the flow looks again at least this often, in every state. */
+#define DRIVE_LOOK_MS 500
+
+/*
+ * The lend initialises the card again: the start's read is the card's first
+ * initialisation, the first lend its second.
+ */
+#define LEND_INIT 2U
+
+/* A lend that takes long: the card's initialisation at the lend takes this long. */
+#define SLOW_LEND_MS 800
+
+/* A lend at the configuration that takes long, and ends well inside the hold-off. */
+#define LEND_LAST_INIT_MS 300
+
+/* A call of the flow that the host has seen act is recorded within this long. */
+#define CALL_RECORD_MS 1000
+
+/* The reserved variables of the persona: $_CURRENT_VID, _PID and _ATTACKMODE. */
+#define ID_CURRENT_VID        0x429BU
+#define ID_CURRENT_PID        0x429CU
+#define ID_CURRENT_ATTACKMODE 0x42A0U
 
 #define REPORT_SIZE 8U
 
@@ -261,20 +299,39 @@ static const uint8_t image_storage[] = {
  * ATTACKMODE HID STORAGE
  * VAR $K = ( $_CURRENT_ATTACKMODE + 29 )
  * INJECT_VAR $K
+ * $K = ( $_CURRENT_VID - 0x8A11 )
+ * INJECT_VAR $K
+ * $K = ( $_CURRENT_PID - 0xA6F3 )
+ * INJECT_VAR $K
  *
- * The statement as vector first/mode-hid-storage writes it. Usage 29 is the
- * key z and usage 30 the key 1, so the key shows the mode that the payload reads.
+ * The statement as vector first/mode-hid-storage writes it, the reserved
+ * variables as in image_id_literal. Usage 29 is the key z and usage 30 the key
+ * 1, so the first key shows the mode that the payload reads: usage 32, the key
+ * 3, for mode 3. The statement gives no ids, and the payload reads the default
+ * ones in their register form, 0x8A2E and 0xA711: the keys z and 1.
  */
 static const uint8_t image_hid_storage[] = {
-	/* The pool: $K, then the constant. */
-	0xe8, 0xe8, 0x00, 0x00, 0x1d, 0x00, 0xe8, 0xe8,
+	/* The pool: $K, then the constants. */
+	0xe8, 0xe8, 0x00, 0x00, 0x1d, 0x00, 0x11, 0x8a, 0xf3, 0xa6, 0xe8, 0xe8,
 	0xf3, 0xf3, 0xf3, 0xf3,
-	/* The reserved variable by its id, 0x42A0. */
+	/* The reserved variables by their ids, 0x42A0, 0x429B and 0x429C. */
 	0xe8, 0x01, 0x00, 0x01, 0xa0, 0x42, 0x00, 0x02, 0xe8, 0x02,
+	0xe9, 0xe9, 0x00, 0x01,
+	0xe8, 0x01, 0x00, 0x01, 0x9b, 0x42, 0x00, 0x03, 0xe8, 0x03,
+	0xe9, 0xe9, 0x00, 0x01,
+	0xe8, 0x01, 0x00, 0x01, 0x9c, 0x42, 0x00, 0x04, 0xe8, 0x03,
 	0xe9, 0xe9, 0x00, 0x01,
 };
 
+BUILD_ASSERT((CONFIG_PNP_USB_DEFAULT_VID == 0x2E8A) && (CONFIG_PNP_USB_DEFAULT_PID == 0x11A7),
+	     "the constants of image_hid_storage follow the default ids");
+
 static const uint8_t reports_1[][REPORT_SIZE] = {{0x00, 0x00, 0x1e}, {0x00}};
+static const uint8_t reports_3z1[][REPORT_SIZE] = {
+	{0x00, 0x00, 0x20}, {0x00},
+	{0x00, 0x00, 0x1d}, {0x00},
+	{0x00, 0x00, 0x1e}, {0x00},
+};
 
 /*
  * STRING a
@@ -295,13 +352,19 @@ static const uint8_t image_caps_read[] = {
 };
 
 /*
- * HOLD a
+ * STRING a
  * ATTACKMODE STORAGE
+ * STRING b
+ * DELAY 500
+ * ATTACKMODE HID STORAGE
+ * STRING c
  *
- * HOLD as vector v1/hold-release-key writes it.
+ * The statements as vectors first/mode-storage and first/mode-hid-storage
+ * write them, the delay as in image_delay.
  */
-static const uint8_t image_storage_held[] = {
-	0xff, 0xf8, 0x04, 0x00, 0xf2, 0xf2, 0xf2, 0xf2,
+static const uint8_t image_storage_reports[] = {
+	0x04, 0x00, 0xf2, 0xf2, 0xf2, 0xf2, 0x05, 0x00, 0x00, 0xff, 0x00, 0xf5,
+	0xf3, 0xf3, 0xf3, 0xf3, 0x06, 0x00,
 };
 
 /* The held key, then the empty report of the early end. */
@@ -358,12 +421,13 @@ static const uint8_t reports_ab[][REPORT_SIZE] = {
 /*
  * LED_OFF
  * DELAY 500
- * ATTACKMODE STORAGE
+ * HOLD
  *
- * LED_OFF as vector first/leds writes it, the statement as vector first/mode-storage.
+ * LED_OFF as vector first/leds writes it, the delay as in image_delay. The end
+ * of the image cuts off the HOLD's key unit.
  */
-static const uint8_t image_off_storage[] = {
-	0xea, 0xed, 0x00, 0xff, 0x00, 0xf5, 0xf2, 0xf2, 0xf2, 0xf2,
+static const uint8_t image_off_cut_hold[] = {
+	0xea, 0xed, 0x00, 0xff, 0x00, 0xf5, 0xff, 0xf8,
 };
 
 /*
@@ -493,6 +557,162 @@ static const uint8_t image_red_long_delay[] = {
 	0x05, 0x00,
 };
 
+/*
+ * ATTACKMODE STORAGE VID_1209 PID_0001
+ * VAR $A = ( $_CURRENT_ATTACKMODE + 29 )
+ * VAR $B = ( $_CURRENT_VID - 0x08F5 )
+ * VAR $C = ( $_CURRENT_PID - 0x00E2 )
+ * ATTACKMODE OFF
+ * VAR $D = ( $_CURRENT_ATTACKMODE + $_CURRENT_VID )
+ * $D = ( $D + $_CURRENT_PID )
+ * $D = ( $D + 4 )
+ * ATTACKMODE HID
+ * INJECT_VAR $A
+ * INJECT_VAR $B
+ * INJECT_VAR $C
+ * INJECT_VAR $D
+ * $A = ( $_CURRENT_ATTACKMODE + 29 )
+ * INJECT_VAR $A
+ *
+ * The statements and the reserved variables as in image_id_literal and
+ * image_hid_storage. Under the drive alone the payload reads mode 2 and the
+ * ids in their register form: the keys 2, z and 1. Under OFF it reads 0 for
+ * all three: the key a. Under the keyboard it reads mode 1: the key 1.
+ */
+static const uint8_t image_storage_registers[] = {
+	/* The pool: the two ids as written, $A to $D, then the constants. */
+	0xe8, 0xe8, 0x12, 0x09, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x1d, 0x00, 0xf5, 0x08, 0xe2, 0x00, 0x04, 0x00, 0xe8, 0xe8,
+	0xf2, 0xf2, 0xf5, 0xf5, 0x00, 0x01, 0xf6, 0xf6, 0x00, 0x02, 0xf2, 0xf2,
+	0xe8, 0x01, 0x00, 0x03, 0xa0, 0x42, 0x00, 0x07, 0xe8, 0x02,
+	0xe8, 0x01, 0x00, 0x04, 0x9b, 0x42, 0x00, 0x08, 0xe8, 0x03,
+	0xe8, 0x01, 0x00, 0x05, 0x9c, 0x42, 0x00, 0x09, 0xe8, 0x03,
+	0xf0, 0xf0, 0xf0, 0xf0,
+	0xe8, 0x01, 0x00, 0x06, 0xa0, 0x42, 0x9b, 0x42, 0xe8, 0x02,
+	0xe8, 0x01, 0x00, 0x06, 0x00, 0x06, 0x9c, 0x42, 0xe8, 0x02,
+	0xe8, 0x01, 0x00, 0x06, 0x00, 0x06, 0x00, 0x0a, 0xe8, 0x02,
+	0xf1, 0xf1, 0xf1, 0xf1,
+	0xe9, 0xe9, 0x00, 0x03, 0xe9, 0xe9, 0x00, 0x04, 0xe9, 0xe9, 0x00, 0x05,
+	0xe9, 0xe9, 0x00, 0x06,
+	0xe8, 0x01, 0x00, 0x03, 0xa0, 0x42, 0x00, 0x07, 0xe8, 0x02,
+	0xe9, 0xe9, 0x00, 0x03,
+};
+
+static const uint8_t reports_2z1a1[][REPORT_SIZE] = {
+	{0x00, 0x00, 0x1f}, {0x00},
+	{0x00, 0x00, 0x1d}, {0x00},
+	{0x00, 0x00, 0x1e}, {0x00},
+	{0x00, 0x00, 0x04}, {0x00},
+	{0x00, 0x00, 0x1e}, {0x00},
+};
+
+/*
+ * ATTACKMODE STORAGE SERIAL_
+ * ATTACKMODE HID SERIAL_
+ * STRING a
+ *
+ * Each statement names the serial number, and leaves it empty.
+ */
+static const uint8_t image_empty_serial[] = {
+	0xf2, 0xf2, 0xfb, 0xfb, 0xfb, 0xfb, 0xf2, 0xf2,
+	0xf1, 0xf1, 0xfb, 0xfb, 0xfb, 0xfb, 0xf1, 0xf1,
+	0x04, 0x00,
+};
+
+/*
+ * ATTACKMODE HID VID_1209 PID_0001
+ * STRING a
+ * ATTACKMODE HID VID_1209 PID_0001
+ * STRING b
+ * ATTACKMODE HID VID_1209 PID_0002
+ * STRING c
+ * ATTACKMODE HID STORAGE VID_1209 PID_0002
+ * STRING a
+ *
+ * The statements as in image_id_literal.
+ */
+static const uint8_t image_same_persona[] = {
+	/* The pool: the vendor id and the two product ids as written. */
+	0xe8, 0xe8, 0x12, 0x09, 0x00, 0x01, 0x00, 0x02, 0xe8, 0xe8,
+	0xf1, 0xf1, 0xf5, 0xf5, 0x00, 0x01, 0xf6, 0xf6, 0x00, 0x02, 0xf1, 0xf1,
+	0x04, 0x00,
+	0xf1, 0xf1, 0xf5, 0xf5, 0x00, 0x01, 0xf6, 0xf6, 0x00, 0x02, 0xf1, 0xf1,
+	0x05, 0x00,
+	0xf1, 0xf1, 0xf5, 0xf5, 0x00, 0x01, 0xf6, 0xf6, 0x00, 0x03, 0xf1, 0xf1,
+	0x06, 0x00,
+	0xf3, 0xf3, 0xf5, 0xf5, 0x00, 0x01, 0xf6, 0xf6, 0x00, 0x03, 0xf3, 0xf3,
+	0x04, 0x00,
+};
+
+/*
+ * ATTACKMODE OFF
+ * ATTACKMODE STORAGE
+ *
+ * The statements as vectors first/mode-off and first/mode-storage write them.
+ */
+static const uint8_t image_leading_off_storage[] = {
+	0xf0, 0xf0, 0xf0, 0xf0, 0xf2, 0xf2, 0xf2, 0xf2,
+};
+
+/*
+ * ATTACKMODE STORAGE
+ * DELAY 500
+ * ATTACKMODE HID
+ * STRING a
+ *
+ * The statements as vectors first/mode-storage and first/mode-hid write them,
+ * the delay as in image_delay.
+ */
+static const uint8_t image_storage_keyboard[] = {
+	0xf2, 0xf2, 0xf2, 0xf2, 0x00, 0xff, 0x00, 0xf5, 0xf1, 0xf1, 0xf1, 0xf1, 0x04, 0x00,
+};
+
+/*
+ * ATTACKMODE HID STORAGE
+ * STRING b
+ *
+ * The statement as vector first/mode-hid-storage writes it.
+ */
+static const uint8_t image_hid_storage_b[] = {
+	0xf3, 0xf3, 0xf3, 0xf3, 0x05, 0x00,
+};
+
+/*
+ * VAR $D = 3000
+ * ATTACKMODE STORAGE
+ * DELAY $D
+ *
+ * The delay as in image_red_long_delay, with the pool's value.
+ */
+static const uint8_t image_storage_long_delay[] = {
+	0xe8, 0xe8, 0xb8, 0x0b, 0xe8, 0xe8,
+	0xf2, 0xf2, 0xf2, 0xf2,
+	0xe7, 0xe9, 0x00, 0x01,
+};
+
+/*
+ * STRING a
+ * DELAY 500
+ * ATTACKMODE HID STORAGE
+ * STRING b
+ *
+ * The delay as in image_delay, the statement as vector first/mode-hid-storage
+ * writes it.
+ */
+static const uint8_t image_hid_storage_late[] = {
+	0x04, 0x00, 0x00, 0xff, 0x00, 0xf5, 0xf3, 0xf3, 0xf3, 0xf3, 0x05, 0x00,
+};
+
+/*
+ * ATTACKMODE STORAGE
+ * ATTACKMODE OFF
+ *
+ * The statements as vectors first/mode-storage and first/mode-off write them.
+ */
+static const uint8_t image_storage_off[] = {
+	0xf2, 0xf2, 0xf2, 0xf2, 0xf0, 0xf0, 0xf0, 0xf0,
+};
+
 /* What the host receives of image_hello when the e's key-down report is dropped. */
 static const uint8_t reports_hello_refused[][REPORT_SIZE] = {
 	{0x02}, {0x02, 0x00, 0x0b}, {0x02}, {0x00},
@@ -500,6 +720,109 @@ static const uint8_t reports_hello_refused[][REPORT_SIZE] = {
 	{0x00, 0x00, 0x0f}, {0x00},
 	{0x00, 0x00, 0x0f}, {0x00},
 	{0x00, 0x00, 0x12}, {0x00},
+};
+
+/*
+ * ATTACKMODE HID VID_1209 PID_0001
+ * SAVE_ATTACKMODE
+ * ATTACKMODE STORAGE
+ * RESTORE_ATTACKMODE
+ * VAR $K = ( $_CURRENT_ATTACKMODE + 29 )
+ * INJECT_VAR $K
+ * $K = ( $_CURRENT_VID - 0x08F5 )
+ * INJECT_VAR $K
+ * $K = ( $_CURRENT_PID - 0x00E2 )
+ * INJECT_VAR $K
+ *
+ * The save and the restore as vector slot/is-no-mode-statement writes them,
+ * the rest as in image_id_literal and image_hid_storage. After the restore the
+ * payload reads mode 1 and the ids of the keyboard: the keys 1, z and 1.
+ */
+static const uint8_t image_restore_keyboard[] = {
+	/* The pool: the two ids as written, $K, then the constants. */
+	0xe8, 0xe8, 0x12, 0x09, 0x00, 0x01, 0x00, 0x00, 0x1d, 0x00, 0xf5, 0x08, 0xe2, 0x00,
+	0xe8, 0xe8,
+	0xf1, 0xf1, 0xf5, 0xf5, 0x00, 0x01, 0xf6, 0xf6, 0x00, 0x02, 0xf1, 0xf1,
+	0xea, 0xe9,
+	0xf2, 0xf2, 0xf2, 0xf2,
+	0xeb, 0xe9,
+	0xe8, 0x01, 0x00, 0x03, 0xa0, 0x42, 0x00, 0x04, 0xe8, 0x02,
+	0xe9, 0xe9, 0x00, 0x03,
+	0xe8, 0x01, 0x00, 0x03, 0x9b, 0x42, 0x00, 0x05, 0xe8, 0x03,
+	0xe9, 0xe9, 0x00, 0x03,
+	0xe8, 0x01, 0x00, 0x03, 0x9c, 0x42, 0x00, 0x06, 0xe8, 0x03,
+	0xe9, 0xe9, 0x00, 0x03,
+};
+
+static const uint8_t reports_1z1[][REPORT_SIZE] = {
+	{0x00, 0x00, 0x1e}, {0x00},
+	{0x00, 0x00, 0x1d}, {0x00},
+	{0x00, 0x00, 0x1e}, {0x00},
+};
+
+/*
+ * ATTACKMODE OFF
+ * SAVE_ATTACKMODE
+ * ATTACKMODE HID
+ * STRING a
+ * RESTORE_ATTACKMODE
+ * VAR $K = ( $_CURRENT_ATTACKMODE + $_CURRENT_VID )
+ * $K = ( $K + $_CURRENT_PID )
+ * $K = ( $K + 5 )
+ * ATTACKMODE HID
+ * INJECT_VAR $K
+ *
+ * The save and the restore as in image_restore_keyboard. Under the restored
+ * OFF the payload reads 0 for all three variables: the key b.
+ */
+static const uint8_t image_restore_off[] = {
+	/* The pool: $K, then the constant. */
+	0xe8, 0xe8, 0x00, 0x00, 0x05, 0x00, 0xe8, 0xe8,
+	0xf0, 0xf0, 0xf0, 0xf0,
+	0xea, 0xe9,
+	0xf1, 0xf1, 0xf1, 0xf1,
+	0x04, 0x00,
+	0xeb, 0xe9,
+	0xe8, 0x01, 0x00, 0x01, 0xa0, 0x42, 0x9b, 0x42, 0xe8, 0x02,
+	0xe8, 0x01, 0x00, 0x01, 0x00, 0x01, 0x9c, 0x42, 0xe8, 0x02,
+	0xe8, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x02, 0xe8, 0x02,
+	0xf1, 0xf1, 0xf1, 0xf1,
+	0xe9, 0xe9, 0x00, 0x01,
+};
+
+/*
+ * RESTORE_ATTACKMODE
+ * STRING a
+ * SAVE_ATTACKMODE
+ * RESTORE_ATTACKMODE
+ * STRING b
+ *
+ * The save and the restore as in image_restore_keyboard.
+ */
+static const uint8_t image_restore_idle[] = {
+	0xeb, 0xe9, 0x04, 0x00, 0xea, 0xe9, 0xeb, 0xe9, 0x05, 0x00,
+};
+
+/*
+ * ATTACKMODE HID VID_1209 PID_0002
+ * RESTORE_ATTACKMODE
+ * STRING a
+ * ATTACKMODE HID VID_1209 PID_0001
+ * SAVE_ATTACKMODE
+ * RESTART_PAYLOAD
+ *
+ * The statements as in image_same_persona, the save and the restore as in
+ * image_restore_keyboard, RESTART_PAYLOAD as in image_restart.
+ */
+static const uint8_t image_slot_restart[] = {
+	/* The pool: the vendor id and the two product ids as written. */
+	0xe8, 0xe8, 0x12, 0x09, 0x00, 0x01, 0x00, 0x02, 0xe8, 0xe8,
+	0xf1, 0xf1, 0xf5, 0xf5, 0x00, 0x01, 0xf6, 0xf6, 0x00, 0x03, 0xf1, 0xf1,
+	0xeb, 0xe9,
+	0x04, 0x00,
+	0xf1, 0xf1, 0xf5, 0xf5, 0x00, 0x01, 0xf6, 0xf6, 0x00, 0x02, 0xf1, 0xf1,
+	0xea, 0xe9,
+	0xea, 0xf1,
 };
 /* clang-format on */
 
@@ -534,6 +857,14 @@ static int64_t flow_start_ms;
 
 static struct usb_device_descriptor desc;
 
+/* The drive's logical unit in the configuration that the host set last. */
+static struct bot_lun lun;
+
+/* The interfaces of each set, in the order of the configuration. */
+static const uint8_t classes_keyboard[] = {USB_BCC_HID};
+static const uint8_t classes_drive[] = {USB_BCC_MASS_STORAGE};
+static const uint8_t classes_both[] = {USB_BCC_HID, USB_BCC_MASS_STORAGE};
+
 static void flow_entry(void *p1, void *p2, void *p3)
 {
 	ARG_UNUSED(p1);
@@ -547,6 +878,8 @@ static void flow_start(void)
 {
 	flow_start_ms = k_uptime_get();
 	flow_started = true;
+	/* The wraps record the looks and calls of the flow's thread from its first step. */
+	host_flow_thread(&flow_thread);
 	(void)k_thread_create(&flow_thread, flow_stack, K_THREAD_STACK_SIZEOF(flow_stack),
 			      flow_entry, NULL, NULL, NULL, FLOW_PRIO, 0, K_NO_WAIT);
 	(void)k_thread_name_set(&flow_thread, "flow");
@@ -779,7 +1112,7 @@ static void check_identity_default(void)
 static void check_typed(const uint8_t (*expected)[REPORT_SIZE], size_t count)
 {
 	const struct host_report *reports;
-	const int64_t first = host_first_join_ms();
+	const int64_t first = host_first_config_ms();
 	int64_t submitted;
 	int64_t since;
 
@@ -789,7 +1122,8 @@ static void check_typed(const uint8_t (*expected)[REPORT_SIZE], size_t count)
 	zassert_equal(host_reports(&reports), count);
 
 	submitted = host_first_submit_ms(since);
-	TC_PRINT("keyboard configured first at %lld ms, latest at %lld ms\n", first, since);
+	TC_PRINT("first configuration at %lld ms, the keyboard's latest at %lld ms\n", first,
+		 since);
 	TC_PRINT("first report since then submitted at %lld ms, received at %lld ms\n", submitted,
 		 reports[0].ms);
 	zassert_true(submitted >= 0, "no report submitted since the configuration");
@@ -818,25 +1152,48 @@ static void check_prompt(int64_t joined_ms)
 		     "a report submitted %lld ms after the join", submitted - joined_ms);
 }
 
+/* The flow's lends that took the card: the withdraw of each ends it with a DEINIT. */
+static uint32_t lends_taken(void)
+{
+	struct host_call lends[8];
+	const size_t n = host_calls(HOST_CALL_LEND, lends, ARRAY_SIZE(lends));
+	uint32_t taken = 0U;
+
+	zassert_true(n <= ARRAY_SIZE(lends), "%zu lends", n);
+	for (size_t i = 0U; i < n; i++) {
+		if (lends[i].ret == 0) {
+			taken++;
+		}
+	}
+
+	return taken;
+}
+
 /*
  * The payload ran to its end, and the LED holds @p colour once injecting's
- * tail has passed. The test then takes the keyboard off the bus. The flow
+ * tail has passed. The test then takes the set off the bus. The flow
  * disconnected the early connect @p early times and disabled the stack
  * @p disables times. Returns the uptime at which the test found the end.
  */
 static int64_t check_end(enum pnp_status_led_colour colour, uint32_t early, uint32_t disables)
 {
 	const int64_t end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, 5000);
-	const int64_t first = host_first_join_ms();
+	const int64_t first = host_first_config_ms();
 
 	/* No step, and no return of a statement, within the hold-off. */
-	zassert_true(pnp_usb_keyboard_ready(NULL), "the keyboard is not configured");
+	if ((pnp_usb_device_functions() & PNP_USB_FN_KEYBOARD) != 0U) {
+		zassert_true(pnp_usb_keyboard_ready(NULL), "the keyboard is not configured");
+	} else {
+		zassert_true(pnp_usb_device_configured(), "the drive is not configured");
+	}
+
 	zassert_true(end >= (first + HOLD_OFF_MS),
 		     "the payload ended %lld ms after the first configuration", end - first);
 	check_led_solid(colour, end + LED_TAIL_MS + LATE_MS);
 	host_down();
 	check_disconnects(early, disables + 1U);
-	zassert_equal(disk_deinits(), 1U, "%u DEINITs", disk_deinits());
+	/* The start's read, and the withdraw of every lend. */
+	zassert_equal(disk_deinits(), 1U + lends_taken(), "%u DEINITs", disk_deinits());
 
 	return end;
 }
@@ -1024,6 +1381,217 @@ static int64_t check_error(enum pnp_start_error error)
 	zassert_equal(status.state, PNP_USB_EARLY_STATE_OFF, "early state %d", status.state);
 
 	return end;
+}
+
+/* The configuration that the host set last has the interfaces of @p classes, in their order. */
+static void check_interfaces(const uint8_t *classes, size_t count)
+{
+	uint8_t found[4];
+	const size_t n = host_interface_classes(found, ARRAY_SIZE(found));
+
+	zassert_equal(n, count, "%zu interfaces", n);
+	for (size_t i = 0U; i < count; i++) {
+		zassert_equal(found[i], classes[i], "interface %zu of class 0x%02x", i, found[i]);
+	}
+}
+
+/* Runs one command on the drive, with @p length bytes of data to the host. Returns its status. */
+static uint8_t drive_command(const uint8_t *cb, size_t cb_len, uint8_t *data, uint32_t length)
+{
+	struct bot_result res;
+	int err;
+
+	err = bot_command(&lun, cb, cb_len, (length > 0U) ? BOT_DIR_IN : BOT_DIR_NONE, data, length,
+			  &res);
+	zassert_ok(err, "command 0x%02x failed (%d)", cb[0], err);
+
+	return res.status;
+}
+
+/* The drive shows no medium: TEST UNIT READY fails with NOT READY, MEDIUM NOT PRESENT. */
+static void check_no_medium(void)
+{
+	uint8_t sense[BOT_SENSE_LEN];
+	uint8_t cb[BOT_CB_MAX];
+	size_t len;
+
+	len = bot_cb_test_unit_ready(cb);
+	zassert_equal(drive_command(cb, len, NULL, 0U), BOT_STATUS_FAILED,
+		      "the drive has a medium");
+	len = bot_cb_request_sense(cb, BOT_SENSE_LEN);
+	zassert_equal(drive_command(cb, len, sense, sizeof(sense)), BOT_STATUS_PASSED,
+		      "REQUEST SENSE failed");
+	zassert_equal(sense[BOT_SENSE_KEY] & BOT_SENSE_KEY_MASK, BOT_SENSE_NOT_READY,
+		      "sense key 0x%02x", sense[BOT_SENSE_KEY]);
+	zassert_equal(sense[BOT_SENSE_ASC], BOT_ASC_NO_MEDIUM, "ASC 0x%02x", sense[BOT_SENSE_ASC]);
+}
+
+/* The drive shows the card: TEST UNIT READY passes, and the capacity is the card's. */
+static void check_medium(void)
+{
+	uint8_t capacity[BOT_CAPACITY_LEN];
+	uint8_t cb[BOT_CB_MAX];
+	size_t len;
+
+	len = bot_cb_test_unit_ready(cb);
+	zassert_equal(drive_command(cb, len, NULL, 0U), BOT_STATUS_PASSED,
+		      "the drive has no medium");
+	len = bot_cb_read_capacity(cb);
+	zassert_equal(drive_command(cb, len, capacity, sizeof(capacity)), BOT_STATUS_PASSED,
+		      "READ CAPACITY failed");
+	zassert_equal(sys_get_be32(&capacity[0]), DISK_SECTOR_COUNT - 1U, "last block %u",
+		      sys_get_be32(&capacity[0]));
+	zassert_equal(sys_get_be32(&capacity[4]), DISK_SECTOR_SIZE, "blocks of %u bytes",
+		      sys_get_be32(&capacity[4]));
+}
+
+/* @p text as the drive answers it: cut, or padded with spaces, to @p len characters. */
+static void text_padded(char *out, size_t len, const char *text)
+{
+	const size_t n = MIN(strlen(text), len);
+
+	memcpy(out, text, n);
+	memset(&out[n], ' ', len - n);
+	out[len] = '\0';
+}
+
+/*
+ * The drive answers INQUIRY with the options' vendor and product, and with
+ * the application's major and minor version as its revision.
+ */
+static void check_inquiry(void)
+{
+	char expected[PNP_USB_DRIVE_PRODUCT_LEN + 1U];
+	uint8_t data[BOT_INQUIRY_LEN];
+	char version[PNP_USB_DRIVE_REVISION_LEN + 1U];
+	uint8_t cb[BOT_CB_MAX];
+	size_t len;
+
+	len = bot_cb_inquiry(cb, BOT_INQUIRY_LEN);
+	zassert_equal(drive_command(cb, len, data, sizeof(data)), BOT_STATUS_PASSED,
+		      "INQUIRY failed");
+	TC_PRINT("INQUIRY: \"%.8s\" \"%.16s\" \"%.4s\"\n", (const char *)&data[BOT_INQUIRY_VENDOR],
+		 (const char *)&data[BOT_INQUIRY_PRODUCT],
+		 (const char *)&data[BOT_INQUIRY_REVISION]);
+
+	text_padded(expected, PNP_USB_DRIVE_VENDOR_LEN, CONFIG_PNP_START_DRIVE_VENDOR);
+	zassert_mem_equal(&data[BOT_INQUIRY_VENDOR], expected, PNP_USB_DRIVE_VENDOR_LEN,
+			  "not the vendor of the option");
+	text_padded(expected, PNP_USB_DRIVE_PRODUCT_LEN, CONFIG_PNP_START_DRIVE_PRODUCT);
+	zassert_mem_equal(&data[BOT_INQUIRY_PRODUCT], expected, PNP_USB_DRIVE_PRODUCT_LEN,
+			  "not the product of the option");
+	(void)snprintk(version, sizeof(version), "%u.%u", APP_VERSION_MAJOR, APP_VERSION_MINOR);
+	text_padded(expected, PNP_USB_DRIVE_REVISION_LEN, version);
+	zassert_mem_equal(&data[BOT_INQUIRY_REVISION], expected, PNP_USB_DRIVE_REVISION_LEN,
+			  "not the revision of version %s", version);
+}
+
+/*
+ * Copies the flow's calls of @p kind to @p out: exactly @p count of them. A
+ * call is recorded when it returns, and the host sees a removal before that,
+ * so the copy waits for the record first.
+ */
+static void calls_get(enum host_call_kind kind, struct host_call *out, size_t count)
+{
+	size_t n;
+
+	(void)WAIT_FOR(host_calls(kind, NULL, 0U) >= count, CALL_RECORD_MS * USEC_PER_MSEC,
+		       k_msleep(1));
+	n = host_calls(kind, out, count);
+	zassert_equal(n, count, "%zu calls of kind %d, not %zu", n, (int)kind, count);
+}
+
+/* Waits for the @p nth lend of the flow, counted from 1, to return, and copies it. */
+static void lend_wait(size_t nth, int32_t timeout_ms, struct host_call *lend)
+{
+	struct host_call lends[4];
+
+	zassert_true(nth <= ARRAY_SIZE(lends));
+	zassert_true(WAIT_FOR(host_calls(HOST_CALL_LEND, lends, ARRAY_SIZE(lends)) >= nth,
+			      timeout_ms * USEC_PER_MSEC, k_msleep(1)),
+		     "lend %zu did not return", nth);
+	*lend = lends[nth - 1U];
+	TC_PRINT("lend %zu from %lld to %lld ms: %d, set 0x%x\n", nth, lend->called_ms,
+		 lend->returned_ms, lend->ret, lend->functions);
+}
+
+/*
+ * A lend that came first: with no set presented, once the detach time had
+ * passed since the device left the bus at @p removed_ms, and before the
+ * presentation that the host saw connect.
+ */
+static void check_lend_first(const struct host_call *lend, int64_t removed_ms)
+{
+	zassert_ok(lend->ret, "the lend failed (%d)", lend->ret);
+	zassert_equal(lend->functions, 0U, "set 0x%x presented at the lend", lend->functions);
+	zassert_true((lend->called_ms - removed_ms) >= CONFIG_PNP_USB_DETACH_MS,
+		     "lent %lld ms after the removal", lend->called_ms - removed_ms);
+	zassert_true(host_connect_ms() >= lend->returned_ms,
+		     "connected at %lld ms, before the lend returned at %lld ms", host_connect_ms(),
+		     lend->returned_ms);
+}
+
+/*
+ * The flow left a set whose drive was lent: a pause of the host came after
+ * DRIVE_QUIET_MS, the drive was withdrawn after it, and the set that no longer
+ * held the card was removed after that.
+ */
+static void check_leave(const struct host_call *quiet, const struct host_call *withdraw,
+			const struct host_call *removal)
+{
+	TC_PRINT("pause from %lld to %lld ms: %d; withdraw at %lld ms; removal at %lld ms\n",
+		 quiet->called_ms, quiet->returned_ms, quiet->ret, withdraw->called_ms,
+		 removal->called_ms);
+	zassert_ok(quiet->ret, "no pause of the host");
+	zassert_between_inclusive(quiet->returned_ms - quiet->called_ms, DRIVE_QUIET_MS,
+				  DRIVE_QUIET_MS + LATE_MS, "the pause came after %lld ms",
+				  quiet->returned_ms - quiet->called_ms);
+	zassert_true(withdraw->lent, "the drive was not lent at the withdraw");
+	zassert_true(withdraw->called_ms >= quiet->returned_ms, "withdrawn before the pause");
+	zassert_ok(withdraw->ret, "the withdraw reported %d", withdraw->ret);
+	zassert_false(removal->lent, "the drive was lent at the removal");
+	zassert_true(removal->called_ms >= withdraw->returned_ms, "removed before the withdraw");
+	zassert_ok(removal->ret, "the removal failed (%d)", removal->ret);
+}
+
+/*
+ * The flow looked at least every @p period_ms from @p from_ms to @p to_ms,
+ * with a margin for a late wake: no stretch of the time without a look is
+ * longer.
+ */
+static void check_looks(int64_t from_ms, int64_t to_ms, int64_t period_ms)
+{
+	int64_t gap;
+	const size_t n = host_looks(from_ms, to_ms, &gap);
+
+	TC_PRINT("%zu looks from %lld to %lld ms, at most %lld ms without one\n", n, from_ms, to_ms,
+		 gap);
+	zassert_true(gap <= (period_ms + LATE_MS), "%lld ms without a look", gap);
+}
+
+/* The reserved variables of the persona, as the port answers them now. */
+static void check_persona_values(uint16_t mode, uint16_t vid, uint16_t pid)
+{
+	uint16_t value;
+
+	zassert_true(start_port.reserved_get(NULL, ID_CURRENT_ATTACKMODE, &value));
+	zassert_equal(value, mode, "$_CURRENT_ATTACKMODE %u", value);
+	zassert_true(start_port.reserved_get(NULL, ID_CURRENT_VID, &value));
+	zassert_equal(value, vid, "$_CURRENT_VID 0x%04x", value);
+	zassert_true(start_port.reserved_get(NULL, ID_CURRENT_PID, &value));
+	zassert_equal(value, pid, "$_CURRENT_PID 0x%04x", value);
+}
+
+/* Without the keyboard a report is dropped at once: the port returns without a submit. */
+static void check_report_dropped(void)
+{
+	const size_t count = host_submit_count();
+	const int64_t called = k_uptime_get();
+
+	start_port.report(NULL, reports_a[0]);
+	/* The uptime moves in ticks: a call that did not wait may still cross one boundary. */
+	zassert_true((k_uptime_get() - called) <= k_ticks_to_ms_ceil32(1), "the report waited");
+	zassert_equal(host_submit_count(), count, "the report was submitted");
 }
 
 static void stack_print(const struct k_thread *thread, void *user_data)
@@ -1377,23 +1945,51 @@ ZTEST(start, test_mid_off)
 	check_complete(0U, 1U);
 }
 
-/* ATTACKMODE STORAGE before any identity takes the INVALID path. */
+/*
+ * A leading ATTACKMODE STORAGE takes the early connect over with the drive
+ * alone: the presentation answers the kept request first, and the card is
+ * lent after it. While the lend takes long, the host already sees the drive,
+ * without a medium; the medium comes with the lend. The drive answers INQUIRY
+ * with the options' texts and the application's version.
+ */
 ZTEST(start, test_storage_first)
 {
+	struct host_call lend;
+
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_FIRST);
 
 	disk_prepare_volume(true, image_storage, sizeof(image_storage));
 	disk_set_init(0, 0, true);
+	disk_set_init_at(LEND_INIT, 0, SLOW_LEND_MS);
 	flow_start_kept();
 
-	check_led_invalid(check_error(PNP_START_ERROR_INVALID));
+	/* The statement gives no ids: the defaults, with the serial number that the drive needs. */
+	check_identity_default();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+	check_inquiry();
+	check_no_medium();
+	zassert_equal(host_calls(HOST_CALL_LEND, &lend, 1U), 0U,
+		      "the lend returned before the host's commands");
+
+	lend_wait(1U, SLOW_LEND_MS + 1000, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_equal(lend.functions, PNP_USB_FN_DRIVE, "set 0x%x presented at the lend",
+		      lend.functions);
+	zassert_true((lend.returned_ms - lend.called_ms) >= SLOW_LEND_MS, "the lend took %lld ms",
+		     lend.returned_ms - lend.called_ms);
+	check_medium();
+	check_complete(0U, 0U);
 }
 
-/* ATTACKMODE HID STORAGE presents the keyboard alone, and the payload reads mode 1. */
+/*
+ * A leading ATTACKMODE HID STORAGE presents the keyboard and the drive, the
+ * keyboard as interface 0, and lends the card after the presentation. The
+ * payload reads mode 3 and the default ids.
+ */
 ZTEST(start, test_hid_storage)
 {
-	uint8_t classes[4];
-	size_t n;
+	struct host_call lend;
 
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_HID_STORAGE);
 
@@ -1401,13 +1997,18 @@ ZTEST(start, test_hid_storage)
 	disk_set_init(0, 0, true);
 	flow_start_kept();
 
-	/* The statement gives no ids: the keyboard's defaults. */
+	/* The statement gives no ids: the defaults. */
 	check_identity_default();
-	n = host_interface_classes(classes, ARRAY_SIZE(classes));
-	zassert_equal(n, 1U, "%zu interfaces", n);
-	zassert_equal(classes[0], USB_BCC_HID, "interface class 0x%02x", classes[0]);
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	host_drive_lun(&lun);
+	check_inquiry();
+	lend_wait(1U, 1000, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_equal(lend.functions, PNP_USB_FN_KEYBOARD | PNP_USB_FN_DRIVE,
+		      "set 0x%x presented at the lend", lend.functions);
+	check_medium();
 
-	check_typed(reports_1, ARRAY_SIZE(reports_1));
+	check_typed(reports_3z1, ARRAY_SIZE(reports_3z1));
 	check_complete(0U, 0U);
 }
 
@@ -1451,19 +2052,79 @@ ZTEST(start, test_output_report)
 	check_complete(0U, 0U);
 }
 
-/* ATTACKMODE STORAGE while a key is held ends the payload early, with every key let go. */
-ZTEST(start, test_storage_held)
+/*
+ * Keys before, under and after the drive alone. The drive alone takes the
+ * keyboard's place: the card is lent before the presentation, and the key
+ * under it is dropped at once, so the delay runs from the configuration. The
+ * set of both takes the drive's place only after a pause of the host, with
+ * the card withdrawn before the removal, and its key comes at once.
+ */
+ZTEST(start, test_storage_reports)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_HELD);
+	struct host_call removals[2];
+	struct host_call lends[2];
+	struct host_call withdraw;
+	struct host_call quiet;
+	int64_t configured;
+	int64_t removed;
+	int64_t joined;
+	size_t count;
 
-	disk_prepare_volume(true, image_storage_held, sizeof(image_storage_held));
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_REPORTS);
+
+	disk_prepare_volume(true, image_storage_reports, sizeof(image_storage_reports));
 	disk_set_init(0, 0, true);
 	flow_start_kept();
 
 	check_identity_default();
-	check_typed(reports_held, ARRAY_SIZE(reports_held));
-	check_no_more_reports(ARRAY_SIZE(reports_held));
-	check_early_end();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	count = host_submit_count();
+
+	/* The drive alone, with the card lent before it is presented. */
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the keyboard did not leave");
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	configured = host_config_ms();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	calls_get(HOST_CALL_REMOVE, removals, 1U);
+	zassert_equal(removals[0].functions, PNP_USB_FN_KEYBOARD, "set 0x%x removed",
+		      removals[0].functions);
+	lend_wait(1U, 1000, &lends[0]);
+	check_lend_first(&lends[0], removals[0].returned_ms);
+	host_drive_lun(&lun);
+	check_medium();
+
+	/* The set of both, after the delay. */
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the drive did not leave");
+	removed = host_removed_ms();
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	zassert_equal(host_submit_count(), count, "a report was submitted under the drive alone");
+
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_REMOVE, removals, 2U);
+	check_leave(&quiet, &withdraw, &removals[1]);
+	zassert_equal(removals[1].functions, PNP_USB_FN_DRIVE, "set 0x%x removed",
+		      removals[1].functions);
+	TC_PRINT("drive configured at %lld ms, the change began at %lld ms, removed at %lld ms\n",
+		 configured, quiet.called_ms, removed);
+	zassert_between_inclusive(quiet.called_ms - configured, DELAY_MS, DELAY_MS + LATE_MS,
+				  "the change began %lld ms after the configuration",
+				  quiet.called_ms - configured);
+	lend_wait(2U, 1000, &lends[1]);
+	check_lend_first(&lends[1], removals[1].returned_ms);
+	host_drive_lun(&lun);
+	check_medium();
+
+	/* c's report is the first since a's: b's was dropped, and no hold-off came again. */
+	check_typed(reports_c, ARRAY_SIZE(reports_c));
+	check_prompt(joined);
+	check_complete(0U, 2U);
 }
 
 /* A payload types, then reaches an instruction that this firmware lacks: the early end. */
@@ -1503,20 +2164,6 @@ ZTEST(start, test_truncated_unpolled)
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_TRUNCATED_UNPOLLED);
 
 	disk_prepare_volume(true, image_holds, HOLDS_CUT_LEN);
-	disk_set_init(0, 0, true);
-	flow_start_kept();
-
-	check_identity_default();
-	check_typed(reports_held, 1U);
-	check_release_waits();
-}
-
-/* ATTACKMODE STORAGE while a key is held, and a host that does not take the release at once. */
-ZTEST(start, test_storage_unpolled)
-{
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_UNPOLLED);
-
-	disk_prepare_volume(true, image_storage_held, sizeof(image_storage_held));
 	disk_set_init(0, 0, true);
 	flow_start_kept();
 
@@ -2190,6 +2837,7 @@ ZTEST(start, test_suspend_in_delay)
 ZTEST(start, test_resume_lost)
 {
 	const struct host_report *reports;
+	int64_t suspended;
 	int64_t submitted;
 	int64_t released;
 	int64_t resuming;
@@ -2208,6 +2856,7 @@ ZTEST(start, test_resume_lost)
 	released = reports[ARRAY_SIZE(reports_a) - 1U].ms;
 	count = host_submit_count();
 	host_suspend();
+	suspended = k_uptime_get();
 
 	/* b's first wait begins at the delay's end, with the bus suspended. */
 	k_sleep(K_TIMEOUT_ABS_MS(released + DELAY_MS + RESUME_LATE_MS));
@@ -2225,6 +2874,9 @@ ZTEST(start, test_resume_lost)
 	zassert_true(submitted >= 0, "b was submitted before the resume");
 	zassert_true((submitted - resumed) <= (SUSPENDED_LOOK_MS + LATE_MS),
 		     "b submitted %lld ms after the resume", submitted - resumed);
+
+	/* The looks themselves, while the bus was suspended. */
+	check_looks(suspended, resumed, SUSPENDED_LOOK_MS);
 	check_complete(0U, 0U);
 }
 
@@ -2314,7 +2966,7 @@ ZTEST(start, test_led_off_early_end)
 
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LED_OFF_EARLY_END);
 
-	disk_prepare_volume(true, image_off_storage, sizeof(image_off_storage));
+	disk_prepare_volume(true, image_off_cut_hold, sizeof(image_off_cut_hold));
 	disk_set_init(0, 0, true);
 	flow_start_kept();
 
@@ -2543,6 +3195,556 @@ ZTEST(start, test_led_off_end)
 	check_led_steady(PNP_STATUS_LED_OFF, since + HOLD_OFF_MS + LATE_MS, k_uptime_get());
 }
 
+/*
+ * The reserved variables of the persona: 0 for all three before the first
+ * identity and under OFF; under a set its mode and its ids in their register
+ * form. A report before the first identity is dropped at once.
+ */
+ZTEST(start, test_storage_registers)
+{
+	struct host_call withdraw;
+	struct host_call quiet;
+	struct host_call removal;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_REGISTERS);
+
+	disk_prepare_volume(true, image_storage_registers, sizeof(image_storage_registers));
+	disk_set_init(0, 0, true);
+	check_persona_values(0U, 0U, 0U);
+	check_report_dropped();
+	flow_start_kept();
+
+	check_identity(TEST_VID, TEST_PID, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+
+	/* OFF takes the drive off the bus, after a pause of the host and the withdraw. */
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the drive did not leave");
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	check_leave(&quiet, &withdraw, &removal);
+
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	check_interfaces(classes_keyboard, ARRAY_SIZE(classes_keyboard));
+	check_typed(reports_2z1a1, ARRAY_SIZE(reports_2z1a1));
+	check_complete(0U, 1U);
+}
+
+/*
+ * An empty serial number: the drive takes the default one, as the device
+ * presents no set with the drive without it, and the keyboard keeps it empty.
+ */
+ZTEST(start, test_empty_serial)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_EMPTY_SERIAL);
+
+	disk_prepare_volume(true, image_empty_serial, sizeof(image_empty_serial));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the drive did not leave");
+	host_attach(&desc);
+	check_desc(CONFIG_PNP_USB_DEFAULT_VID, CONFIG_PNP_USB_DEFAULT_PID, DEFAULT_NAME,
+		   DEFAULT_NAME, "");
+	host_configure();
+	check_interfaces(classes_keyboard, ARRAY_SIZE(classes_keyboard));
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	check_complete(0U, 1U);
+}
+
+/*
+ * A statement of the persona presented changes nothing: no removal and no
+ * wait. A new product id, and then a new mode with the same ids, each present
+ * their set again.
+ */
+ZTEST(start, test_same_persona)
+{
+	struct host_call lend;
+	int64_t joined;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SAME_PERSONA);
+
+	disk_prepare_volume(true, image_same_persona, sizeof(image_same_persona));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity(TEST_VID, TEST_PID, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+	check_typed(reports_ab, ARRAY_SIZE(reports_ab));
+	check_disconnects(0U, 0U);
+	zassert_equal(host_calls(HOST_CALL_REMOVE, NULL, 0U), 0U, "a set was removed");
+
+	/* The new product id. */
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the keyboard did not leave");
+	host_attach(&desc);
+	check_desc(TEST_VID, TEST_PID + 1U, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+	check_typed(reports_c, ARRAY_SIZE(reports_c));
+	check_prompt(joined);
+
+	/* The new mode, with the same ids. */
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the keyboard did not leave");
+	host_attach(&desc);
+	check_desc(TEST_VID, TEST_PID + 1U, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+	host_configure();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	lend_wait(1U, 1000, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	host_drive_lun(&lun);
+	check_medium();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	check_complete(0U, 2U);
+}
+
+/*
+ * After a leading OFF the drive alone is entered like any later set: the card
+ * is lent once the detach time has passed, before the presentation, and the
+ * first command finds the medium. The change of persona shows through the
+ * lend, and the enumeration category through the wait for the host and the
+ * hold-off.
+ */
+ZTEST(start, test_off_storage)
+{
+	struct host_call lend;
+	int64_t connected;
+	int64_t removed;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_OFF_STORAGE);
+
+	disk_prepare_volume(true, image_leading_off_storage, sizeof(image_leading_off_storage));
+	disk_set_init(0, 0, true);
+	disk_set_init_at(LEND_INIT, 0, SLOW_LEND_MS);
+	flow_start_kept();
+
+	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
+		      "the kept request did not come back cancelled");
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
+	removed = host_removed_ms();
+
+	host_attach(&desc);
+	connected = host_connect_ms();
+	check_desc_default();
+	lend_wait(1U, 1000, &lend);
+	check_lend_first(&lend, removed);
+	zassert_true((lend.returned_ms - lend.called_ms) >= SLOW_LEND_MS, "the lend took %lld ms",
+		     lend.returned_ms - lend.called_ms);
+
+	k_sleep(K_TIMEOUT_ABS_MS(connected + ENUMERATION_SHOWN_MS));
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+	check_medium();
+	check_complete(1U, 0U);
+
+	TC_PRINT("removed at %lld ms, lent from %lld to %lld ms, connected at %lld ms\n", removed,
+		 lend.called_ms, lend.returned_ms, connected);
+	check_led_red_blink(lend.called_ms, lend.returned_ms, LED_5HZ_MS,
+			    (SLOW_LEND_MS / LED_5HZ_MS) - 1);
+	check_led_blink(PNP_STATUS_LED_GREEN, connected + LED_5HZ_MS + LATE_MS,
+			host_config_ms() + HOLD_OFF_MS - LED_REFRESH_MS, LED_2HZ_MS, 3U);
+}
+
+/*
+ * With the lend at the configuration: the presentation lends nothing, the
+ * first look that finds the drive configured lends the card, and the host's
+ * first command comes while the lend takes long. The host then takes the
+ * configuration back inside the hold-off: a time-out from the look that
+ * found it gone presents the drive again, after a pause of the host and the
+ * withdraw, and the next configuration lends the card again.
+ */
+ZTEST(start, test_storage_lend_last)
+{
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call quiet;
+	struct host_call lend;
+	int64_t configured;
+	int64_t reset;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_LEND_LAST);
+
+	disk_prepare_volume(true, image_storage, sizeof(image_storage));
+	disk_set_init(0, 0, true);
+	disk_set_init_at(LEND_INIT, 0, LEND_LAST_INIT_MS);
+	flow_start_kept();
+
+	zassert_ok(host_kept_result(&desc, K_SECONDS(1)), "the kept request was not answered");
+	check_desc_default();
+	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 0U, "lent before the configuration");
+	host_configure();
+	configured = host_config_ms();
+	host_drive_lun(&lun);
+	check_no_medium();
+	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 0U,
+		      "the lend returned before the host's command");
+
+	lend_wait(1U, LEND_LAST_INIT_MS + 1000, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_equal(lend.functions, PNP_USB_FN_DRIVE, "set 0x%x presented at the lend",
+		      lend.functions);
+	zassert_true(lend.called_ms >= configured, "lent %lld ms before the configuration",
+		     configured - lend.called_ms);
+	check_medium();
+
+	reset = k_uptime_get();
+	zassert_true(reset < (configured + HOLD_OFF_MS), "the reset came after the hold-off");
+	host_reset();
+
+	zassert_ok(host_wait_removed(K_TIMEOUT_ABS_MS(reset + CONFIG_PNP_START_ENUM_TIMEOUT_MS +
+						      DRIVE_QUIET_MS + 1000)),
+		   "the drive was not presented again");
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	check_leave(&quiet, &withdraw, &removal);
+	TC_PRINT("reset at %lld ms, the time-out at %lld ms\n", reset, quiet.called_ms);
+	zassert_between_inclusive(quiet.called_ms - reset, CONFIG_PNP_START_ENUM_TIMEOUT_MS,
+				  CONFIG_PNP_START_ENUM_TIMEOUT_MS + LATE_MS,
+				  "the time-out came %lld ms after the reset",
+				  quiet.called_ms - reset);
+
+	host_attach(&desc);
+	check_desc_default();
+	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 1U, "lent before the configuration");
+	host_configure();
+	lend_wait(2U, 1000, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_true(lend.called_ms >= host_config_ms(), "lent before the configuration");
+	host_drive_lun(&lun);
+	check_medium();
+	check_complete(0U, 1U);
+}
+
+/*
+ * The drive alone, and a host that never configures it: each of the three
+ * time-outs leaves the drive after a pause of the host and the withdraw, the
+ * first two present it again with the card lent first, and the third arms the
+ * device. The armed device presents nothing, drops a report at once, and its
+ * persona reads 0.
+ */
+ZTEST(start, test_storage_no_host)
+{
+	struct host_call withdraws[3];
+	struct host_call removals[3];
+	struct host_call quiets[3];
+	struct host_call lends[3];
+	int64_t from;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_NO_HOST);
+
+	disk_prepare_volume(true, image_storage, sizeof(image_storage));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	zassert_ok(host_kept_result(&desc, K_SECONDS(1)), "the kept request was not answered");
+	from = k_uptime_get();
+	check_desc_default();
+	for (int i = 0; i < 3; i++) {
+		check_removed_after(from, CONFIG_PNP_START_ENUM_TIMEOUT_MS + DRIVE_QUIET_MS);
+		if (i < 2) {
+			host_attach(&desc);
+			check_desc_default();
+			from = host_connect_ms();
+		}
+	}
+
+	check_no_host(3U);
+	calls_get(HOST_CALL_QUIET, quiets, 3U);
+	calls_get(HOST_CALL_WITHDRAW, withdraws, 3U);
+	calls_get(HOST_CALL_REMOVE, removals, 3U);
+	calls_get(HOST_CALL_LEND, lends, 3U);
+	for (size_t i = 0U; i < 3U; i++) {
+		check_leave(&quiets[i], &withdraws[i], &removals[i]);
+		zassert_ok(lends[i].ret, "lend %zu failed (%d)", i, lends[i].ret);
+	}
+
+	/* The first lend follows the presentation that took the early connect over. */
+	zassert_equal(lends[0].functions, PNP_USB_FN_DRIVE, "set 0x%x presented at the lend",
+		      lends[0].functions);
+	zassert_equal(lends[1].functions, 0U, "set 0x%x presented at the lend", lends[1].functions);
+	zassert_equal(lends[2].functions, 0U, "set 0x%x presented at the lend", lends[2].functions);
+	zassert_false(pnp_drive_is_lent(), "the armed device lends the card");
+	check_persona_values(0U, 0U, 0U);
+	check_report_dropped();
+	zassert_equal(disk_deinits(), 1U + lends_taken(), "%u DEINITs", disk_deinits());
+}
+
+/*
+ * A card that is missing at the lend: the set is presented all the same, the
+ * drive shows no medium, the payload goes on, and nothing is latched.
+ */
+ZTEST(start, test_lend_no_card)
+{
+	struct host_call lend;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LEND_NO_CARD);
+
+	disk_prepare_volume(true, image_hid_storage_b, sizeof(image_hid_storage_b));
+	disk_set_init(0, 0, true);
+	disk_set_init_at(LEND_INIT, -ENODEV, 0);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	lend_wait(1U, 1000, &lend);
+	zassert_equal(lend.ret, -ENODEV, "the lend returned %d", lend.ret);
+	zassert_false(pnp_drive_is_lent(), "the drive is lent");
+	host_drive_lun(&lun);
+	check_no_medium();
+	check_running();
+
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	check_complete(0U, 0U);
+}
+
+/*
+ * A host that reads the drive without a pause at a change of persona: the
+ * wait for a pause ends at DRIVE_QUIET_LIMIT_MS without one, the card is
+ * withdrawn all the same, and the removal of the drive follows at once. The
+ * change shows through the wait.
+ */
+ZTEST(start, test_quiet_limit)
+{
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call quiet;
+	struct host_call lend;
+	int64_t stopped;
+	int64_t joined;
+	uint32_t reads;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_QUIET_LIMIT);
+
+	disk_prepare_volume(true, image_storage_keyboard, sizeof(image_storage_keyboard));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	lend_wait(1U, 1000, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	host_drive_lun(&lun);
+
+	/* Until the device leaves the bus: through the hold-off, the delay and the change. */
+	reads = host_drive_read_on(&lun);
+	stopped = k_uptime_get();
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the drive did not leave");
+
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	TC_PRINT("%u reads until %lld ms; pause from %lld to %lld ms: %d; removal at %lld ms\n",
+		 reads, stopped, quiet.called_ms, quiet.returned_ms, quiet.ret, removal.called_ms);
+	zassert_true(reads > 0U, "no read passed");
+	zassert_true(stopped >= quiet.returned_ms, "the host stopped reading before the limit");
+	zassert_equal(quiet.ret, -EAGAIN, "the wait for a pause returned %d", quiet.ret);
+	zassert_between_inclusive(quiet.returned_ms - quiet.called_ms, DRIVE_QUIET_LIMIT_MS,
+				  DRIVE_QUIET_LIMIT_MS + LATE_MS, "the wait took %lld ms",
+				  quiet.returned_ms - quiet.called_ms);
+	zassert_true(withdraw.lent && (withdraw.called_ms >= quiet.returned_ms),
+		     "no withdraw after the wait");
+	zassert_false(removal.lent, "the drive was lent at the removal");
+	zassert_ok(removal.ret, "the removal failed (%d)", removal.ret);
+	zassert_true((removal.called_ms - quiet.returned_ms) <= LATE_MS,
+		     "removed %lld ms after the wait", removal.called_ms - quiet.returned_ms);
+
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+	check_interfaces(classes_keyboard, ARRAY_SIZE(classes_keyboard));
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	check_prompt(joined);
+	check_complete(0U, 1U);
+
+	check_led_red_blink(quiet.called_ms + LATE_MS, quiet.returned_ms, LED_5HZ_MS,
+			    (DRIVE_QUIET_LIMIT_MS / LED_5HZ_MS) - 2);
+}
+
+/*
+ * The drive alone, and a configuration whose message the flow never gets:
+ * every wait of the flow under the drive alone ends within DRIVE_LOOK_MS, in
+ * the wait for the host, in the payload's delay and after the end. The
+ * hold-off runs from the look that saw the configuration.
+ */
+ZTEST(start, test_storage_look_withheld)
+{
+	int64_t answered;
+	int64_t configured;
+	int64_t end;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_LOOK_WITHHELD);
+
+	disk_prepare_volume(true, image_storage_long_delay, sizeof(image_storage_long_delay));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	zassert_ok(host_kept_result(&desc, K_SECONDS(1)), "the kept request was not answered");
+	answered = k_uptime_get();
+	check_desc_default();
+	host_withhold_message(USBD_MSG_CONFIGURATION);
+	host_configure();
+	configured = host_config_ms();
+
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE,
+			  HOLD_OFF_MS + DELAY_LONG_MS + DRIVE_LOOK_MS + 1000);
+	zassert_equal(host_withheld(), 1U, "%u messages withheld", host_withheld());
+	TC_PRINT("answered at %lld ms, configured at %lld ms, the end at %lld ms\n", answered,
+		 configured, end);
+	zassert_between_inclusive(end - configured, HOLD_OFF_MS + DELAY_LONG_MS,
+				  HOLD_OFF_MS + DELAY_LONG_MS + DRIVE_LOOK_MS + LATE_MS,
+				  "the end came %lld ms after the configuration", end - configured);
+	check_looks(answered, end, DRIVE_LOOK_MS);
+
+	k_sleep(K_TIMEOUT_ABS_MS(end + (3 * DRIVE_LOOK_MS) + LATE_MS));
+	check_looks(end, end + (3 * DRIVE_LOOK_MS), DRIVE_LOOK_MS);
+	check_complete(0U, 0U);
+}
+
+/*
+ * A later set with the drive whose presentation fails: the card, lent before
+ * the presentation, goes back at once, without a wait for a pause of the
+ * host, and nothing is latched. The wait for the host times out and presents
+ * the set again, with the card lent first, and the payload goes on under it.
+ */
+ZTEST(start, test_present_fails)
+{
+	struct host_call presents[3];
+	struct host_call withdraw;
+	struct host_call lends[2];
+	int64_t joined;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_PRESENT_FAILS);
+
+	disk_prepare_volume(true, image_hid_storage_late, sizeof(image_hid_storage_late));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+
+	/* Inside the delay: the presentation of the set of both will fail. */
+	host_fail_present(-EIO);
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the keyboard did not leave");
+	lend_wait(1U, 1000, &lends[0]);
+	calls_get(HOST_CALL_PRESENT, presents, 2U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	TC_PRINT("lent from %lld to %lld ms; presented from %lld to %lld ms: %d; withdrawn at "
+		 "%lld ms\n",
+		 lends[0].called_ms, lends[0].returned_ms, presents[1].called_ms,
+		 presents[1].returned_ms, presents[1].ret, withdraw.called_ms);
+	zassert_ok(lends[0].ret, "the lend failed (%d)", lends[0].ret);
+	zassert_equal(lends[0].functions, 0U, "set 0x%x presented at the lend", lends[0].functions);
+	zassert_equal(presents[1].ret, -EIO, "the presentation returned %d", presents[1].ret);
+	zassert_true(presents[1].lent && (presents[1].called_ms >= lends[0].returned_ms),
+		     "the card was not lent before the presentation");
+	zassert_true(withdraw.lent, "the drive was not lent at the withdraw");
+	zassert_equal(withdraw.functions, 0U, "set 0x%x presented at the withdraw",
+		      withdraw.functions);
+	zassert_ok(withdraw.ret, "the withdraw reported %d", withdraw.ret);
+	zassert_between_inclusive(withdraw.called_ms - presents[1].returned_ms, 0, LATE_MS,
+				  "withdrawn %lld ms after the presentation",
+				  withdraw.called_ms - presents[1].returned_ms);
+	zassert_equal(host_calls(HOST_CALL_QUIET, NULL, 0U), 0U, "the flow waited for a pause");
+	zassert_false(pnp_drive_is_lent(), "the drive is lent");
+	check_running();
+
+	/* The wait for the host times out, and presents the set again. */
+	zassert_ok(host_wait_connect(K_TIMEOUT_ABS_MS(presents[1].returned_ms +
+						      CONFIG_PNP_START_ENUM_TIMEOUT_MS + 1000)),
+		   "the set was not presented again");
+	host_enumerate(&desc);
+	check_desc_default();
+	lend_wait(2U, 1000, &lends[1]);
+	calls_get(HOST_CALL_PRESENT, presents, 3U);
+	zassert_ok(lends[1].ret, "the lend failed (%d)", lends[1].ret);
+	zassert_between_inclusive(lends[1].called_ms - presents[1].returned_ms,
+				  CONFIG_PNP_START_ENUM_TIMEOUT_MS,
+				  CONFIG_PNP_START_ENUM_TIMEOUT_MS + LATE_MS,
+				  "lent again %lld ms after the presentation that failed",
+				  lends[1].called_ms - presents[1].returned_ms);
+	zassert_ok(presents[2].ret, "the presentation failed (%d)", presents[2].ret);
+	zassert_true(presents[2].lent && (presents[2].called_ms >= lends[1].returned_ms),
+		     "the card was not lent before the presentation");
+
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	host_drive_lun(&lun);
+	check_medium();
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	check_prompt(joined);
+	check_complete(0U, 1U);
+}
+
+/*
+ * OFF out of the drive, under a host that reads it without a pause: the
+ * change shows through the whole wait for a pause, which ends at
+ * DRIVE_QUIET_LIMIT_MS, and its indication is over once the drive has left.
+ */
+ZTEST(start, test_off_quiet_limit)
+{
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call quiet;
+	struct host_call lend;
+	int64_t stopped;
+	int64_t end;
+	uint32_t reads;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_OFF_QUIET_LIMIT);
+
+	disk_prepare_volume(true, image_storage_off, sizeof(image_storage_off));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	lend_wait(1U, 1000, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	host_drive_lun(&lun);
+
+	/* Until the device leaves the bus: through the hold-off and the change. */
+	reads = host_drive_read_on(&lun);
+	stopped = k_uptime_get();
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the drive did not leave");
+
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	TC_PRINT("%u reads until %lld ms; pause from %lld to %lld ms: %d; removal from %lld to "
+		 "%lld ms\n",
+		 reads, stopped, quiet.called_ms, quiet.returned_ms, quiet.ret, removal.called_ms,
+		 removal.returned_ms);
+	zassert_true(reads > 0U, "no read passed");
+	zassert_true(stopped >= quiet.returned_ms, "the host stopped reading before the limit");
+	zassert_equal(quiet.ret, -EAGAIN, "the wait for a pause returned %d", quiet.ret);
+	zassert_between_inclusive(quiet.returned_ms - quiet.called_ms, DRIVE_QUIET_LIMIT_MS,
+				  DRIVE_QUIET_LIMIT_MS + LATE_MS, "the wait took %lld ms",
+				  quiet.returned_ms - quiet.called_ms);
+	zassert_true(withdraw.lent && (withdraw.called_ms >= quiet.returned_ms),
+		     "no withdraw after the wait");
+	zassert_false(removal.lent, "the drive was lent at the removal");
+	zassert_ok(removal.ret, "the removal failed (%d)", removal.ret);
+
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	check_disconnects(0U, 1U);
+	zassert_equal(disk_deinits(), 1U + lends_taken(), "%u DEINITs", disk_deinits());
+
+	/* The change shows until the removal has returned, and not after it. */
+	check_led_red_blink(quiet.called_ms + LATE_MS, removal.returned_ms, LED_5HZ_MS,
+			    (DRIVE_QUIET_LIMIT_MS / LED_5HZ_MS) - 2);
+	check_led_solid(PNP_STATUS_LED_GREEN, end + LED_TAIL_MS + LATE_MS);
+	/* Read last: the record now holds the whole time since the removal. */
+	zassert_equal(fake_led_first_on(PNP_STATUS_LED_RED, removal.returned_ms + LATE_MS), -1,
+		      "red after the removal");
+}
+
 /* A thread below the flow's: it runs only while the flow sleeps or waits. */
 #define LOW_STACK_SIZE 512
 #define LOW_PRIO       K_PRIO_PREEMPT(CONFIG_MAIN_THREAD_PRIORITY + 1)
@@ -2599,6 +3801,149 @@ ZTEST(start, test_restart_only)
 	zassert_true(runs > 0, "no thread below the flow ran in %d ms", RESTART_RUN_MS);
 	check_running();
 	zassert_true(flow_alive(), "the flow's thread ended");
+}
+
+/*
+ * A saved keyboard, restored after the drive alone: the restore leaves the
+ * drive as a statement would, and presents the saved keyboard again, which
+ * the payload then reads.
+ */
+ZTEST(start, test_restore_keyboard)
+{
+	struct host_call removals[2];
+	struct host_call withdraw;
+	struct host_call quiet;
+	int64_t joined;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_RESTORE_KEYBOARD);
+
+	disk_prepare_volume(true, image_restore_keyboard, sizeof(image_restore_keyboard));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity(TEST_VID, TEST_PID, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+
+	/* The host leaves the drive idle: the restore follows its configuration at once. */
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the keyboard did not leave");
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the drive did not leave");
+	host_attach(&desc);
+	check_desc(TEST_VID, TEST_PID, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+	check_interfaces(classes_keyboard, ARRAY_SIZE(classes_keyboard));
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_REMOVE, removals, 2U);
+	check_leave(&quiet, &withdraw, &removals[1]);
+
+	check_typed(reports_1z1, ARRAY_SIZE(reports_1z1));
+	check_prompt(joined);
+	check_complete(0U, 2U);
+}
+
+/*
+ * A saved OFF, restored after a keyboard: the restore takes the keyboard off
+ * the bus, and under it the payload reads 0 for the persona's variables.
+ */
+ZTEST(start, test_restore_off)
+{
+	struct host_call removal;
+	int64_t joined;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_RESTORE_OFF);
+
+	disk_prepare_volume(true, image_restore_off, sizeof(image_restore_off));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
+		      "the kept request did not come back cancelled");
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the keyboard did not leave");
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	zassert_equal(removal.functions, PNP_USB_FN_KEYBOARD, "set 0x%x removed",
+		      removal.functions);
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	check_prompt(joined);
+	check_complete(1U, 1U);
+}
+
+/* A restore of an empty slot, and one of the persona presented, change nothing. */
+ZTEST(start, test_restore_idle)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_RESTORE_IDLE);
+
+	disk_prepare_volume(true, image_restore_idle, sizeof(image_restore_idle));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	/* A payload that begins with a restore has no leading statement: the default keyboard. */
+	check_identity_default();
+	check_typed(reports_ab, ARRAY_SIZE(reports_ab));
+	zassert_equal(host_calls(HOST_CALL_REMOVE, NULL, 0U), 0U, "a set was removed");
+	check_complete(0U, 0U);
+}
+
+/*
+ * The slot keeps its persona across a restart of the payload: the restore
+ * that found it empty in the first run presents the saved keyboard in the
+ * second, at once after the leading statement's.
+ */
+ZTEST(start, test_slot_restart)
+{
+	int64_t joined;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SLOT_RESTART);
+
+	disk_prepare_volume(true, image_slot_restart, sizeof(image_slot_restart));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	/* The first run: the restore finds the slot empty. */
+	check_identity(TEST_VID, TEST_PID + 1U, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the keyboard did not leave");
+	host_attach(&desc);
+	check_desc(TEST_VID, TEST_PID, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+	host_configure();
+
+	/* The second run: the leading statement, then the restore of the saved keyboard. */
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the keyboard did not leave");
+	host_attach(&desc);
+	check_desc(TEST_VID, TEST_PID + 1U, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+	host_configure();
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the keyboard did not leave");
+	TC_PRINT("configured at %lld ms, removed at %lld ms\n", host_config_ms(),
+		 host_removed_ms());
+	zassert_true((host_removed_ms() - host_config_ms()) <= PROMPT_MS,
+		     "removed %lld ms after the configuration",
+		     host_removed_ms() - host_config_ms());
+	host_attach(&desc);
+	check_desc(TEST_VID, TEST_PID, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	check_prompt(joined);
+
+	/* The third run's leading statement: the host leaves it unconfigured, and the case ends. */
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the keyboard did not leave");
+	host_attach(&desc);
+	check_desc(TEST_VID, TEST_PID + 1U, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+	check_running();
 }
 
 static void *start_setup(void)

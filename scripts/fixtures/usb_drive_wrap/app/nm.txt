@@ -1,0 +1,27 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+10006e58 T __wrap_scsi_cmd	/workdir/plugnpwn-firmware/lib/usb_device/usb_device_storage.c:61
+20000150 t msc_0	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:1019
+1000d562 t msc_alloc_scsi_buf	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:153
+1000d5d2 t msc_bot_control_to_dev	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:804
+1000d592 t msc_bot_control_to_host	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:819
+20000164 t msc_bot_ctx_0	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:1019
+200003e6 t msc_bot_desc_0	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:1018
+1000d684 t msc_bot_disable	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:872
+1000d66c t msc_bot_enable	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:862
+1000d5f0 t msc_bot_feature_halt	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:787
+1000d574 t msc_bot_get_desc	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:880
+100038f0 t msc_bot_init	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:893
+10003968 t msc_bot_request_handler	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:846
+1000398c t msc_bot_schedule_reset	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:776
+10003940 t msc_buf_alloc_data	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:132
+1000d6ca T msc_free_scsi_buf	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:167
+1000d69a t msc_next_in_transfer_length	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:200
+1000d724 t msc_process_read	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:421
+1000d6da t msc_queue_bulk_in_ep	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:394
+1000d77e t msc_queue_write	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:286
+1000d632 t msc_stall_and_wait_for_recovery	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:277
+1000d57a t msc_stall_bulk_in_ep	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:269
+1000d586 t msc_stall_bulk_out_ep	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:261
+10003e74 T scsi_cmd	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc_scsi.c:867
+100039b0 t usbd_msc_thread	/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c:718

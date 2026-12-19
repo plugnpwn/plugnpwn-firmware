@@ -81,4 +81,5 @@ jobs:
           status=0
           python3 scripts/check_bootsel_sample.py "${images[@]}" || status=1
           python3 scripts/check_usb_early_wraps.py "${images[@]}" || status=1
+          python3 scripts/check_usb_drive_wrap.py "${images[@]}" || status=1
           exit "$status"

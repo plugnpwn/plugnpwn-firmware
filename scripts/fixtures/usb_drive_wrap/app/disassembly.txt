@@ -1,0 +1,109 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+zephyr.elf:     file format elf32-littlearm
+
+
+Disassembly of section text:
+
+100038f0 <msc_bot_init>:
+
+10003940 <msc_buf_alloc_data>:
+
+10003968 <msc_bot_request_handler>:
+
+1000398c <msc_bot_schedule_reset>:
+
+100039b0 <usbd_msc_thread>:
+10003a9a:	bl	10006e58 <__wrap_scsi_cmd>
+
+10006e58 <__wrap_scsi_cmd>:
+10006e58:	cmp	r2, #10
+10006e5a:	stmdb	sp!, {r4, r5, r6, r7, r8, r9, sl, lr}
+10006e5e:	mov	r8, r0
+10006e60:	mov	r6, r1
+10006e62:	mov	r7, r2
+10006e64:	mov	r9, r3
+10006e66:	bne.n	10006ed0 <__wrap_scsi_cmd+0x78>
+10006e68:	ldrb	r4, [r1, #0]
+10006e6a:	and.w	r4, r4, #253	@ 0xfd
+10006e6e:	sub.w	r3, r4, #40	@ 0x28
+10006e72:	negs	r4, r3
+10006e74:	adcs	r4, r3
+10006e76:	bl	10013848 <z_impl_k_uptime_ticks>
+10006e7a:	movs	r2, #10
+10006e7c:	movs	r3, #0
+10006e7e:	bl	10000638 <__aeabi_uldivmod>
+10006e82:	cmp	r0, #1
+10006e84:	mov	r2, r1
+10006e86:	sbcs.w	r1, r1, #0
+10006e8a:	mov	ip, r0
+10006e8c:	itt	lt
+10006e8e:	movlt	r2, #0
+10006e90:	movlt.w	ip, #1
+10006e94:	mrs	r1, BASEPRI
+10006e98:	movs	r3, #16
+10006e9a:	msr	BASEPRI_MAX, r3
+10006e9e:	ldr	r5, [pc, #52]	@ (10006ed4 <__wrap_scsi_cmd+0x7c>)
+10006ea0:	ldr	r3, [r5, #0]
+10006ea2:	adds	r3, #1
+10006ea4:	str	r3, [r5, #0]
+10006ea6:	cbz	r4, 10006eae <__wrap_scsi_cmd+0x56>
+10006ea8:	ldr	r3, [r5, #4]
+10006eaa:	adds	r3, #1
+10006eac:	str	r3, [r5, #4]
+10006eae:	ldr	r3, [pc, #40]	@ (10006ed8 <__wrap_scsi_cmd+0x80>)
+10006eb0:	strd	ip, r2, [r5, #8]
+10006eb4:	ldr	r3, [r3, #0]
+10006eb6:	msr	BASEPRI, r1
+10006eba:	cbz	r3, 10006ec0 <__wrap_scsi_cmd+0x68>
+10006ebc:	mov	r0, r4
+10006ebe:	blx	r3
+10006ec0:	mov	r3, r9
+10006ec2:	mov	r2, r7
+10006ec4:	mov	r1, r6
+10006ec6:	mov	r0, r8
+10006ec8:	ldmia.w	sp!, {r4, r5, r6, r7, r8, r9, sl, lr}
+10006ecc:	b.w	10003e74 <scsi_cmd>
+10006ed0:	movs	r4, #0
+10006ed2:	b.n	10006e76 <__wrap_scsi_cmd+0x1e>
+10006ed4:	.word	0x20001940
+10006ed8:	.word	0x20003610
+
+1000d562 <msc_alloc_scsi_buf>:
+
+1000d574 <msc_bot_get_desc>:
+
+1000d57a <msc_stall_bulk_in_ep>:
+
+1000d586 <msc_stall_bulk_out_ep>:
+
+1000d592 <msc_bot_control_to_host>:
+
+1000d5d2 <msc_bot_control_to_dev>:
+
+1000d5f0 <msc_bot_feature_halt>:
+
+1000d632 <msc_stall_and_wait_for_recovery>:
+
+1000d66c <msc_bot_enable>:
+
+1000d684 <msc_bot_disable>:
+
+1000d69a <msc_next_in_transfer_length>:
+
+1000d6ca <msc_free_scsi_buf>:
+
+1000d6da <msc_queue_bulk_in_ep>:
+
+1000d724 <msc_process_read>:
+
+1000d77e <msc_queue_write>:
+
+Disassembly of section datas:
+
+20000150 <msc_0>:
+
+20000164 <msc_bot_ctx_0>:
+
+200003e6 <msc_bot_desc_0>:

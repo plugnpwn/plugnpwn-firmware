@@ -63,15 +63,17 @@ tests:
   app.start.storage_first:
     extra_configs:
       - CONFIG_TEST_START_STORAGE_FIRST=y
+      - CONFIG_PNP_START_DRIVE_VENDOR="PnP Test"
+      - CONFIG_PNP_START_DRIVE_PRODUCT="Front Drive"
   app.start.hid_storage:
     extra_configs:
       - CONFIG_TEST_START_HID_STORAGE=y
   app.start.output_report:
     extra_configs:
       - CONFIG_TEST_START_OUTPUT_REPORT=y
-  app.start.storage_held:
+  app.start.storage_reports:
     extra_configs:
-      - CONFIG_TEST_START_STORAGE_HELD=y
+      - CONFIG_TEST_START_STORAGE_REPORTS=y
   app.start.unsupported_end:
     extra_configs:
       - CONFIG_TEST_START_UNSUPPORTED_END=y
@@ -81,9 +83,6 @@ tests:
   app.start.truncated_unpolled:
     extra_configs:
       - CONFIG_TEST_START_TRUNCATED_UNPOLLED=y
-  app.start.storage_unpolled:
-    extra_configs:
-      - CONFIG_TEST_START_STORAGE_UNPOLLED=y
   app.start.unsupported_unpolled:
     extra_configs:
       - CONFIG_TEST_START_UNSUPPORTED_UNPOLLED=y
@@ -174,6 +173,52 @@ tests:
   app.start.led_off_end:
     extra_configs:
       - CONFIG_TEST_START_LED_OFF_END=y
+  app.start.storage_registers:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_REGISTERS=y
+  app.start.empty_serial:
+    extra_configs:
+      - CONFIG_TEST_START_EMPTY_SERIAL=y
+  app.start.same_persona:
+    extra_configs:
+      - CONFIG_TEST_START_SAME_PERSONA=y
+  app.start.off_storage:
+    extra_configs:
+      - CONFIG_TEST_START_OFF_STORAGE=y
+  app.start.storage_lend_last:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_LEND_LAST=y
+      - CONFIG_PNP_START_DRIVE_LEND_FIRST=n
+  app.start.storage_no_host:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_NO_HOST=y
+  app.start.lend_no_card:
+    extra_configs:
+      - CONFIG_TEST_START_LEND_NO_CARD=y
+  app.start.quiet_limit:
+    extra_configs:
+      - CONFIG_TEST_START_QUIET_LIMIT=y
+  app.start.storage_look_withheld:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_LOOK_WITHHELD=y
+  app.start.present_fails:
+    extra_configs:
+      - CONFIG_TEST_START_PRESENT_FAILS=y
+  app.start.off_quiet_limit:
+    extra_configs:
+      - CONFIG_TEST_START_OFF_QUIET_LIMIT=y
   app.start.restart_only:
     extra_configs:
       - CONFIG_TEST_START_RESTART_ONLY=y
+  app.start.restore_keyboard:
+    extra_configs:
+      - CONFIG_TEST_START_RESTORE_KEYBOARD=y
+  app.start.restore_off:
+    extra_configs:
+      - CONFIG_TEST_START_RESTORE_OFF=y
+  app.start.restore_idle:
+    extra_configs:
+      - CONFIG_TEST_START_RESTORE_IDLE=y
+  app.start.slot_restart:
+    extra_configs:
+      - CONFIG_TEST_START_SLOT_RESTART=y

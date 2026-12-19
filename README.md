@@ -94,9 +94,9 @@ the device through the chip's boot ROM once the device's button has been release
 with the button held would start the USB boot loader. As an option it also restarts the
 device at once after a fatal error, without waiting for the button, so that the next start
 reads as a start after a fault; a fatal error in such a start halts the device, and only the
-watchdog, when it is armed, restarts it. The application arms the watchdog but does not use
-the restart after a fatal error yet. The library has run only in emulation, in QEMU. It
-builds for the device's board but has not run there.
+watchdog, when it is armed, restarts it. The application arms the watchdog and, outside its
+debug configuration, uses the restart after a fatal error. The library has run only in
+emulation, in QEMU. It builds for the device's board but has not run there.
 
 A library under `lib/usb_device/` holds the device's one context of the USB device stack and
 presents a set of functions to the USB host: the keyboard, a drive, or both, with vendor and

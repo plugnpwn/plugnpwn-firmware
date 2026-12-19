@@ -7,8 +7,9 @@
  * What the files of the start-up flow share. start.c runs the flow and the
  * payload, and keeps the event object on which the runner waits.
  * card_read.c reads the card under its deadline. keyboard.c presents the
- * identities, looks at the keyboard and waits for the host. port.c carries out
- * the payload's effects, and led.c keeps the status LED's categories.
+ * personas, lends the card to the host, looks at the set presented and waits
+ * for the host. port.c carries out the payload's effects, and led.c keeps the
+ * status LED's categories.
  */
 
 #ifndef PLUGNPWN_APP_START_PRIV_H_
@@ -34,9 +35,9 @@ enum start_led_cat {
 	START_LED_HOST_STOP,
 	/* From power-up to the card's result. */
 	START_LED_BOOT,
-	/* From the start of a presentation to usbd_enable(). */
+	/* From the start of a change of persona until its presentation returns. */
 	START_LED_ATTACKMODE,
-	/* While the keyboard is presented and not configured, and through the hold-off. */
+	/* While a set is presented and not configured, and through the hold-off. */
 	START_LED_ENUMERATION,
 	/* While reports go out, and one blink period after the last. */
 	START_LED_INJECTING,
@@ -69,7 +70,7 @@ bool start_card_wait(int64_t read_start, struct pnp_card_result *res);
 enum start_wait {
 	/* The default keyboard, at the start or at a restart. */
 	START_WAIT_FIRST,
-	/* The keyboard of an attack mode statement. */
+	/* The set of an attack mode statement. */
 	START_WAIT_STATEMENT,
 };
 
@@ -79,9 +80,8 @@ struct start_string {
 	uint16_t text[PNP_VM_STRING_MAX];
 };
 
-/* An identity with its values resolved: the payload's, or the defaults. */
+/* A persona: a mode and its identity, resolved from the payload's values and the defaults. */
 struct start_identity {
-	/* PNP_VM_MODE_OFF or PNP_VM_MODE_HID. */
 	enum pnp_vm_mode mode;
 	uint16_t vid;
 	uint16_t pid;
@@ -95,10 +95,12 @@ void start_identity_default(struct start_identity *id);
 void start_identity_from(const struct pnp_vm_attackmode *mode, struct start_identity *id);
 void start_present(const struct start_identity *id, enum start_wait kind);
 void start_leave_bus(void);
-void start_keyboard_arm(void);
+void start_usb_arm(void);
 bool start_has_identity(void);
-bool start_keyboard_presented(uint16_t *vid, uint16_t *pid);
-void start_keyboard_look(void);
+bool start_keyboard_presented(void);
+bool start_drive_alone(void);
+enum pnp_vm_mode start_persona(uint16_t *vid, uint16_t *pid);
+void start_usb_look(void);
 bool start_keyboard_can_send(int64_t *deadline_ms);
 
 /* port.c */
@@ -114,10 +116,8 @@ void start_release_keys(void);
 /* An end that the run loop carries out before the machine's next step. */
 enum start_request {
 	START_REQUEST_NONE,
-	/* Arming: no host configured the keyboard, three times in a row. */
+	/* Arming: no host configured the set presented, three times in a row. */
 	START_REQUEST_NO_HOST,
-	/* ATTACKMODE STORAGE, which this firmware cannot present. */
-	START_REQUEST_STORAGE,
 };
 
 void start_request(enum start_request request);

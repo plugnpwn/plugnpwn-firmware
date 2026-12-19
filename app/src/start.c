@@ -6,24 +6,28 @@
 /*
  * The start-up flow and the payload's runner. The device connects to the host
  * first, then the card is read under its deadline. A payload that loads is
- * run step by step on the caller's thread, after its keyboard identity is
- * presented: the default keyboard, or the one that the payload's leading
+ * run step by step on the caller's thread, after its first persona is
+ * presented: the default keyboard, or the set that the payload's leading
  * attack mode statement asks for.
  *
  * The flow reports its state and latches the first error. An error of the
  * start, a payload that ends before its first identity and a host that never
- * configures the keyboard arm the device: it leaves the bus, or stays off it.
- * A payload that ends early after an identity lets its keys go, and the device
- * stays. The LED latches a terminal indication for each of these ends.
+ * configures the set presented arm the device: it leaves the bus, or stays off
+ * it. A payload that ends early after an identity lets its keys go, and the
+ * device stays. The LED latches a terminal indication for each of these ends.
  *
  * The runner waits on one event object, which the device stack's messages and
  * the keyboard's changes post to, until an optional deadline; after each wake
- * it looks at the sources again. Three pauses are not waits on it: the card
- * read of the start, which has its own wait, the time off the bus before a
- * presentation, and the one tick that the run loop leaves the other threads
- * after a burst of steps. A wait or the port can request an end, which the
- * run loop carries out before the machine's next step. After the end the
- * runner goes on waiting and looking, for as long as the device is powered.
+ * it looks at the sources again. Under the drive alone every wait ends within
+ * half a second and looks again: the configuration reaches the runner only as
+ * a message of the stack, which can drop it. Some pauses are not waits on the
+ * event object: the card read of the start, which has its own wait, the time
+ * off the bus before a presentation, the one tick that the run loop leaves the
+ * other threads after a burst of steps, and the lend, the withdraw and the
+ * wait for a pause of the host, which the drive library ends by itself. A wait
+ * or the port can request an end, which the run loop carries out before the
+ * machine's next step. After the end the runner goes on waiting and looking,
+ * for as long as the device is powered.
  */
 
 #include <errno.h>
@@ -40,6 +44,7 @@
 #include <zephyr/usb/usbd_msg.h>
 
 #include <plugnpwn/card.h>
+#include <plugnpwn/drive.h>
 #include <plugnpwn/usb_device.h>
 #include <plugnpwn/usb_early.h>
 #include <plugnpwn/usb_keyboard.h>
@@ -55,6 +60,9 @@ LOG_MODULE_REGISTER(app, CONFIG_APP_LOG_LEVEL);
 
 /* The device stack's messages and the keyboard's changes. */
 #define EVENT_USB BIT(0)
+
+/* Under the drive alone, the longest wait before the runner looks again. */
+#define DRIVE_LOOK_MS 500
 
 static K_EVENT_DEFINE(events);
 
@@ -132,7 +140,7 @@ static void arm(enum pnp_start_error err, const char *reason)
 		latch(err);
 	}
 
-	start_keyboard_arm();
+	start_usb_arm();
 	enter(PNP_START_ARMING, reason);
 }
 
@@ -171,18 +179,9 @@ static void carry_out(void)
 	case START_REQUEST_NO_HOST:
 		/* The one terminal indication that no error latches. */
 		start_led_latch(START_LED_HOST_STOP);
-		arm(PNP_START_ERROR_NONE, "no host configured the keyboard");
+		arm(PNP_START_ERROR_NONE, "no host configured the set");
 		break;
-	case START_REQUEST_STORAGE:
 	default:
-		if (!start_has_identity()) {
-			LOG_ERR("payload ends: ATTACKMODE STORAGE before any identity");
-			arm(PNP_START_ERROR_INVALID, "the first statement cannot be carried out");
-			break;
-		}
-
-		LOG_ERR("payload ends early: ATTACKMODE STORAGE after an identity");
-		end_early("a statement cannot be carried out");
 		break;
 	}
 }
@@ -193,7 +192,7 @@ static void usb_message(const struct usbd_msg *msg)
 	if (msg->type == USBD_MSG_UDC_ERROR) {
 		/*
 		 * Counted and logged only: what the error disturbed shows in the
-		 * keyboard's state, which the next look reads.
+		 * state of the set, which the next look reads.
 		 */
 		udc_errors++;
 		LOG_WRN("controller error %d, %u since the start", msg->status, udc_errors);
@@ -212,12 +211,17 @@ static void keyboard_wake(void *user_data)
 
 void start_look(void)
 {
-	start_keyboard_look();
+	start_usb_look();
 }
 
 void start_wait(int64_t deadline_ms)
 {
 	k_timeout_t timeout = K_FOREVER;
+
+	/* A message of the stack may be lost, and the drive alone sends the runner nothing else. */
+	if (start_drive_alone()) {
+		deadline_ms = MIN(deadline_ms, k_uptime_get() + DRIVE_LOOK_MS);
+	}
 
 	/* From a request until the run loop takes it up, every wait returns at once. */
 	if (!start_requested()) {
@@ -386,6 +390,11 @@ static void flow(pnp_start_led_output_t led_output)
 	start_led_init(led_output);
 	start_led_open(START_LED_BOOT);
 	start_keyboard_init();
+	err = pnp_drive_init();
+	if (err != 0) {
+		/* Every lend then fails: a set with the drive shows the host no medium. */
+		LOG_ERR("drive init failed (%d)", err);
+	}
 
 	read_start = start_card_begin();
 	if (!start_card_wait(read_start, &res)) {

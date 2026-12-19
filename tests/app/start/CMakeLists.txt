@@ -49,3 +49,21 @@ zephyr_link_libraries(
   -Wl,--wrap=pnp_drive_withdraw
   -Wl,--wrap=pnp_drive_wait_quiet
 )
+
+# The flow gives the drive the application's version as its revision. The
+# build of the application generates zephyr/app_version.h from its VERSION
+# file; this test is built from its own directory, so it generates the header
+# from the same file, with the script that the build of the application runs.
+set(APP_VERSION_DIR ${CMAKE_CURRENT_BINARY_DIR}/app_version)
+set(APP_VERSION_H ${APP_VERSION_DIR}/zephyr/app_version.h)
+add_custom_command(
+  OUTPUT ${APP_VERSION_H}
+  COMMAND ${CMAKE_COMMAND} -DZEPHYR_BASE=${ZEPHYR_BASE}
+    -DOUT_FILE=${APP_VERSION_H}
+    -DVERSION_TYPE=APP
+    -DVERSION_FILE=${APP_DIR}/VERSION
+    -P ${ZEPHYR_BASE}/cmake/gen_version_h.cmake
+  DEPENDS ${APP_DIR}/VERSION)
+add_custom_target(start_app_version_h DEPENDS ${APP_VERSION_H})
+add_dependencies(app start_app_version_h)
+target_include_directories(app PRIVATE ${APP_VERSION_DIR})

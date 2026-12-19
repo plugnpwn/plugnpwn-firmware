@@ -58,16 +58,16 @@ config TEST_START_MID_OFF
 	bool "OFF in mid-payload, then ATTACKMODE HID"
 
 config TEST_START_STORAGE_FIRST
-	bool "ATTACKMODE STORAGE before any identity"
+	bool "A leading ATTACKMODE STORAGE, and a lend that takes long"
 
 config TEST_START_HID_STORAGE
-	bool "ATTACKMODE HID STORAGE: the keyboard alone"
+	bool "A leading ATTACKMODE HID STORAGE: the keyboard and the drive"
 
 config TEST_START_OUTPUT_REPORT
 	bool "The host's lock LEDs inside a delay"
 
-config TEST_START_STORAGE_HELD
-	bool "ATTACKMODE STORAGE while a key is held"
+config TEST_START_STORAGE_REPORTS
+	bool "Keys before, under and after the drive alone"
 
 config TEST_START_UNSUPPORTED_END
 	bool "A payload that types, then reaches an instruction it lacks"
@@ -77,9 +77,6 @@ config TEST_START_TRUNCATED_HOLD
 
 config TEST_START_TRUNCATED_UNPOLLED
 	bool "The cut HOLD, and a release that the host takes late"
-
-config TEST_START_STORAGE_UNPOLLED
-	bool "ATTACKMODE STORAGE with a key held, and a release taken late"
 
 config TEST_START_UNSUPPORTED_UNPOLLED
 	bool "The lacking instruction, and the machine's report taken late"
@@ -170,6 +167,39 @@ config TEST_START_INJECTING_LEDS_OFF
 
 config TEST_START_LED_OFF_END
 	bool "LED_OFF, then the end"
+
+config TEST_START_STORAGE_REGISTERS
+	bool "The reserved variables of the persona under every mode"
+
+config TEST_START_EMPTY_SERIAL
+	bool "An empty serial number with the drive, and without it"
+
+config TEST_START_SAME_PERSONA
+	bool "A statement of the persona presented, and ones that change it"
+
+config TEST_START_OFF_STORAGE
+	bool "A leading OFF, then the drive alone with a lend that takes long"
+
+config TEST_START_STORAGE_LEND_LAST
+	bool "The lend at the configuration, and a time-out after it"
+
+config TEST_START_STORAGE_NO_HOST
+	bool "The drive alone, and a host that never configures it"
+
+config TEST_START_LEND_NO_CARD
+	bool "A card that is missing at the lend"
+
+config TEST_START_QUIET_LIMIT
+	bool "A host that reads the drive without a pause at a change"
+
+config TEST_START_STORAGE_LOOK_WITHHELD
+	bool "The drive alone, and a configuration whose message is lost"
+
+config TEST_START_PRESENT_FAILS
+	bool "A later presentation of the drive that fails"
+
+config TEST_START_OFF_QUIET_LIMIT
+	bool "OFF out of the drive, and a host that reads it without a pause"
 
 config TEST_START_RESTART_ONLY
 	bool "A payload that only restarts"

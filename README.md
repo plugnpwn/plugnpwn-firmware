@@ -9,8 +9,8 @@ Firmware for PlugnPwn, a USB device for authorised security testing, education a
 automation. The device is designed to run payloads written in PnP Script:
 [PlugnPwn Studio][studio] compiles a script into a file named `inject.bin`, the file goes
 on the device's microSD card, and the firmware runs it when the device is plugged into a
-computer. So far it runs a payload only as a keyboard, and only in emulation: see
-[State](#state).
+computer. So far it runs a payload as a keyboard, as a drive on the microSD card or as
+both, and only in emulation: see [State](#state).
 
 The firmware is built on the [Zephyr RTOS][zephyr].
 
@@ -22,13 +22,16 @@ device yet.
 The repository was started from Zephyr's [example application][example-application], whose
 example code it no longer holds. The application is what the build command below builds.
 It connects the device to the USB host at once, reads `inject.bin` from the microSD card
-meanwhile, presents the keyboard that the payload asks for, or a default one, and runs the
-payload as that keyboard; the status LED shows each stage. It uses the libraries below. It
-has run only in emulation, in QEMU on Zephyr's virtual USB controllers against a disk in
-RAM. It builds for the device's board but has not run there. Later steps add the storage
-modes, the use of the button and the payload features that a keyboard alone does not cover,
-and at each step this section will say what works and whether it ran on the device or only
-in emulation.
+meanwhile, and runs the payload as what it asks for: a keyboard, a drive through which the
+host reads and writes the card, or both, with the ids and strings that the payload gives or
+default ones, or nothing on the bus. A payload that does not choose first runs as a
+default keyboard. Before the drive leaves the bus, the application waits, for a limited
+time, for a pause in the host's reads and writes. The status LED shows each stage. It uses
+the libraries below. It has run only in emulation, in QEMU on Zephyr's virtual USB
+controllers against a disk in RAM. It builds for the device's board but has not run there.
+Later steps add the use of the button and the payload features that the application does
+not cover yet, and at each step this section will say what works and whether it ran on the
+device or only in emulation.
 
 So far the repository has the board definition of the device, `plugnpwn/rp2350a/m33_0`
 (see [its page](boards/plugnpwn/plugnpwn/README.md)). The application builds for it; it has
@@ -62,13 +65,13 @@ the device's board but has not run there.
 
 A library under `lib/drive/` registers a disk that stands in front of the card's disk, for a
 logical unit of Zephyr's USB mass-storage class to name, such as the drive function of
-`lib/usb_device/`; the application does not use the front disk yet. Lent, the disk passes
-reads and writes to the card's sectors as they are; withdrawn, it reports no medium. While
-the card is lent, every call of the card library finds it busy. The library never mounts the
-card. Its tests call the disk as the mass-storage class does, and also run it under the
-drive function with the test as the USB host on Zephyr's virtual USB controllers; they have
-run only in QEMU against a disk in RAM. It builds for the device's board, under the drive
-function as well, but has not run there.
+`lib/usb_device/`; the application lends the card to the host through it for each
+presentation of the drive. Lent, the disk passes reads and writes to the card's sectors as
+they are; withdrawn, it reports no medium. While the card is lent, every call of the card
+library finds it busy. The library never mounts the card. Its tests call the disk as the
+mass-storage class does, and also run it under the drive function with the test as the USB
+host on Zephyr's virtual USB controllers; they have run only in QEMU against a disk in RAM.
+It builds for the device's board, under the drive function as well, but has not run there.
 
 A library under `lib/prng/` gives seeded pseudo-random numbers: a seed of any length fixes
 the whole sequence, the same on every device, and a draw below a bound gives each result
@@ -168,7 +171,7 @@ pull request.
 |---|---|
 | `west.yml` | The manifest: the Zephyr revision and the modules the firmware needs |
 | `zephyr/module.yml` | Makes the repository a Zephyr module, so that Zephyr finds its boards, bindings, drivers and snippets |
-| `app/` | The application: the start-up flow, which reads the payload from the card and runs it as a keyboard |
+| `app/` | The application: the start-up flow, which reads the payload from the card and runs it as a keyboard, a drive on the card or both |
 | `bringup/` | Bring-up images: small applications for the first power-up of a board |
 | `boards/` | Board definitions |
 | `snippets/` | Snippets, settings that a build adds with `-S <name>`: so far one, diagnostic only, that runs the PlugnPwn board's system clock at 125 MHz instead of 150 MHz |

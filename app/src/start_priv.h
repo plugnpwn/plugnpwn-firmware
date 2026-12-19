@@ -72,6 +72,8 @@ enum start_wait {
 	START_WAIT_FIRST,
 	/* The set of an attack mode statement. */
 	START_WAIT_STATEMENT,
+	/* The set of a restore of the saved attack mode. */
+	START_WAIT_RESTORE,
 };
 
 /* A string of an identity, as the payload gave it. */
@@ -94,6 +96,8 @@ void start_keyboard_init(void);
 void start_identity_default(struct start_identity *id);
 void start_identity_from(const struct pnp_vm_attackmode *mode, struct start_identity *id);
 void start_present(const struct start_identity *id, enum start_wait kind);
+void start_slot_save(void);
+void start_slot_restore(void);
 void start_leave_bus(void);
 void start_usb_arm(void);
 bool start_has_identity(void);

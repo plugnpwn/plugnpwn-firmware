@@ -35,6 +35,8 @@
  * that finds a configuration gone; a suspend does not stop it. The first two
  * time-outs present the set again, the third requests arming.
  * Every configuration seen starts the count again.
+ *
+ * One slot keeps a persona that the payload saved, until the chip starts again.
  */
 
 #include <errno.h>
@@ -94,6 +96,7 @@ static const struct device *const udc = DEVICE_DT_GET(DT_NODELABEL(zephyr_udc0))
 static const char *const wait_names[] = {
 	[START_WAIT_FIRST] = "default keyboard",
 	[START_WAIT_STATEMENT] = "attack mode statement",
+	[START_WAIT_RESTORE] = "restore of the attack mode",
 };
 
 /* The strings of the default keyboard. */
@@ -114,6 +117,10 @@ static bool armed;
 
 /* The persona presented last, or being presented. */
 static struct start_identity current;
+
+/* The saved persona; only a start of the chip empties the slot. */
+static struct start_identity slot;
+static bool slot_full;
 
 /* The latest disconnect; the next connect waits for the detach time from it. */
 static bool detached;
@@ -607,6 +614,29 @@ void start_usb_arm(void)
 {
 	armed = true;
 	start_leave_bus();
+}
+
+void start_slot_save(void)
+{
+	/* The first step follows the first identity, or is the leading statement. */
+	if (identity == IDENTITY_NONE) {
+		LOG_WRN("save: no persona yet");
+		return;
+	}
+
+	slot = current;
+	slot_full = true;
+	LOG_INF("persona saved: mode %d", (int)slot.mode);
+}
+
+void start_slot_restore(void)
+{
+	if (!slot_full) {
+		LOG_INF("restore: the slot is empty");
+		return;
+	}
+
+	start_present(&slot, START_WAIT_RESTORE);
 }
 
 bool start_has_identity(void)

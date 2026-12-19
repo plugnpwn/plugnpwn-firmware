@@ -204,6 +204,18 @@ config TEST_START_OFF_QUIET_LIMIT
 config TEST_START_RESTART_ONLY
 	bool "A payload that only restarts"
 
+config TEST_START_RESTORE_KEYBOARD
+	bool "A saved keyboard, restored after the drive alone"
+
+config TEST_START_RESTORE_OFF
+	bool "A saved OFF, restored after a keyboard"
+
+config TEST_START_RESTORE_IDLE
+	bool "A restore of an empty slot, and of the persona presented"
+
+config TEST_START_SLOT_RESTART
+	bool "The slot across a restart of the payload"
+
 endchoice
 
 rsource "../../../app/Kconfig.start"

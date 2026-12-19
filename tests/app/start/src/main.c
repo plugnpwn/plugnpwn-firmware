@@ -721,6 +721,109 @@ static const uint8_t reports_hello_refused[][REPORT_SIZE] = {
 	{0x00, 0x00, 0x0f}, {0x00},
 	{0x00, 0x00, 0x12}, {0x00},
 };
+
+/*
+ * ATTACKMODE HID VID_1209 PID_0001
+ * SAVE_ATTACKMODE
+ * ATTACKMODE STORAGE
+ * RESTORE_ATTACKMODE
+ * VAR $K = ( $_CURRENT_ATTACKMODE + 29 )
+ * INJECT_VAR $K
+ * $K = ( $_CURRENT_VID - 0x08F5 )
+ * INJECT_VAR $K
+ * $K = ( $_CURRENT_PID - 0x00E2 )
+ * INJECT_VAR $K
+ *
+ * The save and the restore as vector slot/is-no-mode-statement writes them,
+ * the rest as in image_id_literal and image_hid_storage. After the restore the
+ * payload reads mode 1 and the ids of the keyboard: the keys 1, z and 1.
+ */
+static const uint8_t image_restore_keyboard[] = {
+	/* The pool: the two ids as written, $K, then the constants. */
+	0xe8, 0xe8, 0x12, 0x09, 0x00, 0x01, 0x00, 0x00, 0x1d, 0x00, 0xf5, 0x08, 0xe2, 0x00,
+	0xe8, 0xe8,
+	0xf1, 0xf1, 0xf5, 0xf5, 0x00, 0x01, 0xf6, 0xf6, 0x00, 0x02, 0xf1, 0xf1,
+	0xea, 0xe9,
+	0xf2, 0xf2, 0xf2, 0xf2,
+	0xeb, 0xe9,
+	0xe8, 0x01, 0x00, 0x03, 0xa0, 0x42, 0x00, 0x04, 0xe8, 0x02,
+	0xe9, 0xe9, 0x00, 0x03,
+	0xe8, 0x01, 0x00, 0x03, 0x9b, 0x42, 0x00, 0x05, 0xe8, 0x03,
+	0xe9, 0xe9, 0x00, 0x03,
+	0xe8, 0x01, 0x00, 0x03, 0x9c, 0x42, 0x00, 0x06, 0xe8, 0x03,
+	0xe9, 0xe9, 0x00, 0x03,
+};
+
+static const uint8_t reports_1z1[][REPORT_SIZE] = {
+	{0x00, 0x00, 0x1e}, {0x00},
+	{0x00, 0x00, 0x1d}, {0x00},
+	{0x00, 0x00, 0x1e}, {0x00},
+};
+
+/*
+ * ATTACKMODE OFF
+ * SAVE_ATTACKMODE
+ * ATTACKMODE HID
+ * STRING a
+ * RESTORE_ATTACKMODE
+ * VAR $K = ( $_CURRENT_ATTACKMODE + $_CURRENT_VID )
+ * $K = ( $K + $_CURRENT_PID )
+ * $K = ( $K + 5 )
+ * ATTACKMODE HID
+ * INJECT_VAR $K
+ *
+ * The save and the restore as in image_restore_keyboard. Under the restored
+ * OFF the payload reads 0 for all three variables: the key b.
+ */
+static const uint8_t image_restore_off[] = {
+	/* The pool: $K, then the constant. */
+	0xe8, 0xe8, 0x00, 0x00, 0x05, 0x00, 0xe8, 0xe8,
+	0xf0, 0xf0, 0xf0, 0xf0,
+	0xea, 0xe9,
+	0xf1, 0xf1, 0xf1, 0xf1,
+	0x04, 0x00,
+	0xeb, 0xe9,
+	0xe8, 0x01, 0x00, 0x01, 0xa0, 0x42, 0x9b, 0x42, 0xe8, 0x02,
+	0xe8, 0x01, 0x00, 0x01, 0x00, 0x01, 0x9c, 0x42, 0xe8, 0x02,
+	0xe8, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x02, 0xe8, 0x02,
+	0xf1, 0xf1, 0xf1, 0xf1,
+	0xe9, 0xe9, 0x00, 0x01,
+};
+
+/*
+ * RESTORE_ATTACKMODE
+ * STRING a
+ * SAVE_ATTACKMODE
+ * RESTORE_ATTACKMODE
+ * STRING b
+ *
+ * The save and the restore as in image_restore_keyboard.
+ */
+static const uint8_t image_restore_idle[] = {
+	0xeb, 0xe9, 0x04, 0x00, 0xea, 0xe9, 0xeb, 0xe9, 0x05, 0x00,
+};
+
+/*
+ * ATTACKMODE HID VID_1209 PID_0002
+ * RESTORE_ATTACKMODE
+ * STRING a
+ * ATTACKMODE HID VID_1209 PID_0001
+ * SAVE_ATTACKMODE
+ * RESTART_PAYLOAD
+ *
+ * The statements as in image_same_persona, the save and the restore as in
+ * image_restore_keyboard, RESTART_PAYLOAD as in image_restart.
+ */
+static const uint8_t image_slot_restart[] = {
+	/* The pool: the vendor id and the two product ids as written. */
+	0xe8, 0xe8, 0x12, 0x09, 0x00, 0x01, 0x00, 0x02, 0xe8, 0xe8,
+	0xf1, 0xf1, 0xf5, 0xf5, 0x00, 0x01, 0xf6, 0xf6, 0x00, 0x03, 0xf1, 0xf1,
+	0xeb, 0xe9,
+	0x04, 0x00,
+	0xf1, 0xf1, 0xf5, 0xf5, 0x00, 0x01, 0xf6, 0xf6, 0x00, 0x02, 0xf1, 0xf1,
+	0xea, 0xe9,
+	0xea, 0xf1,
+};
 /* clang-format on */
 
 /* The delay of image_red_long_delay. */
@@ -3698,6 +3801,149 @@ ZTEST(start, test_restart_only)
 	zassert_true(runs > 0, "no thread below the flow ran in %d ms", RESTART_RUN_MS);
 	check_running();
 	zassert_true(flow_alive(), "the flow's thread ended");
+}
+
+/*
+ * A saved keyboard, restored after the drive alone: the restore leaves the
+ * drive as a statement would, and presents the saved keyboard again, which
+ * the payload then reads.
+ */
+ZTEST(start, test_restore_keyboard)
+{
+	struct host_call removals[2];
+	struct host_call withdraw;
+	struct host_call quiet;
+	int64_t joined;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_RESTORE_KEYBOARD);
+
+	disk_prepare_volume(true, image_restore_keyboard, sizeof(image_restore_keyboard));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity(TEST_VID, TEST_PID, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+
+	/* The host leaves the drive idle: the restore follows its configuration at once. */
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the keyboard did not leave");
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the drive did not leave");
+	host_attach(&desc);
+	check_desc(TEST_VID, TEST_PID, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+	check_interfaces(classes_keyboard, ARRAY_SIZE(classes_keyboard));
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_REMOVE, removals, 2U);
+	check_leave(&quiet, &withdraw, &removals[1]);
+
+	check_typed(reports_1z1, ARRAY_SIZE(reports_1z1));
+	check_prompt(joined);
+	check_complete(0U, 2U);
+}
+
+/*
+ * A saved OFF, restored after a keyboard: the restore takes the keyboard off
+ * the bus, and under it the payload reads 0 for the persona's variables.
+ */
+ZTEST(start, test_restore_off)
+{
+	struct host_call removal;
+	int64_t joined;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_RESTORE_OFF);
+
+	disk_prepare_volume(true, image_restore_off, sizeof(image_restore_off));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
+		      "the kept request did not come back cancelled");
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the keyboard did not leave");
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	zassert_equal(removal.functions, PNP_USB_FN_KEYBOARD, "set 0x%x removed",
+		      removal.functions);
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	check_prompt(joined);
+	check_complete(1U, 1U);
+}
+
+/* A restore of an empty slot, and one of the persona presented, change nothing. */
+ZTEST(start, test_restore_idle)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_RESTORE_IDLE);
+
+	disk_prepare_volume(true, image_restore_idle, sizeof(image_restore_idle));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	/* A payload that begins with a restore has no leading statement: the default keyboard. */
+	check_identity_default();
+	check_typed(reports_ab, ARRAY_SIZE(reports_ab));
+	zassert_equal(host_calls(HOST_CALL_REMOVE, NULL, 0U), 0U, "a set was removed");
+	check_complete(0U, 0U);
+}
+
+/*
+ * The slot keeps its persona across a restart of the payload: the restore
+ * that found it empty in the first run presents the saved keyboard in the
+ * second, at once after the leading statement's.
+ */
+ZTEST(start, test_slot_restart)
+{
+	int64_t joined;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SLOT_RESTART);
+
+	disk_prepare_volume(true, image_slot_restart, sizeof(image_slot_restart));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	/* The first run: the restore finds the slot empty. */
+	check_identity(TEST_VID, TEST_PID + 1U, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the keyboard did not leave");
+	host_attach(&desc);
+	check_desc(TEST_VID, TEST_PID, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+	host_configure();
+
+	/* The second run: the leading statement, then the restore of the saved keyboard. */
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the keyboard did not leave");
+	host_attach(&desc);
+	check_desc(TEST_VID, TEST_PID + 1U, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+	host_configure();
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the keyboard did not leave");
+	TC_PRINT("configured at %lld ms, removed at %lld ms\n", host_config_ms(),
+		 host_removed_ms());
+	zassert_true((host_removed_ms() - host_config_ms()) <= PROMPT_MS,
+		     "removed %lld ms after the configuration",
+		     host_removed_ms() - host_config_ms());
+	host_attach(&desc);
+	check_desc(TEST_VID, TEST_PID, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	check_prompt(joined);
+
+	/* The third run's leading statement: the host leaves it unconfigured, and the case ends. */
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the keyboard did not leave");
+	host_attach(&desc);
+	check_desc(TEST_VID, TEST_PID + 1U, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+	check_running();
 }
 
 static void *start_setup(void)

@@ -13,6 +13,8 @@
  * attack mode statement presents its persona. The LED commands and
  * flags go to the status LED, and the current persona answers
  * the reserved variables that describe it.
+ *
+ * A save and a restore of the attack mode go to the slot that keeps one.
  */
 
 #include <errno.h>
@@ -197,6 +199,18 @@ static void port_reserved_set(void *ctx, uint16_t id, uint16_t value)
 	start_led_flag(id, value);
 }
 
+/* Returns once the persona has changed, if it does: the step does nothing after the call. */
+static void port_mode_slot(void *ctx, enum pnp_vm_mode_slot what)
+{
+	ARG_UNUSED(ctx);
+
+	if (what == PNP_VM_MODE_SLOT_SAVE) {
+		start_slot_save();
+	} else {
+		start_slot_restore();
+	}
+}
+
 const struct pnp_vm_port start_port = {
 	.report = port_report,
 	.led = port_led,
@@ -205,6 +219,7 @@ const struct pnp_vm_port start_port = {
 	.reserved_get = port_reserved_get,
 	.reserved_set = port_reserved_set,
 	.trace = NULL,
+	.mode_slot = port_mode_slot,
 };
 
 void start_release_keys(void)

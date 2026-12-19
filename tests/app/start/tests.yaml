@@ -210,3 +210,15 @@ tests:
   app.start.restart_only:
     extra_configs:
       - CONFIG_TEST_START_RESTART_ONLY=y
+  app.start.restore_keyboard:
+    extra_configs:
+      - CONFIG_TEST_START_RESTORE_KEYBOARD=y
+  app.start.restore_off:
+    extra_configs:
+      - CONFIG_TEST_START_RESTORE_OFF=y
+  app.start.restore_idle:
+    extra_configs:
+      - CONFIG_TEST_START_RESTORE_IDLE=y
+  app.start.slot_restart:
+    extra_configs:
+      - CONFIG_TEST_START_SLOT_RESTART=y

@@ -13,20 +13,26 @@ config PNP_START_ANSWER_MARGIN_MS
 	help
 	  The host waits up to 500 ms for the first data packet of a request.
 	  When the device keeps a request of the host while it reads the card,
-	  the read ends at the latest this long before those 500 ms run out.
-	  The margin covers what comes between the card's result and the
-	  answer: the machine's initialisation and first step, the identity,
-	  usbd_init(), usbd_enable() and the stack's answer.
+	  the read ends at the latest this long before those 500 ms run out,
+	  and so does the wait for the card worker's lend before the first
+	  presentation. The margin covers what comes between the card's
+	  result and the answer: the machine's initialisation and first step,
+	  the identity, usbd_init(), usbd_enable() and the stack's answer. A
+	  start that arms at once, with no machine to initialise, uses the
+	  same margin.
 
 config PNP_START_CARD_CAP_MS
 	int "Longest time for the card read [ms]"
 	default 1500
 	range 1 60000
 	help
-	  The card read ends at the latest this long after it started, with
-	  or without a request of the host. A card may take up to one second
-	  to initialise; the rest covers the mount and the read. A read that
-	  ends here gives the state of a missing card.
+	  The card read ends at the latest this long after the card worker
+	  started, with or without a request of the host. A card may take up
+	  to one second to initialise; the rest covers the mount and the
+	  read. A read that ends here gives the state of a missing card. The
+	  wait for the worker's lend before the first presentation ends by
+	  the same time, and the set is presented then, with the medium
+	  following when the lend ends.
 
 config PNP_START_ENUM_TIMEOUT_MS
 	int "Time for the host to configure the set presented [ms]"
@@ -38,23 +44,26 @@ config PNP_START_ENUM_TIMEOUT_MS
 	  starts again when the flow finds that a configuration has gone, and
 	  a suspend of the bus does not stop it. The first and the second
 	  time-out each take the set off the bus and present it again; the
-	  third arms the device, which then stays off the bus. Every
-	  configuration that the flow sees starts the count again, and each
-	  presentation counts its own. A report has no time-out: it waits
-	  until the host takes it.
+	  third arms the device, which then presents the drive alone and has
+	  no time-out of its own. Every configuration that the flow sees
+	  starts the count again, and each presentation counts its own. A
+	  report has no time-out: it waits until the host takes it.
 
 config PNP_START_DRIVE_LEND_FIRST
 	bool "Lend the card before a set with the drive is presented"
 	default y
 	help
 	  A set with the drive is presented with the card already lent, so
-	  that the host's first command finds the medium. The presentation
-	  that takes the early connect over is the exception: it answers a
-	  request that the host is waiting for, so it comes first, and the
-	  card is lent directly after it. Without this option every set with
-	  the drive is presented without the medium, and the card is lent
-	  once per presentation, when the flow first finds the set
-	  configured.
+	  that the host's first command finds the medium. The card worker
+	  makes the lend for the presentation that takes the early connect
+	  over, which answers a request that the host may be waiting for:
+	  the flow waits for that lend only until the start's deadline, and
+	  the host finds the medium when the lend ends. Without this option
+	  every set with the drive is presented without the medium, and the
+	  card is lent once per presentation, when the flow first finds the
+	  set configured. An armed device lends it in the same way and, while
+	  the read of a slow card still holds the card, tries again at each
+	  later look that finds the set configured.
 
 config PNP_START_DRIVE_QUIET_MS
 	int "Pause of the host before the card is withdrawn [ms]"

@@ -21,7 +21,9 @@
  * bot.c. Further wraps record what the flow's thread does: each look, through
  * the one call of pnp_usb_keyboard_suspended() that every look makes, and
  * each lend, withdraw, wait for a pause of the host, presentation and removal
- * of a set. The wrap of pnp_usb_device_present() can also fail the flow's next
+ * of a set. They record these calls of the card worker as well, with the
+ * thread that made each, and the stack that the worker had used when its lend
+ * returned. The wrap of pnp_usb_device_present() can also fail the flow's next
  * presentation.
  */
 
@@ -69,7 +71,7 @@ struct host_disconnects {
  */
 #define HOST_XFER_MAX 512U
 
-/* What the flow's thread called, recorded by the wraps. */
+/* What the flow's thread or the card worker called, recorded by the wraps. */
 enum host_call_kind {
 	/* pnp_drive_lend(). */
 	HOST_CALL_LEND,
@@ -84,7 +86,15 @@ enum host_call_kind {
 	HOST_CALL_KINDS,
 };
 
-/* One call of the flow's thread. */
+/* The threads whose calls the wraps record. */
+enum host_caller {
+	/* The flow's thread: the payload's runner. */
+	HOST_CALLER_FLOW,
+	/* The card worker, the thread that the flow names "card". */
+	HOST_CALLER_WORKER,
+};
+
+/* One call of the flow's thread or of the card worker. */
 struct host_call {
 	/* Uptimes at the call and at its return, and what it returned. */
 	int64_t called_ms;
@@ -93,6 +103,8 @@ struct host_call {
 	/* At the call: the set presented, and whether the drive was lent. */
 	uint32_t functions;
 	bool lent;
+	/* The thread that made the call. */
+	enum host_caller caller;
 };
 
 /* Enables the host controller. Once, before the flow starts. */
@@ -233,10 +245,18 @@ void host_drive_lun(struct bot_lun *lun);
 uint32_t host_drive_read_on(struct bot_lun *lun);
 
 /*
- * Copies up to @p max of the flow's calls of @p kind, oldest first, and returns
- * their number, which may be larger than @p max.
+ * Copies up to @p max of the calls of @p kind that the flow's thread and the
+ * card worker made, oldest first, and returns their number, which may be
+ * larger than @p max.
  */
 size_t host_calls(enum host_call_kind kind, struct host_call *out, size_t max);
+
+/*
+ * The stack that the card worker had used when its lend returned, and the
+ * stack's size: the worker ends after its lend without a release of the disk.
+ * Returns false before a lend of the worker has returned.
+ */
+bool host_worker_stack(size_t *used, size_t *size);
 
 /*
  * The flow's next pnp_usb_device_present() returns @p err without reaching the

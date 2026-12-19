@@ -20,18 +20,22 @@ Early development: there is no release, and nothing in this repository has run o
 device yet.
 
 The repository was started from Zephyr's [example application][example-application], whose
-example code it no longer holds. The application is what the build command below builds.
-It connects the device to the USB host at once, reads `inject.bin` from the microSD card
-meanwhile, and runs the payload as what it asks for: a keyboard, a drive through which the
-host reads and writes the card, or both, with the ids and strings that the payload gives or
-default ones, or nothing on the bus. A payload that does not choose first runs as a
-default keyboard. Before the drive leaves the bus, the application waits, for a limited
-time, for a pause in the host's reads and writes. The status LED shows each stage. It uses
-the libraries below. It has run only in emulation, in QEMU on Zephyr's virtual USB
-controllers against a disk in RAM. It builds for the device's board but has not run there.
-Later steps add the use of the button and the payload features that the application does
-not cover yet, and at each step this section will say what works and whether it ran on the
-device or only in emulation.
+example code it no longer holds. The application is what the build command below builds. It
+connects the device to the USB host at once. After a power-on it reads `inject.bin` from the
+microSD card meanwhile, and runs the payload as what it asks for: a keyboard, a drive
+through which the host reads and writes the card, or both, with the ids and strings that the
+payload gives or default ones, or nothing on the bus. A payload that does not choose first
+runs as a default keyboard. Before the drive leaves the bus, the application waits, for a
+limited time, for a pause in the host's reads and writes. Every other start, such as one
+after a reset by the watchdog or after a fatal error, an error of the start, a payload that
+fails at its first choice, and a host that never configures what the device presents arm the
+device: no payload runs until the power goes, and the device presents the drive alone with
+the default ids and strings, with the card lent to the host whenever it can be. The status
+LED shows each stage. It uses the libraries below. It has run only in emulation, in QEMU on
+Zephyr's virtual USB controllers against a disk in RAM. It builds for the device's board but
+has not run there. Later steps add the use of the button and the payload features that the
+application does not cover yet, and at each step this section will say what works and
+whether it ran on the device or only in emulation.
 
 So far the repository has the board definition of the device, `plugnpwn/rp2350a/m33_0`
 (see [its page](boards/plugnpwn/plugnpwn/README.md)). The application builds for it; it has
@@ -90,9 +94,9 @@ the device through the chip's boot ROM once the device's button has been release
 with the button held would start the USB boot loader. As an option it also restarts the
 device at once after a fatal error, without waiting for the button, so that the next start
 reads as a start after a fault; a fatal error in such a start halts the device, and only the
-watchdog, when it is armed, restarts it. The application does not arm the watchdog yet, nor
-use the restart after a fatal error. It has run only in emulation, in QEMU. It builds for
-the device's board but has not run there.
+watchdog, when it is armed, restarts it. The application arms the watchdog and, outside its
+debug configuration, uses the restart after a fatal error. The library has run only in
+emulation, in QEMU. It builds for the device's board but has not run there.
 
 A library under `lib/usb_device/` holds the device's one context of the USB device stack and
 presents a set of functions to the USB host: the keyboard, a drive, or both, with vendor and

@@ -4,13 +4,23 @@
  */
 
 /*
- * The card read and its deadline. A thread of its own reads the payload file
- * whole and signals; the card library gives the card back before it returns.
- * The flow waits for the signal in short slices and reads the early connect's
- * status after each, so that the read ends in time for a request of the host
- * that the device keeps unanswered. A result that comes after the deadline is
- * dropped: the thread finishes on its own, and nothing else touches the card
- * or its buffer.
+ * The card worker: one thread per start of the chip, which does its jobs in
+ * order and then ends.
+ *
+ * The first job, after a power-on only, reads the payload file whole and
+ * signals; the card library gives the card back before it returns. The flow
+ * waits for the signal in short slices and reads the early connect's status
+ * after each, so that the read ends in time for a request of the host that
+ * the device keeps unanswered. A result that comes after the deadline is
+ * dropped, and the worker goes on to its next job when the read ends.
+ *
+ * The second job waits, without polling, for the runner's one word: lend the
+ * card for the first presentation, or end. A word given while the read still
+ * runs is taken up when the read has ended. On a lend the worker lends the
+ * card once, keeps the result, marks the lend ended and wakes the runner. The
+ * runner waits for that end under the start's deadline before the first
+ * presentation, and without a deadline before any card call of its own and
+ * before it takes a set off the bus.
  */
 
 #include <stdbool.h>
@@ -20,6 +30,7 @@
 #include <zephyr/sys/util.h>
 
 #include <plugnpwn/card.h>
+#include <plugnpwn/drive.h>
 #include <plugnpwn/usb_early.h>
 
 #include "start_priv.h"
@@ -29,10 +40,11 @@
 #define CARD_PATH  CARD_MOUNT "/inject.bin"
 
 /*
- * Measured in emulation, the FAT mount and read of a test disk use 400 bytes.
- * On the board the SD stack's initialisation of the card comes on top. The
- * size is expected to leave room for it, which the first run on the board has
- * to confirm.
+ * The worker carries the read and then the lend, and both initialise the
+ * card. In emulation, against a test disk in RAM, the read used at most 416
+ * bytes of the stack, and a lend without a read at most 272. On the board the
+ * SD stack's initialisation of the card comes on top of either: the first run
+ * on the board has to confirm that the size leaves room for it.
  */
 #define CARD_STACK_SIZE 2048
 
@@ -45,38 +57,77 @@
 /* The longest wait between two reads of the early connect's status. */
 #define SLICE_MS 10
 
+/* The read has ended, and its result is kept. */
+#define WORKER_READ_DONE BIT(0)
+/* The runner's word. */
+#define WORKER_WORD_LEND BIT(1)
+#define WORKER_WORD_END  BIT(2)
+/* The lend has ended, and its result is kept. */
+#define WORKER_LEND_DONE BIT(3)
+
 BUILD_ASSERT(CONFIG_MAIN_THREAD_PRIORITY >= 0, "the runner must be preemptible");
 
 static K_THREAD_STACK_DEFINE(card_stack, CARD_STACK_SIZE);
 static struct k_thread card_thread;
 static struct pnp_card_result card_result;
-static K_SEM_DEFINE(card_done, 0, 1);
+static int lend_result;
+
+/*
+ * The worker writes a result before it posts the bit that tells of it, and
+ * the runner reads a result only after a wait or a test of the event object
+ * has returned that bit. Both calls take the object's lock, which orders the
+ * write before the read; no bit is ever cleared, and a result never changes
+ * once its bit is posted.
+ */
+static K_EVENT_DEFINE(worker_events);
+
+/* The worker's start, from which the deadline of the start runs. */
+static int64_t worker_start;
+
+/* The runner's own record: the word was lend, and the lend's result is taken. */
+static bool lend_asked;
+static bool lend_taken;
 
 static void card_entry(void *p1, void *p2, void *p3)
 {
-	ARG_UNUSED(p1);
+	const bool read = (uintptr_t)p1 != 0U;
+	uint32_t word;
+
 	ARG_UNUSED(p2);
 	ARG_UNUSED(p3);
 
-	pnp_card_read(CARD_DISK, CARD_MOUNT, CARD_PATH, &card_result);
-	k_sem_give(&card_done);
+	if (read) {
+		pnp_card_read(CARD_DISK, CARD_MOUNT, CARD_PATH, &card_result);
+		(void)k_event_post(&worker_events, WORKER_READ_DONE);
+	}
+
+	word = k_event_wait(&worker_events, WORKER_WORD_LEND | WORKER_WORD_END, false, K_FOREVER);
+	if ((word & WORKER_WORD_LEND) == 0U) {
+		return;
+	}
+
+	/* The read has given the card's token back, and the runner makes no card call now. */
+	lend_result = pnp_drive_lend(K_NO_WAIT);
+	(void)k_event_post(&worker_events, WORKER_LEND_DONE);
+	start_post_card();
 }
 
-int64_t start_card_begin(void)
+int64_t start_card_begin(bool read)
 {
-	const int64_t start = k_uptime_get();
+	worker_start = k_uptime_get();
 
 	(void)k_thread_create(&card_thread, card_stack, K_THREAD_STACK_SIZEOF(card_stack),
-			      card_entry, NULL, NULL, NULL, CARD_PRIO, 0, K_NO_WAIT);
+			      card_entry, (void *)(uintptr_t)(read ? 1U : 0U), NULL, NULL,
+			      CARD_PRIO, 0, K_NO_WAIT);
 	(void)k_thread_name_set(&card_thread, "card");
 
-	return start;
+	return worker_start;
 }
 
 /*
- * The deadline of the read: the cap from its start, or earlier for a request
- * that the device keeps and that came after the latest bus reset. A request
- * from before the latest reset is stale: the host asks again.
+ * The deadline of the start: the cap from the worker's start, or earlier for
+ * a request that the device keeps and that came after the latest bus reset. A
+ * request from before the latest reset is stale: the host asks again.
  */
 static int64_t card_deadline(int64_t read_start)
 {
@@ -92,7 +143,8 @@ static int64_t card_deadline(int64_t read_start)
 	return deadline;
 }
 
-bool start_card_wait(int64_t read_start, struct pnp_card_result *res)
+/* Waits for @p bit until the deadline of the start; true once the worker has posted it. */
+static bool deadline_wait(int64_t read_start, uint32_t bit)
 {
 	for (;;) {
 		/* Read again after each slice: a newer request moves the deadline. */
@@ -103,9 +155,62 @@ bool start_card_wait(int64_t read_start, struct pnp_card_result *res)
 			return false;
 		}
 
-		if (k_sem_take(&card_done, K_TIMEOUT_ABS_MS(MIN(now + SLICE_MS, deadline))) == 0) {
-			*res = card_result;
+		if (k_event_wait(&worker_events, bit, false,
+				 K_TIMEOUT_ABS_MS(MIN(now + SLICE_MS, deadline))) != 0U) {
 			return true;
 		}
 	}
+}
+
+bool start_card_wait(int64_t read_start, struct pnp_card_result *res)
+{
+	if (!deadline_wait(read_start, WORKER_READ_DONE)) {
+		return false;
+	}
+
+	*res = card_result;
+
+	return true;
+}
+
+/* The runner gives its word once per start of the chip. */
+void start_card_word(bool lend)
+{
+	lend_asked = lend;
+	(void)k_event_post(&worker_events, lend ? WORKER_WORD_LEND : WORKER_WORD_END);
+}
+
+/* Until the lend has ended or the start's deadline has passed; at once without a lend. */
+void start_card_lend_wait_deadline(void)
+{
+	if (lend_asked) {
+		(void)deadline_wait(worker_start, WORKER_LEND_DONE);
+	}
+}
+
+/* Until the lend has ended; the card's own time-outs bound it. At once without a lend. */
+void start_card_lend_wait(void)
+{
+	if (lend_asked) {
+		(void)k_event_wait(&worker_events, WORKER_LEND_DONE, false, K_FOREVER);
+	}
+}
+
+/* A lend of the worker is asked and has not ended. */
+bool start_card_lending(void)
+{
+	return lend_asked && (k_event_test(&worker_events, WORKER_LEND_DONE) == 0U);
+}
+
+/* The result of the worker's lend, once it has ended: true, and only once. */
+bool start_card_lend_result(int *err)
+{
+	if (!lend_asked || lend_taken || (k_event_test(&worker_events, WORKER_LEND_DONE) == 0U)) {
+		return false;
+	}
+
+	lend_taken = true;
+	*err = lend_result;
+
+	return true;
 }

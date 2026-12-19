@@ -76,8 +76,11 @@
 /* The flow's looks that the record keeps, the latest ones: more than any window of a case. */
 #define LOOK_MAX 256U
 
-/* The flow's calls of each kind that the record keeps: more than any case makes. */
+/* The calls of each kind that the record keeps: more than any case makes. */
 #define CALL_MAX 8U
+
+/* The name that the flow gives the card worker: the wraps record its calls too. */
+#define WORKER_NAME "card"
 
 /* The block that the host reads again and again. */
 #define READ_BLOCK_SIZE 512U
@@ -151,10 +154,15 @@ static atomic_t withheld;
 
 static struct host_disconnects disconnects;
 
-/* The flow's thread: the wraps record its looks and calls, and no other thread's. */
+/* The flow's thread: the wraps record its looks and calls. */
 static k_tid_t flow_tid;
 
-/* The flow's looks and calls, under the lock: the flow's thread writes them. */
+/* The stack that the card worker had used when its lend returned. */
+static bool worker_stack_known;
+static size_t worker_stack_used;
+static size_t worker_stack_size;
+
+/* The flow's looks and its and the worker's calls, under the lock: those threads write them. */
 static struct k_spinlock record_lock;
 static int64_t looks[LOOK_MAX];
 static size_t look_count;
@@ -827,11 +835,28 @@ static bool flow_calls(void)
 	return (flow_tid != NULL) && (k_current_get() == flow_tid);
 }
 
-static void call_begin(struct host_call *call)
+/* The caller is the flow's thread or the card worker: the threads whose calls are recorded. */
+static bool caller_get(enum host_caller *caller)
+{
+	if (flow_calls()) {
+		*caller = HOST_CALLER_FLOW;
+		return true;
+	}
+
+	if (strcmp(k_thread_name_get(k_current_get()), WORKER_NAME) == 0) {
+		*caller = HOST_CALLER_WORKER;
+		return true;
+	}
+
+	return false;
+}
+
+static void call_begin(struct host_call *call, enum host_caller caller)
 {
 	call->called_ms = k_uptime_get();
 	call->functions = pnp_usb_device_functions();
 	call->lent = pnp_drive_is_lent();
+	call->caller = caller;
 }
 
 static void call_end(enum host_call_kind kind, struct host_call *call, int ret)
@@ -919,17 +944,43 @@ bool __wrap_pnp_usb_keyboard_suspended(void)
 
 int __real_pnp_drive_lend(k_timeout_t take);
 
+/* The worker's peak so far: its lend is its last call, and the read came before it. */
+static void worker_stack_note(void)
+{
+	const struct k_thread *const thread = k_current_get();
+	size_t unused;
+
+	if (k_thread_stack_space_get(thread, &unused) == 0) {
+		worker_stack_used = thread->stack_info.size - unused;
+		worker_stack_size = thread->stack_info.size;
+		worker_stack_known = true;
+	}
+}
+
+bool host_worker_stack(size_t *used, size_t *size)
+{
+	*used = worker_stack_used;
+	*size = worker_stack_size;
+
+	return worker_stack_known;
+}
+
 int __wrap_pnp_drive_lend(k_timeout_t take)
 {
+	enum host_caller caller;
 	struct host_call call;
 	int ret;
 
-	if (!flow_calls()) {
+	if (!caller_get(&caller)) {
 		return __real_pnp_drive_lend(take);
 	}
 
-	call_begin(&call);
+	call_begin(&call, caller);
 	ret = __real_pnp_drive_lend(take);
+	if (caller == HOST_CALLER_WORKER) {
+		worker_stack_note();
+	}
+
 	call_end(HOST_CALL_LEND, &call, ret);
 
 	return ret;
@@ -939,14 +990,15 @@ int __real_pnp_drive_withdraw(void);
 
 int __wrap_pnp_drive_withdraw(void)
 {
+	enum host_caller caller;
 	struct host_call call;
 	int ret;
 
-	if (!flow_calls()) {
+	if (!caller_get(&caller)) {
 		return __real_pnp_drive_withdraw();
 	}
 
-	call_begin(&call);
+	call_begin(&call, caller);
 	ret = __real_pnp_drive_withdraw();
 	call_end(HOST_CALL_WITHDRAW, &call, ret);
 
@@ -957,14 +1009,15 @@ int __real_pnp_drive_wait_quiet(k_timeout_t quiet, k_timeout_t limit);
 
 int __wrap_pnp_drive_wait_quiet(k_timeout_t quiet, k_timeout_t limit)
 {
+	enum host_caller caller;
 	struct host_call call;
 	int ret;
 
-	if (!flow_calls()) {
+	if (!caller_get(&caller)) {
 		return __real_pnp_drive_wait_quiet(quiet, limit);
 	}
 
-	call_begin(&call);
+	call_begin(&call, caller);
 	ret = __real_pnp_drive_wait_quiet(quiet, limit);
 	call_end(HOST_CALL_QUIET, &call, ret);
 
@@ -975,14 +1028,15 @@ int __real_pnp_usb_device_remove(void);
 
 int __wrap_pnp_usb_device_remove(void)
 {
+	enum host_caller caller;
 	struct host_call call;
 	int ret;
 
-	if (!flow_calls()) {
+	if (!caller_get(&caller)) {
 		return __real_pnp_usb_device_remove();
 	}
 
-	call_begin(&call);
+	call_begin(&call, caller);
 	ret = __real_pnp_usb_device_remove();
 	call_end(HOST_CALL_REMOVE, &call, ret);
 
@@ -996,14 +1050,15 @@ int __real_pnp_usb_device_present(uint32_t functions, const struct pnp_usb_ident
 int __wrap_pnp_usb_device_present(uint32_t functions, const struct pnp_usb_identity *id,
 				  const struct pnp_usb_drive_texts *texts)
 {
+	enum host_caller caller;
 	struct host_call call;
 	int ret;
 
-	if (!flow_calls()) {
+	if (!caller_get(&caller)) {
 		return __real_pnp_usb_device_present(functions, id, texts);
 	}
 
-	call_begin(&call);
+	call_begin(&call, caller);
 	ret = (int)atomic_set(&present_failure, 0);
 	if (ret == 0) {
 		ret = __real_pnp_usb_device_present(functions, id, texts);

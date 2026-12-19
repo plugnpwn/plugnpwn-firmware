@@ -216,6 +216,54 @@ config TEST_START_RESTORE_IDLE
 config TEST_START_SLOT_RESTART
 	bool "The slot across a restart of the payload"
 
+config TEST_START_CAUSE_OTHER
+	bool "A start of the cause OTHER: the device arms"
+
+config TEST_START_CAUSE_UPDATE
+	bool "The first start after a firmware update"
+
+config TEST_START_CAUSE_RESTART
+	bool "A restart that the firmware asked for"
+
+config TEST_START_CAUSE_DEBUG
+	bool "A reset by a debugger"
+
+config TEST_START_CAUSE_WATCHDOG
+	bool "A reset by the watchdog"
+
+config TEST_START_CAUSE_FAULT
+	bool "A restart after a fatal error"
+
+config TEST_START_CAUSE_BEYOND
+	bool "A cause beyond the supervisor's last one"
+
+config TEST_START_CAUSE_NO_CARD
+	bool "A start that arms, and no card at the lend"
+
+config TEST_START_CAUSE_CARD_FAILS
+	bool "A start that arms, and a card that does not initialise at the lend"
+
+config TEST_START_CAUSE_LEND_LAST
+	bool "A start that arms, with the lend at the configuration"
+
+config TEST_START_SLOW_LEND_LAST
+	bool "A card too slow for the start, with the lend at the configuration"
+
+config TEST_START_LEND_CHANGE
+	bool "A change of persona while the card worker's lend runs"
+
+config TEST_START_ARM_FROM_BOTH
+	bool "The third time-out under the keyboard and the drive, lent"
+
+config TEST_START_ARM_DRIVE_UNLENT
+	bool "The third time-out under the drive alone, whose lends failed"
+
+config TEST_START_ARM_PRESENT_FAILS
+	bool "A presentation that fails in arming"
+
+config TEST_START_ARM_NO_TIMEOUT
+	bool "No time-out in arming, then a bus reset and a new configuration"
+
 endchoice
 
 rsource "../../../app/Kconfig.start"

@@ -7,7 +7,8 @@
  * The test's disk "SD": absent, failing its initialisation, slow to
  * initialise, without a volume, or a FAT volume with or without the payload
  * file. One initialisation can end otherwise than the others: the card that
- * a lend finds missing, or slow.
+ * a lend finds missing, or slow. The disk counts its initialisations, its
+ * releases and its reads.
  */
 
 #ifndef TEST_APP_START_DISK_H_
@@ -54,10 +55,16 @@ uint32_t disk_inits(void);
 uint32_t disk_deinits(void);
 
 /*
- * The stack that the thread of the first DEINIT since the preparation had
- * used by then, and its size. The card's thread gives the disk back first,
- * at the end of its read, so this is its peak. Returns false before that
- * DEINIT.
+ * The reads of sectors that reached the disk since its last preparation, and
+ * the uptime at which the first of them came, or -1 before it.
+ */
+uint32_t disk_reads(void);
+int64_t disk_first_read_ms(void);
+
+/*
+ * The stack that the card worker had used at its first DEINIT since the
+ * preparation, the release at the end of its read, and the stack's size: the
+ * read's peak. Returns false before that DEINIT.
  */
 bool disk_deinit_stack(size_t *used, size_t *size);
 

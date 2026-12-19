@@ -39,6 +39,9 @@
 /* Sectors that are not all zeros, at most. */
 #define SLOT_COUNT 16U
 
+/* The name that the flow gives the card worker, which releases the disk at the end of its read. */
+#define WORKER_NAME "card"
+
 struct slot {
 	bool used;
 	uint32_t sector;
@@ -61,6 +64,8 @@ static bool initialised;
 static atomic_t inits;
 static atomic_t deinits;
 static int64_t first_init_ms = -1;
+static atomic_t reads;
+static int64_t first_read_ms = -1;
 static bool deinit_stack_known;
 static size_t deinit_stack_used;
 static size_t deinit_stack_size;
@@ -163,6 +168,10 @@ static int test_disk_read(struct disk_info *disk, uint8_t *buf, uint32_t sector,
 		return -EIO;
 	}
 
+	if (atomic_inc(&reads) == 0) {
+		first_read_ms = k_uptime_get();
+	}
+
 	for (uint32_t i = 0U; i < count; i++) {
 		const struct slot *slot = slot_find(sector + i);
 		uint8_t *const dst = &buf[i * SECTOR_SIZE];
@@ -198,12 +207,13 @@ static int test_disk_write(struct disk_info *disk, const uint8_t *buf, uint32_t 
 	return 0;
 }
 
+/* At the worker's first release: the withdraw of a lend releases the disk from other threads. */
 static void deinit_stack_note(void)
 {
-	const struct k_thread *const thread = k_current_get();
+	const k_tid_t thread = k_current_get();
 	size_t unused;
 
-	if (deinit_stack_known) {
+	if (deinit_stack_known || (strcmp(k_thread_name_get(thread), WORKER_NAME) != 0)) {
 		return;
 	}
 
@@ -269,6 +279,8 @@ static void counters_clear(void)
 	(void)atomic_set(&inits, 0);
 	(void)atomic_set(&deinits, 0);
 	first_init_ms = -1;
+	(void)atomic_set(&reads, 0);
+	first_read_ms = -1;
 	deinit_stack_known = false;
 }
 
@@ -342,6 +354,16 @@ uint32_t disk_inits(void)
 uint32_t disk_deinits(void)
 {
 	return (uint32_t)atomic_get(&deinits);
+}
+
+uint32_t disk_reads(void)
+{
+	return (uint32_t)atomic_get(&reads);
+}
+
+int64_t disk_first_read_ms(void)
+{
+	return first_read_ms;
 }
 
 bool disk_deinit_stack(size_t *used, size_t *size)

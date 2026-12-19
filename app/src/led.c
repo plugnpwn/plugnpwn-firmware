@@ -7,8 +7,10 @@
  * The status LED of the flow. The renderer paints the payload's colour, the
  * user layer, unless a category of the system layer is active and not hidden:
  * then the highest of them. The payload's five LED flags are the renderer's
- * gates 0 to 4. The three terminal categories have no gate, so that they show
+ * gates 0 to 4. The two terminal categories have no gate, so that they show
  * through LED_OFF and the flags, and only the first one latched is shown.
+ * Arming takes the payload's colour and flags back to their start: the
+ * device's own categories show again, whatever the payload set.
  */
 
 #include <stdbool.h>
@@ -37,11 +39,10 @@ LOG_MODULE_DECLARE(app, CONFIG_APP_LOG_LEVEL);
 /* $_INJECTING_LEDS_ENABLED. */
 #define GATE_INJECTING ((int8_t)(0x4288U - LED_FLAG_FIRST))
 
-/* The blink periods: 2 Hz, 4 Hz and 5 Hz, and the host-side stop's 500 ms per colour. */
-#define PERIOD_2HZ_MS       500U
-#define PERIOD_4HZ_MS       250U
-#define PERIOD_5HZ_MS       200U
-#define PERIOD_ALTERNATE_MS 1000U
+/* The blink periods: 2 Hz, 4 Hz and 5 Hz. */
+#define PERIOD_2HZ_MS 500U
+#define PERIOD_4HZ_MS 250U
+#define PERIOD_5HZ_MS 200U
 
 /* Injecting lasts one blink period after the last report. */
 #define INJECTING_TAIL_MS PERIOD_4HZ_MS
@@ -52,7 +53,7 @@ LOG_MODULE_DECLARE(app, CONFIG_APP_LOG_LEVEL);
 BUILD_ASSERT(LED_FLAG_LAST - LED_FLAG_FIRST < PNP_STATUS_LED_GATES,
 	     "each LED flag needs a gate of its own");
 BUILD_ASSERT(START_LED_COUNT <= PNP_STATUS_LED_MAX_CATEGORIES,
-	     "the status LED needs CONFIG_PNP_STATUS_LED_MAX_CATEGORIES=9");
+	     "the status LED needs CONFIG_PNP_STATUS_LED_MAX_CATEGORIES=8");
 
 /* clang-format off */
 static const struct pnp_status_led_category categories[START_LED_COUNT] = {
@@ -66,12 +67,6 @@ static const struct pnp_status_led_category categories[START_LED_COUNT] = {
 		.colour = PNP_STATUS_LED_RED,
 		.alt = PNP_STATUS_LED_OFF,
 		.period_ms = PERIOD_2HZ_MS,
-		.gate = PNP_STATUS_LED_NO_GATE,
-	},
-	[START_LED_HOST_STOP] = {
-		.colour = PNP_STATUS_LED_RED,
-		.alt = PNP_STATUS_LED_GREEN,
-		.period_ms = PERIOD_ALTERNATE_MS,
 		.gate = PNP_STATUS_LED_NO_GATE,
 	},
 	[START_LED_BOOT] = {
@@ -256,4 +251,27 @@ void start_led_injecting(bool sending)
 	}
 
 	(void)k_work_reschedule(&injecting_work, K_MSEC(INJECTING_TAIL_MS));
+}
+
+void start_led_arm(void)
+{
+	/* The categories of a running or ended payload, and the start's own. */
+	start_led_close(START_LED_PROCESSING);
+	start_led_close(START_LED_IDLE);
+	start_led_close(START_LED_BOOT);
+
+	if (!led_ready) {
+		return;
+	}
+
+	/*
+	 * The renderer keeps the payload's colour as its user colour, and the
+	 * payload's flags and LED_OFF as its gates: the colour goes back to off
+	 * and every gate to open, as the renderer starts. A latched terminal
+	 * category has no gate, and stays.
+	 */
+	pnp_status_led_user(&led, PNP_STATUS_LED_OFF);
+	for (uint8_t gate = 0U; gate < PNP_STATUS_LED_GATES; gate++) {
+		pnp_status_led_gate(&led, gate, true);
+	}
 }

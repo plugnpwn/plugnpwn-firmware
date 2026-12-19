@@ -5,7 +5,8 @@
 
 /*
  * Prints the cause of the start and the reset records, then restarts the chip once the board's
- * button has been released, unless this start was itself such a restart.
+ * button has been released, unless this start followed a restart by the firmware, whether asked
+ * for or after a fatal error.
  */
 
 #include <zephyr/kernel.h>
@@ -27,7 +28,7 @@ int main(void)
 		       records->scratch0, records->scratch1);
 	}
 
-	if (cause == PNP_START_CAUSE_RESTART) {
+	if ((cause == PNP_START_CAUSE_RESTART) || (cause == PNP_START_CAUSE_FAULT)) {
 		return 0;
 	}
 

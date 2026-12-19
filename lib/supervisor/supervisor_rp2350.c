@@ -18,8 +18,8 @@
  * Zephyr's own reboot resets the core only: the peripherals keep running and the power manager
  * records nothing. The restart therefore resets the system through the boot ROM: every stage of
  * the power-on state machine but the processors' cold domain, and no more. The power manager,
- * its reset record and the debug port keep their state, and the restart marker survives for
- * that reason.
+ * its reset record and the debug port keep their state, and the marker of the restart, after a
+ * request or after a fatal error, survives for that reason.
  */
 
 #include <errno.h>
@@ -68,14 +68,14 @@ int pnp_supervisor_arch_capture(struct pnp_start_records *records)
 	records->scratch0 = watchdog_hw->scratch[0];
 	records->scratch1 = watchdog_hw->scratch[1];
 
-	/* The restart marker counts for one start; the run marker stays until a hard reset. */
+	/* A restart's marker counts for one start; the run marker stays until a hard reset. */
 	watchdog_hw->scratch[0] = 0U;
 	watchdog_hw->scratch[1] = PNP_START_RAN_MARKER;
 
 	return 0;
 }
 
-int pnp_supervisor_arch_reboot(void)
+int pnp_supervisor_arch_reboot(uint32_t marker)
 {
 	unsigned int key;
 	int ret;
@@ -85,7 +85,7 @@ int pnp_supervisor_arch_reboot(void)
 	 * time would load the watchdog's own timeout again: nothing may run until the reset.
 	 */
 	key = irq_lock();
-	watchdog_hw->scratch[0] = PNP_START_RESTART_MARKER;
+	watchdog_hw->scratch[0] = marker;
 	ret = rom_reboot(REBOOT2_FLAG_REBOOT_TYPE_NORMAL | REBOOT2_FLAG_NO_RETURN_ON_SUCCESS, 1U,
 			 0U, 0U);
 	/*

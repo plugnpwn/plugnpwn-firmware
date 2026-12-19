@@ -18,8 +18,8 @@
  *
  * Called once at start-up, at the first level of initialisation: before any
  * driver starts, and before the kernel can serve a call. After the read,
- * SCRATCH0 no longer holds the restart marker and SCRATCH1 holds the run
- * marker.
+ * SCRATCH0 holds neither the restart marker nor the fault marker, and
+ * SCRATCH1 holds the run marker.
  *
  * @param[out] records The records as found.
  *
@@ -31,12 +31,15 @@ int pnp_supervisor_arch_capture(struct pnp_start_records *records);
 /**
  * @brief Mark the restart and reset the system.
  *
- * Does not return when the reset succeeds. When it returns, the restart
+ * Leaves @p marker where the capture of the next start reads it, then resets
+ * the system. Does not return when the reset succeeds. When it returns, the
  * marker has been cleared again.
+ *
+ * @param marker The marker of the restart, which the next start reads.
  *
  * @retval -ENOTSUP The SoC has no restart.
  * @retval -EIO The reset failed.
  */
-int pnp_supervisor_arch_reboot(void);
+int pnp_supervisor_arch_reboot(uint32_t marker);
 
 #endif /* PLUGNPWN_LIB_SUPERVISOR_ARCH_H_ */

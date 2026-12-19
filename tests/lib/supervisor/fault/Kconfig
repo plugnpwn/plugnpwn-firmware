@@ -1,0 +1,20 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+mainmenu "Supervisor library fault test"
+
+config TEST_SUPERVISOR_FAULT_CAPTURE
+	bool "Records of a start after a fault"
+	help
+	  The test replaces the SoC's capture of the reset records with one
+	  that gives the fault marker, so that the start cause is
+	  PNP_START_CAUSE_FAULT.
+
+config TEST_SUPERVISOR_FAULT_CPU
+	bool "Processor fault"
+	depends on CPU_CORTEX_M
+	help
+	  The test raises its fatal error with an undefined instruction, a
+	  processor fault, instead of with k_panic().
+
+source "Kconfig.zephyr"

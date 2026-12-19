@@ -10,6 +10,10 @@
  * however long it runs. The button chosen as plugnpwn,button is tracked from its key events,
  * which its driver delivers synchronously, and a restart waits until it has been released for
  * the settle time, counted only while the wait wakes on time.
+ *
+ * With CONFIG_PNP_SUPERVISOR_FAULT_RESTART the library's handler of fatal errors restarts the
+ * chip at once with a marker of its own, unless this start followed such a restart: then it
+ * halts, and only the watchdog, when armed, restarts the chip.
  */
 
 #include <errno.h>
@@ -20,10 +24,12 @@
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/watchdog.h>
+#include <zephyr/fatal.h>
 #include <zephyr/init.h>
 #include <zephyr/input/input.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/logging/log_ctrl.h>
 #include <zephyr/pm/device_runtime.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/check.h>
@@ -56,6 +62,11 @@ static bool after_update(const struct pnp_start_records *records)
 	return records->boot_type == PNP_START_BOOT_TYPE_FLASH_UPDATE;
 }
 
+static bool after_fault(const struct pnp_start_records *records)
+{
+	return records->scratch0 == PNP_START_FAULT_MARKER;
+}
+
 static bool after_restart(const struct pnp_start_records *records)
 {
 	return records->scratch0 == PNP_START_RESTART_MARKER;
@@ -82,13 +93,15 @@ static bool after_power_on(const struct pnp_start_records *records)
 }
 
 /*
- * The first row that matches gives the cause. A restart or an update resets the chip through
- * the watchdog, so their rows come before the watchdog's. The watchdog's row comes before the
- * debugger's: REASON is the fresh record of the reset that just happened, while the power
- * manager keeps its record of a debugger's reset across a reset by the watchdog.
+ * The first row that matches gives the cause. A restart, after a request or after a fatal error,
+ * and an update reset the chip through the watchdog, so their rows come before the watchdog's.
+ * The watchdog's row comes before the debugger's: REASON is the fresh record of the reset that
+ * just happened, while the power manager keeps its record of a debugger's reset across a reset by
+ * the watchdog.
  */
 static const struct start_row start_table[] = {
 	{after_update, PNP_START_CAUSE_UPDATE},
+	{after_fault, PNP_START_CAUSE_FAULT},
 	{after_restart, PNP_START_CAUSE_RESTART},
 	{after_watchdog_reset, PNP_START_CAUSE_WATCHDOG},
 	{after_debug_reset, PNP_START_CAUSE_DEBUG},
@@ -99,6 +112,7 @@ static const char *const cause_names[] = {
 	[PNP_START_CAUSE_OTHER] = "other",       [PNP_START_CAUSE_UPDATE] = "update",
 	[PNP_START_CAUSE_RESTART] = "restart",   [PNP_START_CAUSE_DEBUG] = "debug",
 	[PNP_START_CAUSE_WATCHDOG] = "watchdog", [PNP_START_CAUSE_POWER] = "power",
+	[PNP_START_CAUSE_FAULT] = "fault",
 };
 
 static struct pnp_start_records start_records;
@@ -139,8 +153,10 @@ __weak int pnp_supervisor_arch_capture(struct pnp_start_records *records)
 }
 
 /* A SoC without a port has no restart. */
-__weak int pnp_supervisor_arch_reboot(void)
+__weak int pnp_supervisor_arch_reboot(uint32_t marker)
 {
+	ARG_UNUSED(marker);
+
 	return -ENOTSUP;
 }
 
@@ -423,7 +439,7 @@ static int restart_released(k_timeout_t release)
 
 	ret = wait_released(end);
 	if (ret == 0) {
-		ret = pnp_supervisor_arch_reboot();
+		ret = pnp_supervisor_arch_reboot(PNP_START_RESTART_MARKER);
 	}
 
 	(void)k_mutex_unlock(&restart_lock);
@@ -446,9 +462,42 @@ int pnp_supervisor_restart(k_timeout_t release)
 #else
 	ARG_UNUSED(release);
 
-	return pnp_supervisor_arch_reboot();
+	return pnp_supervisor_arch_reboot(PNP_START_RESTART_MARKER);
 #endif
 }
+
+#if defined(CONFIG_PNP_SUPERVISOR_FAULT_RESTART)
+
+/*
+ * Replaces the kernel's handler, which halts. It runs in the context of the error with interrupts
+ * locked, so it uses nothing that blocks or needs an interrupt, and it reads the start cause that
+ * the capture wrote before any driver started; a fault before the capture reads OTHER and
+ * restarts the chip. It never returns: the kernel would then go on without the thread that failed.
+ */
+void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf)
+{
+	ARG_UNUSED(esf);
+
+	LOG_PANIC();
+	LOG_ERR("Fatal error %u", reason);
+
+	if (start_cause == PNP_START_CAUSE_FAULT) {
+		/*
+		 * A fault at every start would restart the chip as fast as it boots: this start
+		 * halts, and only the watchdog, when armed, restarts the chip.
+		 */
+		LOG_ERR("Halting: this start followed a fault");
+	} else {
+		/* Does not return when the reset succeeds, and cannot wait for the button. */
+		int ret = pnp_supervisor_arch_reboot(PNP_START_FAULT_MARKER);
+
+		LOG_ERR("Halting: restart returned %d", ret);
+	}
+
+	k_fatal_halt(reason);
+}
+
+#endif /* CONFIG_PNP_SUPERVISOR_FAULT_RESTART */
 
 static int supervisor_start(void)
 {

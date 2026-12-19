@@ -10,7 +10,8 @@ config PNP_SUPERVISOR
 	  table. Arms the hardware watchdog of the watchdog0 alias and feeds it
 	  from a thread of its own. Restarts the system through the boot ROM
 	  once the button that the devicetree chooses as plugnpwn,button has
-	  stayed released for CONFIG_PNP_SUPERVISOR_SETTLE_MS.
+	  stayed released for CONFIG_PNP_SUPERVISOR_SETTLE_MS, and, with
+	  CONFIG_PNP_SUPERVISOR_FAULT_RESTART, at once after a fatal error.
 
 	  The records and the restart exist on the RP2350 only. There the
 	  library refuses CONFIG_RESET_ON_FATAL_ERROR, whose reboot resets the
@@ -82,6 +83,30 @@ config PNP_SUPERVISOR_SETTLE_MS
 	  that a press in progress has been reported. The build checks this
 	  for a button whose binding gives them as debounce-down-ms and
 	  poll-period-ms.
+
+config PNP_SUPERVISOR_FAULT_RESTART
+	bool "Restart after a fatal error"
+	help
+	  Defines the kernel's handler of fatal errors. The handler runs in
+	  the context of the error, with interrupts locked: it puts the log in
+	  panic mode, logs the reason and restarts the system at once with a
+	  marker of its own, so that the next start reads as
+	  PNP_START_CAUSE_FAULT. It cannot wait for the button's release: a
+	  fault while the button is held restarts the chip with the button
+	  held, as a reset by the watchdog does.
+
+	  In a start whose cause is PNP_START_CAUSE_FAULT the handler does not
+	  restart: it halts, and only the watchdog, when it is armed, restarts
+	  the chip. A fault that comes back at every start then makes the
+	  handler restart the chip at most once per watchdog timeout instead
+	  of as fast as the chip boots; without an armed watchdog the second
+	  fault halts until the power goes. The handler also halts when the
+	  restart returns, as on a SoC without a restart. It never returns to
+	  the kernel, which would then go on without the thread that failed.
+
+	  Set it only in an application that is ready for a start with this
+	  cause. Without it the kernel's own handler stays, and a test or an
+	  application may define its own.
 
 module = PNP_SUPERVISOR
 module-str = supervisor

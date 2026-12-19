@@ -17,10 +17,17 @@
  * button down would start the USB boot loader. A reset by the watchdog itself
  * cannot wait for the button.
  *
+ * With CONFIG_PNP_SUPERVISOR_FAULT_RESTART the library also handles the
+ * kernel's fatal errors: it restarts the system at once, in the same way but
+ * with a marker of its own, so that the next start reads as
+ * @ref PNP_START_CAUSE_FAULT. That restart cannot wait for the button either.
+ * In a start whose cause is already @ref PNP_START_CAUSE_FAULT the handler
+ * halts instead, and only the watchdog, when armed, restarts the chip.
+ *
  * The restart resets every stage of the power-on state machine but the
  * processors' cold domain, and no more: the power manager, its record of the
  * last chip reset and the debug port keep their state, and the library's
- * restart marker survives for that reason.
+ * markers survive for that reason.
  *
  * The records exist on the RP2350 only. On another SoC they are unavailable,
  * the cause is @ref PNP_START_CAUSE_OTHER and the restart is not supported.
@@ -67,6 +74,9 @@ extern "C" {
 /** The marker in watchdog SCRATCH0 of a restart that the firmware asked for. */
 #define PNP_START_RESTART_MARKER 0x504e5052U
 
+/** The marker in watchdog SCRATCH0 of a restart that the firmware made after a fatal error. */
+#define PNP_START_FAULT_MARKER 0x504e5046U
+
 /** The marker in watchdog SCRATCH1 of a firmware that has run since the last hard reset. */
 #define PNP_START_RAN_MARKER 0x504e5055U
 
@@ -84,6 +94,8 @@ enum pnp_start_cause {
 	PNP_START_CAUSE_WATCHDOG,
 	/** Power came on: power-on, brown-out or the RUN pin, with no firmware run since. */
 	PNP_START_CAUSE_POWER,
+	/** A restart that the firmware made after a fatal error. */
+	PNP_START_CAUSE_FAULT,
 };
 
 /** The chip's reset records as the library found them at start-up. */
@@ -94,7 +106,10 @@ struct pnp_start_records {
 	uint32_t watchdog_reason;
 	/** The boot ROM's type of the last boot, or a negative value when it gave none. */
 	int32_t boot_type;
-	/** Watchdog SCRATCH0: @ref PNP_START_RESTART_MARKER after a restart of the firmware. */
+	/**
+	 * Watchdog SCRATCH0: @ref PNP_START_RESTART_MARKER after a restart that the firmware asked
+	 * for, @ref PNP_START_FAULT_MARKER after one that it made after a fatal error.
+	 */
 	uint32_t scratch0;
 	/** Watchdog SCRATCH1: @ref PNP_START_RAN_MARKER unless a hard reset cleared it. */
 	uint32_t scratch1;
@@ -115,6 +130,7 @@ struct pnp_start_records {
  * @param records The records to map.
  *
  * @retval PNP_START_CAUSE_UPDATE The boot type is a boot after a firmware update.
+ * @retval PNP_START_CAUSE_FAULT Otherwise, SCRATCH0 holds the fault marker.
  * @retval PNP_START_CAUSE_RESTART Otherwise, SCRATCH0 holds the restart marker.
  * @retval PNP_START_CAUSE_WATCHDOG Otherwise, the watchdog's REASON is not 0.
  * @retval PNP_START_CAUSE_DEBUG Otherwise, the chip reset record holds a debugger's reset: a

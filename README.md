@@ -101,8 +101,10 @@ with the drive as well, but has not run there.
 
 A library under `lib/usb_early/` connects the device to the USB host before the USB device
 stack is initialised. Until then it completes the host's Set Address itself, and any other
-request stays unanswered until the stack takes the controller over and answers it. It has
-run only in emulation, in QEMU on Zephyr's virtual USB controllers. It builds for the
+request stays unanswered until the stack takes the controller over and answers it. It also
+counts the host's requests for the configuration descriptor since the device started,
+through every bus reset and presentation; the application does not read the count yet. It
+has run only in emulation, in QEMU on Zephyr's virtual USB controllers. It builds for the
 device's board but has not run there.
 
 A library under `lib/usb_keyboard/` is the keyboard function of `lib/usb_device/`: it

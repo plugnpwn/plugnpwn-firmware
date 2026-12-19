@@ -15,7 +15,9 @@ config PNP_USB_EARLY
 	  unanswered. usbd_enable() then takes the connected controller over
 	  and answers the request. The library intercepts udc_init(),
 	  udc_enable(), udc_shutdown(), udc_setup_received() and usbd_enable()
-	  at link time.
+	  at link time. It also counts the host's requests for the
+	  configuration descriptor, on every controller, and
+	  pnp_usb_early_request_count() returns the count.
 
 	  The ready-made CDC ACM device starts the stack at boot, before an
 	  early connect could come. With link-time optimisation a call may be

@@ -19,13 +19,14 @@
  * answers the request that was kept.
  *
  * The library intercepts udc_init(), udc_enable(), udc_shutdown(),
- * udc_setup_received() and usbd_enable() at link time, and acts only for the
- * controller given to pnp_usb_early_connect(). It serves one controller and
- * one context of the device stack, on one core, and its functions are called
- * from thread context. That controller is the RP2350's or Zephyr's virtual
- * controller, and pnp_usb_early_connect() refuses a controller with high
- * speed, with VBUS detection, or that expects its address before the status
- * stage.
+ * udc_setup_received() and usbd_enable() at link time. It counts the host's
+ * requests for the configuration descriptor on every controller, and acts
+ * otherwise only for the controller given to pnp_usb_early_connect(). It
+ * serves one controller and one context of the device stack, on one core,
+ * and its functions are called from thread context. That controller is the
+ * RP2350's or Zephyr's virtual controller, and pnp_usb_early_connect()
+ * refuses a controller with high speed, with VBUS detection, or that expects
+ * its address before the status stage.
  *
  * Available with CONFIG_PNP_USB_EARLY.
  */
@@ -177,6 +178,30 @@ int pnp_usb_early_disconnect(const struct device *dev);
  * @param status Filled in by the call.
  */
 void pnp_usb_early_status(struct pnp_usb_early_status *status);
+
+/**
+ * @brief Read the count of the host's requests for the configuration descriptor.
+ *
+ * The count grows by one for every SETUP packet that a controller's driver
+ * reports and that is a standard GET_DESCRIPTOR request to the device for a
+ * configuration descriptor: bmRequestType 0x80, bRequest 0x06 and 0x02 in the
+ * high byte of wValue. The descriptor index, wIndex and wLength do not
+ * matter, and neither does the answer: a request counts when it arrives.
+ * Nothing else counts, neither a request for another descriptor nor Set
+ * Configuration or Get Configuration.
+ *
+ * The count takes the requests of every controller, in every state of the
+ * library, also without an early connect. A request that the controller keeps
+ * counts once, when it arrives, and not again when the stack answers it. The
+ * count is 0 at boot, and nothing resets it: not a bus reset, a disconnect, a
+ * new connect or a new start of the device stack. It wraps around at 2^32.
+ *
+ * The count is atomic: a thread may read it at any time, also while a
+ * controller reports a request.
+ *
+ * @return The number of such requests since boot, modulo 2^32.
+ */
+uint32_t pnp_usb_early_request_count(void);
 
 /** @} */
 

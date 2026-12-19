@@ -4,7 +4,7 @@
  */
 
 /*
- * Cases C to M, with the test as the host: it drives the virtual host
+ * Cases C to Q, with the test as the host: it drives the virtual host
  * controller through the controller interface and sends only the requests
  * that a case needs, Set Address before any descriptor request in E to M.
  * The virtual bus has few packets, and a transfer that gets no reply uses
@@ -56,6 +56,62 @@ static const uint8_t get_device_desc_18[8] = {0x80, 0x06, 0x00, 0x01, 0x00, 0x00
 /* SET_CONFIGURATION 1, and GET_CONFIGURATION. */
 static const uint8_t set_configuration_1[8] = {0x00, 0x09, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00};
 static const uint8_t get_configuration[8] = {0x80, 0x08, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00};
+
+/* GET_DESCRIPTOR of configuration 0, 9 bytes and 255 bytes: the requests that count. */
+static const uint8_t get_config_desc_9[8] = {0x80, 0x06, 0x00, 0x02, 0x00, 0x00, 0x09, 0x00};
+static const uint8_t get_config_desc_255[8] = {0x80, 0x06, 0x00, 0x02, 0x00, 0x00, 0xff, 0x00};
+
+/* GET_DESCRIPTOR of configuration index 1, 9 bytes: the test device has only index 0. */
+static const uint8_t get_config_desc_index_1[8] = {0x80, 0x06, 0x01, 0x02, 0x00, 0x00, 0x09, 0x00};
+
+/* GET_DESCRIPTOR of string 0, the language IDs, 255 bytes. */
+static const uint8_t get_string_desc_0[8] = {0x80, 0x06, 0x00, 0x03, 0x00, 0x00, 0xff, 0x00};
+
+/* The request for configuration 0, sent to interface 0: bmRequestType 0x81. */
+static const uint8_t get_config_desc_iface[8] = {0x81, 0x06, 0x00, 0x02, 0x00, 0x00, 0x09, 0x00};
+
+/* GET_DESCRIPTOR of the other-speed configuration, descriptor type 7. */
+static const uint8_t get_other_speed_desc[8] = {0x80, 0x06, 0x00, 0x07, 0x00, 0x00, 0x09, 0x00};
+
+/* GET_STATUS of the device, with the wValue of the request for configuration 0. */
+static const uint8_t get_status_cfg_wvalue[8] = {0x80, 0x00, 0x00, 0x02, 0x00, 0x00, 0x02, 0x00};
+
+/* The request for configuration 0 as a vendor and as a class request: 0xc0 and 0xa0. */
+static const uint8_t get_config_desc_vendor[8] = {0xc0, 0x06, 0x00, 0x02, 0x00, 0x00, 0x09, 0x00};
+static const uint8_t get_config_desc_class[8] = {0xa0, 0x06, 0x00, 0x02, 0x00, 0x00, 0x09, 0x00};
+
+/* The request for configuration 0, sent to the device without data: bmRequestType 0x00. */
+static const uint8_t get_config_desc_to_dev[8] = {0x00, 0x06, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00};
+
+/*
+ * Requests that leave the count, with the result that the stack gives each
+ * when they come in this order from the Address state. The last six differ
+ * from the request for 9 bytes in one field that the rule looks at: the
+ * recipient, the descriptor type, the request, the type (vendor, class)
+ * and the direction. The rule does not look at wLength: GET_STATUS asks for
+ * the 2 bytes that the stack answers, and the request to the device has no
+ * data stage. All of the six but GET_STATUS end in a stall: the function of
+ * interface 0 answers no request to the interface, the stack has an
+ * other-speed configuration only on a high-speed controller, neither a class
+ * nor a vendor handler of the device takes request 6, and the stack takes no
+ * GET_DESCRIPTOR sent to the device.
+ */
+static const struct {
+	const char *what;
+	const uint8_t *setup;
+	int result;
+} uncounted_requests[] = {
+	{"the device descriptor", get_device_desc_18, 0},
+	{"string descriptor 0", get_string_desc_0, 0},
+	{"SET_CONFIGURATION 1", set_configuration_1, 0},
+	{"GET_CONFIGURATION", get_configuration, 0},
+	{"bmRequestType 0x81", get_config_desc_iface, -EPIPE},
+	{"the other-speed configuration", get_other_speed_desc, -EPIPE},
+	{"GET_STATUS", get_status_cfg_wvalue, 0},
+	{"bmRequestType 0xc0", get_config_desc_vendor, -EPIPE},
+	{"bmRequestType 0xa0", get_config_desc_class, -EPIPE},
+	{"bmRequestType 0x00", get_config_desc_to_dev, -EPIPE},
+};
 
 /*
  * Requests that differ from the standard form of SET_ADDRESS 6 in one field
@@ -1254,6 +1310,258 @@ ZTEST(usb_early_uhc, test_m_set_address_without_buffers)
 	zassert_ok(k_sem_take(&host_removed, K_SECONDS(1)), "the host did not see the device go");
 	zassert_ok(usbd_shutdown(test_device_usbd()));
 	test_udev.addr = 0U;
+	zassert_equal(status_now().state, PNP_USB_EARLY_STATE_OFF);
+}
+
+ZTEST(usb_early_uhc, test_n_count_kept_request)
+{
+	struct pnp_usb_early_status status;
+	uint32_t base;
+
+	zassert_equal(status_now().state, PNP_USB_EARLY_STATE_OFF, "N does not start from OFF");
+	base = pnp_usb_early_request_count();
+
+	/* 1. The device connects early, and the host resets the bus. */
+	k_sem_reset(&host_connected);
+	zassert_ok(pnp_usb_early_connect(udc));
+	zassert_ok(k_sem_take(&host_connected, K_SECONDS(1)), "the host saw no device connect");
+	zassert_ok(uhc_bus_reset(uhc));
+	test_udev.addr = 0U;
+
+	/* 2. The host's first request is for the configuration descriptor: kept, and counted. */
+	host_submit(get_config_desc_9);
+	zassert_not_equal(poll_kept(&status), 0U, "no request kept within 1 s");
+	zassert_equal(status.state, PNP_USB_EARLY_STATE_EARLY);
+	zassert_mem_equal(status.kept_setup, get_config_desc_9, sizeof(get_config_desc_9));
+	zassert_equal(pnp_usb_early_request_count(), base + 1U);
+
+	/* 3. usbd_init(): the library keeps the controller, and the count stays. */
+	zassert_ok(test_device_register());
+	zassert_ok(usbd_init(test_device_usbd()));
+	zassert_equal(status_now().state, PNP_USB_EARLY_STATE_CLAIMED);
+	zassert_equal(pnp_usb_early_request_count(), base + 1U);
+
+	/* 4. The stack answers the kept request, which does not count again. */
+	zassert_ok(usbd_enable(test_device_usbd()));
+	zassert_ok(host_wait(K_SECONDS(1)));
+	zassert_equal(req.buf->len, 9U);
+	zassert_equal(req.buf->data[1], USB_DESC_CONFIGURATION);
+	zassert_ok(host_free());
+	zassert_equal(pnp_usb_early_request_count(), base + 1U, "the answer was counted");
+
+	/* 5. The device leaves the bus, connects early again, and the host resets the bus. */
+	k_sem_reset(&host_removed);
+	zassert_ok(usbd_disable(test_device_usbd()));
+	zassert_ok(k_sem_take(&host_removed, K_SECONDS(1)), "the host did not see the device go");
+	zassert_ok(usbd_shutdown(test_device_usbd()));
+	k_sem_reset(&host_connected);
+	zassert_ok(pnp_usb_early_connect(udc));
+	zassert_ok(k_sem_take(&host_connected, K_SECONDS(1)), "the host saw no device connect");
+	zassert_ok(uhc_bus_reset(uhc));
+	zassert_equal(pnp_usb_early_request_count(), base + 1U,
+		      "a disconnect, a connect or a reset changed the count");
+
+	/* 6. A first request that comes after usbd_init() is kept and counted once as well. */
+	zassert_ok(test_device_register());
+	zassert_ok(usbd_init(test_device_usbd()));
+	host_submit(get_config_desc_9);
+	zassert_not_equal(poll_kept(&status), 0U, "no request kept within 1 s");
+	zassert_equal(status.state, PNP_USB_EARLY_STATE_CLAIMED);
+	zassert_mem_equal(status.kept_setup, get_config_desc_9, sizeof(get_config_desc_9));
+	zassert_equal(pnp_usb_early_request_count(), base + 2U);
+	zassert_ok(usbd_enable(test_device_usbd()));
+	zassert_ok(host_wait(K_SECONDS(1)));
+	zassert_equal(req.buf->len, 9U);
+	zassert_ok(host_free());
+	zassert_equal(pnp_usb_early_request_count(), base + 2U, "the answer was counted");
+
+	/* 7. Nothing is pending, and the stack lets the controller go. */
+	k_sem_reset(&host_removed);
+	zassert_ok(usbd_disable(test_device_usbd()));
+	zassert_ok(k_sem_take(&host_removed, K_SECONDS(1)), "the host did not see the device go");
+	zassert_ok(usbd_shutdown(test_device_usbd()));
+	zassert_equal(status_now().state, PNP_USB_EARLY_STATE_OFF);
+}
+
+ZTEST(usb_early_uhc, test_o_count_kept_other_request)
+{
+	struct pnp_usb_early_status status;
+	uint32_t base;
+
+	zassert_equal(status_now().state, PNP_USB_EARLY_STATE_OFF, "O does not start from OFF");
+	base = pnp_usb_early_request_count();
+
+	/* 1. The device connects early, and the host resets the bus. */
+	k_sem_reset(&host_connected);
+	zassert_ok(pnp_usb_early_connect(udc));
+	zassert_ok(k_sem_take(&host_connected, K_SECONDS(1)), "the host saw no device connect");
+	zassert_ok(uhc_bus_reset(uhc));
+	test_udev.addr = 0U;
+
+	/* 2. The host's first request is for the device descriptor: kept, and not counted. */
+	host_submit(get_device_desc_8);
+	zassert_not_equal(poll_kept(&status), 0U, "no request kept within 1 s");
+	zassert_mem_equal(status.kept_setup, get_device_desc_8, sizeof(get_device_desc_8));
+	zassert_equal(pnp_usb_early_request_count(), base, "the request was counted");
+
+	/* 3. The stack answers it, and the count stays. */
+	zassert_ok(test_device_register());
+	zassert_ok(usbd_init(test_device_usbd()));
+	zassert_ok(usbd_enable(test_device_usbd()));
+	zassert_ok(host_wait(K_SECONDS(1)));
+	zassert_equal(req.buf->len, 8U);
+	zassert_mem_equal(req.buf->data, test_device_usbd()->fs_desc, 8U);
+	zassert_ok(host_free());
+	zassert_equal(pnp_usb_early_request_count(), base, "the answer was counted");
+
+	/* 4. Nothing is pending, and the stack lets the controller go. */
+	k_sem_reset(&host_removed);
+	zassert_ok(usbd_disable(test_device_usbd()));
+	zassert_ok(k_sem_take(&host_removed, K_SECONDS(1)), "the host did not see the device go");
+	zassert_ok(usbd_shutdown(test_device_usbd()));
+	zassert_equal(status_now().state, PNP_USB_EARLY_STATE_OFF);
+}
+
+ZTEST(usb_early_uhc, test_p_count_by_the_rule)
+{
+	uint8_t get_config_desc_full[8];
+	struct usb_cfg_descriptor cfg;
+	uint32_t base;
+	uint16_t total;
+
+	zassert_equal(status_now().state, PNP_USB_EARLY_STATE_OFF, "P does not start from OFF");
+	base = pnp_usb_early_request_count();
+
+	/* 1. The device connects early, the host resets the bus, and Set Address 5 completes. */
+	k_sem_reset(&host_connected);
+	zassert_ok(pnp_usb_early_connect(udc));
+	zassert_ok(k_sem_take(&host_connected, K_SECONDS(1)), "the host saw no device connect");
+	zassert_ok(uhc_bus_reset(uhc));
+	test_udev.addr = 0U;
+	host_submit_set_address(5U, false);
+	zassert_ok(host_wait(K_SECONDS(1)), "Set Address 5 failed");
+	zassert_ok(host_free());
+	test_udev.addr = 5U;
+
+	/* 2. The stack takes the controller over at address 5, in the Address state. */
+	zassert_ok(test_device_register());
+	zassert_ok(usbd_init(test_device_usbd()));
+	zassert_ok(usbd_enable(test_device_usbd()));
+	zassert_equal(test_device_usbd()->ch9_data.state, USBD_STATE_ADDRESS,
+		      "the stack is not in the Address state");
+	zassert_equal(pnp_usb_early_request_count(), base);
+
+	/* 3. The configuration descriptor, 9 bytes: counted once. */
+	host_submit(get_config_desc_9);
+	zassert_ok(host_wait(K_SECONDS(1)));
+	zassert_equal(req.buf->len, sizeof(cfg));
+	memcpy(&cfg, req.buf->data, sizeof(cfg));
+	zassert_ok(host_free());
+	zassert_equal(cfg.bDescriptorType, USB_DESC_CONFIGURATION);
+	total = sys_le16_to_cpu(cfg.wTotalLength);
+	zassert_true(total > sizeof(cfg), "wTotalLength %u", total);
+	zassert_equal(pnp_usb_early_request_count(), base + 1U);
+
+	/* 4. 255 bytes, more than the descriptor has: counted once. */
+	host_submit(get_config_desc_255);
+	zassert_ok(host_wait(K_SECONDS(1)));
+	zassert_equal(req.buf->len, MIN(total, 255U));
+	zassert_ok(host_free());
+	zassert_equal(pnp_usb_early_request_count(), base + 2U);
+
+	/* 5. The full length: counted once. */
+	memcpy(get_config_desc_full, get_config_desc_9, sizeof(get_config_desc_full));
+	sys_put_le16(total, &get_config_desc_full[6]);
+	host_submit(get_config_desc_full);
+	zassert_ok(host_wait(K_SECONDS(1)));
+	zassert_equal(req.buf->len, total);
+	zassert_ok(host_free());
+	zassert_equal(pnp_usb_early_request_count(), base + 3U);
+
+	/*
+	 * 6. Configuration index 1, which the test device does not have: the
+	 * stack refuses the request with a stall, and it counts once all the
+	 * same, as neither the index nor the answer matters. The stack logs
+	 * "Configuration descriptor 2 not found": that is expected.
+	 */
+	host_submit(get_config_desc_index_1);
+	zassert_equal(host_wait(K_SECONDS(1)), -EPIPE, "index 1 was not refused");
+	zassert_ok(host_free());
+	zassert_equal(pnp_usb_early_request_count(), base + 4U, "index 1 was not counted");
+
+	/* 7. The other requests get their answers and leave the count. */
+	for (size_t i = 0; i < ARRAY_SIZE(uncounted_requests); i++) {
+		const char *const what = uncounted_requests[i].what;
+
+		host_submit(uncounted_requests[i].setup);
+		zassert_equal(host_wait(K_SECONDS(1)), uncounted_requests[i].result,
+			      "%s: another result", what);
+		zassert_ok(host_free());
+		zassert_equal(pnp_usb_early_request_count(), base + 4U, "%s was counted", what);
+	}
+
+	/* 8. Nothing is pending, and the stack lets the controller go. */
+	k_sem_reset(&host_removed);
+	zassert_ok(usbd_disable(test_device_usbd()));
+	zassert_ok(k_sem_take(&host_removed, K_SECONDS(1)), "the host did not see the device go");
+	zassert_ok(usbd_shutdown(test_device_usbd()));
+	test_udev.addr = 0U;
+	zassert_equal(status_now().state, PNP_USB_EARLY_STATE_OFF);
+}
+
+ZTEST(usb_early_uhc, test_q_count_goes_on)
+{
+	uint32_t base;
+
+	zassert_equal(status_now().state, PNP_USB_EARLY_STATE_OFF, "Q does not start from OFF");
+	base = pnp_usb_early_request_count();
+
+	/* 1. The stack starts by itself, without an early connect, and the host resets the bus. */
+	zassert_ok(test_device_register());
+	k_sem_reset(&host_connected);
+	zassert_ok(usbd_init(test_device_usbd()));
+	zassert_ok(usbd_enable(test_device_usbd()));
+	zassert_ok(k_sem_take(&host_connected, K_SECONDS(1)), "the host saw no device connect");
+	zassert_ok(uhc_bus_reset(uhc));
+	test_udev.addr = 0U;
+
+	/* 2. A request for the configuration descriptor counts with the library in OFF. */
+	host_submit(get_config_desc_9);
+	zassert_ok(host_wait(K_SECONDS(1)));
+	zassert_ok(host_free());
+	zassert_equal(pnp_usb_early_request_count(), base + 1U);
+
+	/* 3. A bus reset leaves the count, and it goes on. */
+	zassert_ok(uhc_bus_reset(uhc));
+	zassert_equal(pnp_usb_early_request_count(), base + 1U, "the reset changed the count");
+	host_submit(get_config_desc_9);
+	zassert_ok(host_wait(K_SECONDS(1)));
+	zassert_ok(host_free());
+	zassert_equal(pnp_usb_early_request_count(), base + 2U);
+
+	/* 4. The device is presented anew: the count stays, and it goes on. */
+	k_sem_reset(&host_removed);
+	zassert_ok(usbd_disable(test_device_usbd()));
+	zassert_ok(k_sem_take(&host_removed, K_SECONDS(1)), "the host did not see the device go");
+	zassert_ok(usbd_shutdown(test_device_usbd()));
+	zassert_ok(test_device_register());
+	k_sem_reset(&host_connected);
+	zassert_ok(usbd_init(test_device_usbd()));
+	zassert_ok(usbd_enable(test_device_usbd()));
+	zassert_ok(k_sem_take(&host_connected, K_SECONDS(1)), "the host saw no device connect");
+	zassert_ok(uhc_bus_reset(uhc));
+	zassert_equal(pnp_usb_early_request_count(), base + 2U,
+		      "the new presentation changed the count");
+	host_submit(get_config_desc_9);
+	zassert_ok(host_wait(K_SECONDS(1)));
+	zassert_ok(host_free());
+	zassert_equal(pnp_usb_early_request_count(), base + 3U);
+
+	/* 5. Nothing is pending, and the stack lets the controller go. */
+	k_sem_reset(&host_removed);
+	zassert_ok(usbd_disable(test_device_usbd()));
+	zassert_ok(k_sem_take(&host_removed, K_SECONDS(1)), "the host did not see the device go");
+	zassert_ok(usbd_shutdown(test_device_usbd()));
 	zassert_equal(status_now().state, PNP_USB_EARLY_STATE_OFF);
 }
 

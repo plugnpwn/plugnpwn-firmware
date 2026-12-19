@@ -1,0 +1,60 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+# The library's handler of fatal errors never returns, so the console judges each scenario: its
+# lines must all come, in this order, and a line that is missing or comes out of order leaves the
+# scenario without a pass: twister fails it at its timeout, or at once when QEMU stops. The last
+# line is the test's halt, with the number of restart steps before it, so a step that does not
+# belong also fails a scenario. The kernel's fatal error line is one of the lines: ignore_faults
+# keeps twister from counting it as a crash.
+common:
+  tags:
+    - supervisor
+  platform_allow:
+    - qemu_cortex_m3
+  integration_platforms:
+    - qemu_cortex_m3
+  harness: console
+  ignore_faults: true
+tests:
+  # A kernel panic in a start that did not follow a fault: the restart step gets the fault
+  # marker, and the handler halts once the test's step returns.
+  lib.supervisor.fault.panic:
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "pnp_supervisor: Start cause: other"
+        - "ZEPHYR FATAL ERROR 4: Kernel panic"
+        - "pnp_supervisor: Fatal error 4\\b"
+        - "restart step: marker 0x504e5046"
+        - "pnp_supervisor: Halting: restart returned -140\\b"
+        - "halt: reason 4, restart steps 1\\b"
+  # The same in a start that followed a fault: the handler halts without a restart step.
+  lib.supervisor.fault.loop_guard:
+    extra_configs:
+      - CONFIG_TEST_SUPERVISOR_FAULT_CAPTURE=y
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "pnp_supervisor: Start cause: fault"
+        - "ZEPHYR FATAL ERROR 4: Kernel panic"
+        - "pnp_supervisor: Fatal error 4\\b"
+        - "pnp_supervisor: Halting: this start followed a fault"
+        - "halt: reason 4, restart steps 0\\b"
+  # A processor fault, an undefined instruction, in place of the kernel panic.
+  lib.supervisor.fault.cpu:
+    extra_configs:
+      - CONFIG_TEST_SUPERVISOR_FAULT_CPU=y
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "pnp_supervisor: Start cause: other"
+        - "Attempt to execute undefined instruction"
+        - "ZEPHYR FATAL ERROR 36: "
+        - "pnp_supervisor: Fatal error 36\\b"
+        - "restart step: marker 0x504e5046"
+        - "pnp_supervisor: Halting: restart returned -140\\b"
+        - "halt: reason 36, restart steps 1\\b"

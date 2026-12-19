@@ -17,10 +17,17 @@
  * button down would start the USB boot loader. A reset by the watchdog itself
  * cannot wait for the button.
  *
+ * With CONFIG_PNP_SUPERVISOR_FAULT_RESTART the library also handles the
+ * kernel's fatal errors: it restarts the system at once, in the same way but
+ * with a marker of its own, so that the next start reads as
+ * @ref PNP_START_CAUSE_FAULT. That restart cannot wait for the button either.
+ * In a start whose cause is already @ref PNP_START_CAUSE_FAULT the handler
+ * halts instead, and only the watchdog, when armed, restarts the chip.
+ *
  * The restart resets every stage of the power-on state machine but the
  * processors' cold domain, and no more: the power manager, its record of the
  * last chip reset and the debug port keep their state, and the library's
- * restart marker survives for that reason.
+ * markers survive for that reason.
  *
  * The records exist on the RP2350 only. On another SoC they are unavailable,
  * the cause is @ref PNP_START_CAUSE_OTHER and the restart is not supported.

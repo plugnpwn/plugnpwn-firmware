@@ -10,6 +10,10 @@
  * however long it runs. The button chosen as plugnpwn,button is tracked from its key events,
  * which its driver delivers synchronously, and a restart waits until it has been released for
  * the settle time, counted only while the wait wakes on time.
+ *
+ * With CONFIG_PNP_SUPERVISOR_FAULT_RESTART the library's handler of fatal errors restarts the
+ * chip at once with a marker of its own, unless this start followed such a restart: then it
+ * halts, and only the watchdog, when armed, restarts the chip.
  */
 
 #include <errno.h>
@@ -20,10 +24,12 @@
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/watchdog.h>
+#include <zephyr/fatal.h>
 #include <zephyr/init.h>
 #include <zephyr/input/input.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/logging/log_ctrl.h>
 #include <zephyr/pm/device_runtime.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/check.h>
@@ -459,6 +465,39 @@ int pnp_supervisor_restart(k_timeout_t release)
 	return pnp_supervisor_arch_reboot(PNP_START_RESTART_MARKER);
 #endif
 }
+
+#if defined(CONFIG_PNP_SUPERVISOR_FAULT_RESTART)
+
+/*
+ * Replaces the kernel's handler, which halts. It runs in the context of the error with interrupts
+ * locked, so it uses nothing that blocks or needs an interrupt, and it reads the start cause that
+ * the capture wrote before any driver started; a fault before the capture reads OTHER and
+ * restarts the chip. It never returns: the kernel would then go on without the thread that failed.
+ */
+void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf)
+{
+	ARG_UNUSED(esf);
+
+	LOG_PANIC();
+	LOG_ERR("Fatal error %u", reason);
+
+	if (start_cause == PNP_START_CAUSE_FAULT) {
+		/*
+		 * A fault at every start would restart the chip as fast as it boots: this start
+		 * halts, and only the watchdog, when armed, restarts the chip.
+		 */
+		LOG_ERR("Halting: this start followed a fault");
+	} else {
+		/* Does not return when the reset succeeds, and cannot wait for the button. */
+		int ret = pnp_supervisor_arch_reboot(PNP_START_FAULT_MARKER);
+
+		LOG_ERR("Halting: restart returned %d", ret);
+	}
+
+	k_fatal_halt(reason);
+}
+
+#endif /* CONFIG_PNP_SUPERVISOR_FAULT_RESTART */
 
 static int supervisor_start(void)
 {

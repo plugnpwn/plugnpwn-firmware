@@ -11,3 +11,14 @@ tests:
       - plugnpwn/rp2350a/m33_0
     integration_platforms:
       - plugnpwn/rp2350a/m33_0
+  # The same with the library's handler of fatal errors, which restarts through the boot ROM.
+  lib.supervisor.board.fault_restart:
+    build_only: true
+    extra_configs:
+      - CONFIG_PNP_SUPERVISOR_FAULT_RESTART=y
+    tags:
+      - supervisor
+    platform_allow:
+      - plugnpwn/rp2350a/m33_0
+    integration_platforms:
+      - plugnpwn/rp2350a/m33_0

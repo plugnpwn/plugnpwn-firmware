@@ -18,8 +18,8 @@
  * Zephyr's own reboot resets the core only: the peripherals keep running and the power manager
  * records nothing. The restart therefore resets the system through the boot ROM: every stage of
  * the power-on state machine but the processors' cold domain, and no more. The power manager,
- * its reset record and the debug port keep their state, and the restart marker survives for
- * that reason.
+ * its reset record and the debug port keep their state, and the marker of the restart, after a
+ * request or after a fatal error, survives for that reason.
  */
 
 #include <errno.h>

@@ -4,7 +4,7 @@
  */
 
 /*
- * Cases A and B, with Zephyr's host stack on the virtual host controller as
+ * Cases A, B and R, with Zephyr's host stack on the virtual host controller as
  * the host. The host stack enumerates a device on its own, and its first
  * request is always the device descriptor.
  */
@@ -148,6 +148,45 @@ ZTEST(usb_early_host_stack, test_b_pass_through)
 	zassert_equal(status.handovers, base.handovers);
 	zassert_true(WAIT_MS(host_configured(), 2000), "the device is not configured within 2 s");
 	zassert_true(host_has_ids(), "the device descriptor does not carry the IDs");
+}
+
+ZTEST(usb_early_host_stack, test_r_count_one_enumeration)
+{
+	const struct device *const udc = DEVICE_DT_GET(DT_NODELABEL(zephyr_udc0));
+	struct pnp_usb_early_status status;
+	uint32_t before;
+	uint32_t counted;
+
+	/* 1. The device leaves the bus, and the stack lets the controller go. */
+	zassert_ok(usbd_disable(test_device_usbd()));
+	zassert_true(WAIT_MS(!host_has_device(), 1000), "the host still has the device");
+	zassert_ok(usbd_shutdown(test_device_usbd()));
+	before = pnp_usb_early_request_count();
+
+	/* 2. The device connects early: the host's first request is kept, and not counted. */
+	zassert_ok(pnp_usb_early_connect(udc));
+	zassert_true(WAIT_MS(request_kept(), 1000), "no request kept within 1 s");
+	pnp_usb_early_status(&status);
+	zassert_mem_equal(status.kept_setup, first_request, sizeof(first_request));
+	zassert_equal(pnp_usb_early_request_count(), before, "the first request was counted");
+
+	/* 3. The stack starts, and the host configures the device. */
+	zassert_ok(test_device_register());
+	zassert_ok(usbd_init(test_device_usbd()));
+	zassert_ok(usbd_enable(test_device_usbd()));
+	zassert_true(WAIT_MS(host_configured(), 2000), "the device is not configured within 2 s");
+	/* A request that the host stack sent after the configuration would come in this time. */
+	k_msleep(100);
+
+	/*
+	 * 4. The host stack reads the descriptor of a configuration twice as it
+	 * sets the configuration, 9 bytes and then wTotalLength, and it sets each
+	 * configuration of a device at most once. The test device has one.
+	 */
+	counted = pnp_usb_early_request_count() - before;
+	TC_PRINT("the host stack's enumeration: %u requests for the configuration descriptor\n",
+		 counted);
+	zassert_equal(counted, 2U, "%u requests for the configuration descriptor", counted);
 }
 
 ZTEST_SUITE(usb_early_host_stack, NULL, NULL, NULL, NULL, NULL);

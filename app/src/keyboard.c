@@ -16,9 +16,22 @@
  * withdraws the card before the set is removed. A set with the drive lends the
  * card directly before its presentation, or after it with
  * CONFIG_PNP_START_DRIVE_LEND_FIRST off: at the first look after the
- * presentation that finds the set configured. The presentation that takes the
- * early connect over answers a request that the host is waiting for, so it
- * comes first, and the lend follows it.
+ * presentation that finds the set configured. With the option on, the card
+ * worker makes the lend for the presentation that takes the early connect
+ * over, which answers a request that the host may be waiting for: the
+ * presentation follows the end of that lend, or the start's deadline when the
+ * lend takes longer, and a look takes up a later end. The first persona gives
+ * the worker its word, lend or end. While the worker's lend runs, this thread
+ * makes no card call and takes no set off the bus.
+ *
+ * Arming presents the drive alone with the default identity through the same
+ * path, without the wait for the host, and lends the card whenever it can be
+ * lent. A lend that is owed, with the option off or for a drive alone that was
+ * presented already, is made at once with the option on and at a look that
+ * finds the drive configured without it, and again at each such look while the
+ * worker's read of a slow card holds the card. Any other failure of a lend in
+ * arming latches "no card". A presentation that fails in arming is not made
+ * again: the device then presents nothing.
  *
  * The look reads whether the set is configured: with the keyboard in the set,
  * the keyboard's ready state and the time of its latest join; with the drive
@@ -27,13 +40,15 @@
  * finds gone, and starts the one-second hold-off at the first configuration
  * after the chip's start, and at no later one. It keeps the LED's enumeration
  * category open while a set is presented and not configured, and through the
- * hold-off.
+ * hold-off; once the device is armed, without the hold-off, and the idle
+ * category while the drive is configured. It takes up the end of the worker's
+ * lend, and in arming makes an owed lend.
  *
- * Each presentation is followed by the wait for the host, which ends when the
- * set is configured and the hold-off has passed. While the set is not
- * configured, a time-out runs from the presentation, and again from each look
- * that finds a configuration gone; a suspend does not stop it. The first two
- * time-outs present the set again, the third requests arming.
+ * Each presentation of the payload is followed by the wait for the host,
+ * which ends when the set is configured and the hold-off has passed. While
+ * the set is not configured, a time-out runs from the presentation, and again
+ * from each look that finds a configuration gone; a suspend does not stop it.
+ * The first two time-outs present the set again, the third requests arming.
  * Every configuration seen starts the count again.
  *
  * One slot keeps a persona that the payload saved, until the chip starts again.
@@ -112,7 +127,7 @@ static const struct pnp_usb_drive_texts drive_texts = {
 
 static enum identity_state identity = IDENTITY_NONE;
 
-/* The device has armed: it presents nothing any more. */
+/* The device has armed: it presents the drive alone and nothing else. */
 static bool armed;
 
 /* The persona presented last, or being presented. */
@@ -135,8 +150,15 @@ static int64_t enabled_ms;
  */
 static bool takeover = true;
 
-/* The set presented last lends the card at the first look that finds it configured. */
-static bool lend_due;
+/*
+ * A lend is owed to the set presented last: in the wait for the host, at the
+ * first look that finds the set configured; in arming, at the first look that
+ * may lend.
+ */
+static bool lend_owed;
+
+/* The card worker has its word. */
+static bool word_given;
 
 /* What the looks found. */
 static struct {
@@ -154,8 +176,9 @@ static struct {
 	/* The first configuration was seen, and its hold-off ends then. */
 	bool held;
 	int64_t hold_until;
-	/* The LED's enumeration category is open. */
+	/* The LED's enumeration category is open, and in arming the idle one. */
 	bool enumeration;
+	bool idle;
 } look;
 
 /* The functions of the device library that a mode presents. */
@@ -261,20 +284,61 @@ static void note_detach(void)
 }
 
 /*
- * Lends the card to the host. At run time nobody else holds the card's token,
- * and at the first presentation the start's read has given it back.
+ * Takes up the result of a lend, the worker's or this thread's, and settles
+ * what is owed. A drive found lent counts as lent. In arming, a token that
+ * another owner holds, which only the worker's read of a slow card can, keeps
+ * the lend owed; any other failure latches "no card" when nothing is latched,
+ * and the lend is not made again. Before arming a failure is logged only. The
+ * drive stays withdrawn after a failure: the host finds no medium.
  */
-static void drive_lend(void)
+static void drive_lent(int err)
 {
-	const int err = pnp_drive_lend(K_NO_WAIT);
+	lend_owed = false;
 
-	if (err != 0) {
-		/* The drive stays withdrawn: the host sees no medium, and the payload goes on. */
-		LOG_ERR("card not lent (%d)", err);
+	if ((err == 0) || (err == -EALREADY)) {
+		LOG_INF("card lent");
 		return;
 	}
 
-	LOG_INF("card lent");
+	if (armed && (err == -EBUSY)) {
+		LOG_INF("card held: the lend stays owed");
+		lend_owed = true;
+		return;
+	}
+
+	LOG_ERR("card not lent (%d)", err);
+	if (armed && (pnp_start_error() == PNP_START_ERROR_NONE)) {
+		start_latch(PNP_START_ERROR_NO_CARD);
+	}
+}
+
+/*
+ * Takes up the result of the worker's lend once it has ended; with @p wait,
+ * first waits for that end, without a deadline: the card's own time-outs
+ * bound it.
+ */
+static void worker_settle(bool wait)
+{
+	int err;
+
+	if (wait) {
+		start_card_lend_wait();
+	}
+
+	if (start_card_lend_result(&err)) {
+		drive_lent(err);
+	}
+}
+
+/*
+ * Lends the card to the host, once a lend of the worker has ended. Only the
+ * worker's read can hold the card's token then, in arming after a read that
+ * passed the start's deadline.
+ */
+static void drive_lend(void)
+{
+	worker_settle(true);
+	drive_lent(pnp_drive_lend(K_NO_WAIT));
 }
 
 static void drive_withdraw(void)
@@ -301,7 +365,16 @@ static void leave_set(void)
 	const uint32_t functions = pnp_usb_device_functions();
 	int err;
 
-	lend_due = false;
+	lend_owed = false;
+
+	/*
+	 * The device library's removal reads once whether the drive is lent,
+	 * without the drive's lock that a lend holds, and a lend marks the drive
+	 * lent only at its end: this wait keeps a removal from running beside the
+	 * worker's lend. A drive that the worker lent is then withdrawn like any
+	 * other.
+	 */
+	worker_settle(true);
 
 	if (((functions & PNP_USB_FN_DRIVE) != 0U) && pnp_drive_is_lent()) {
 		err = pnp_drive_wait_quiet(K_MSEC(CONFIG_PNP_START_DRIVE_QUIET_MS),
@@ -371,7 +444,18 @@ static int set_connect(void)
 		(void)k_sleep(K_TIMEOUT_ABS_MS(detached_ms + CONFIG_PNP_USB_DETACH_MS));
 	}
 
-	if (drive && !first && IS_ENABLED(CONFIG_PNP_START_DRIVE_LEND_FIRST)) {
+	if (first) {
+		/*
+		 * The worker lends for the presentation that takes the early
+		 * connect over, when its word was lend. That presentation answers
+		 * a request that the host may be waiting for: the lend is awaited
+		 * only until the start's deadline, and a later end is taken up by
+		 * a look, which gives the host the medium without a new
+		 * enumeration.
+		 */
+		start_card_lend_wait_deadline();
+		worker_settle(false);
+	} else if (drive && IS_ENABLED(CONFIG_PNP_START_DRIVE_LEND_FIRST)) {
 		/*
 		 * The mass storage class makes no call of the disk from here to
 		 * the presentation. The withdraw waited for its call in flight;
@@ -382,6 +466,12 @@ static int set_connect(void)
 		 * presentation to run.
 		 */
 		drive_lend();
+	} else {
+		/*
+		 * No lend before the presentation: a set without the drive needs
+		 * none, and with CONFIG_PNP_START_DRIVE_LEND_FIRST off the lend is
+		 * owed to a look after it.
+		 */
 	}
 
 	device_identity(&current, &uid);
@@ -391,14 +481,17 @@ static int set_connect(void)
 	start_led_close(START_LED_ATTACKMODE);
 
 	if (err != 0) {
-		/* The wait for the host times out, and presents the set again. */
+		/* In the payload's waits for the host, a time-out presents the set again. */
 		LOG_ERR("set 0x%x %04x:%04x not presented (%d)", (unsigned int)functions, uid.vid,
 			uid.pid, err);
+
+		/*
+		 * No set holds the card: it goes back at once, without the wait
+		 * for a pause that a removal makes. A lend of the worker that
+		 * runs may lend it still, so its end comes first.
+		 */
+		worker_settle(true);
 		if (drive && pnp_drive_is_lent()) {
-			/*
-			 * No set holds the card: it goes back at once, without the
-			 * wait for a pause that a removal makes.
-			 */
 			drive_withdraw();
 		}
 
@@ -407,16 +500,9 @@ static int set_connect(void)
 
 	LOG_INF("set 0x%x %04x:%04x presented", (unsigned int)functions, uid.vid, uid.pid);
 
-	if (!drive) {
-		return 0;
-	}
-
-	if (!IS_ENABLED(CONFIG_PNP_START_DRIVE_LEND_FIRST)) {
+	if (drive && !IS_ENABLED(CONFIG_PNP_START_DRIVE_LEND_FIRST)) {
 		/* At the first look after this presentation that finds the set configured. */
-		lend_due = true;
-	} else if (first) {
-		/* The request that the host waits for comes first; the lend may take long. */
-		drive_lend();
+		lend_owed = true;
 	}
 
 	return 0;
@@ -436,6 +522,25 @@ static bool identity_presented(const struct start_identity *id)
 	       pnp_usb_device_is_presented(mode_functions(id->mode), &uid);
 }
 
+/*
+ * The look in arming: an owed lend, when no lend of the worker runs, at once
+ * with CONFIG_PNP_START_DRIVE_LEND_FIRST and at a look that finds the drive
+ * configured without it; then the LED, with no hold-off and with no category
+ * while no set is presented.
+ */
+static void armed_look(bool ready, bool *enumeration, bool *idle)
+{
+	const bool presented = pnp_usb_device_functions() != 0U;
+
+	if (lend_owed && !start_card_lending() &&
+	    (IS_ENABLED(CONFIG_PNP_START_DRIVE_LEND_FIRST) || ready)) {
+		drive_lend();
+	}
+
+	*enumeration = presented && !ready;
+	*idle = presented && ready;
+}
+
 void start_usb_look(void)
 {
 	const int64_t now = k_uptime_get();
@@ -443,7 +548,11 @@ void start_usb_look(void)
 	int64_t join_ms = now;
 	bool came_and_went = false;
 	bool enumeration;
+	bool idle = false;
 	bool ready;
+
+	/* A lend of the worker that has ended, at the bit that its end posts. */
+	worker_settle(false);
 
 	if (keyboard) {
 		ready = pnp_usb_keyboard_ready(&join_ms);
@@ -483,10 +592,24 @@ void start_usb_look(void)
 	/* Read in every set: only reports need it, and they need the keyboard. */
 	look.suspended = pnp_usb_keyboard_suspended();
 
-	enumeration = (identity == IDENTITY_SET) && !armed && (!ready || (now < look.hold_until));
+	if (armed) {
+		armed_look(ready, &enumeration, &idle);
+	} else {
+		enumeration = (identity == IDENTITY_SET) && (!ready || (now < look.hold_until));
+	}
+
 	if (enumeration != look.enumeration) {
 		look.enumeration = enumeration;
 		start_led_waiting(enumeration);
+	}
+
+	if (idle != look.idle) {
+		look.idle = idle;
+		if (idle) {
+			start_led_open(START_LED_IDLE);
+		} else {
+			start_led_close(START_LED_IDLE);
+		}
 	}
 }
 
@@ -547,9 +670,9 @@ static void host_wait(enum start_wait kind)
 		}
 
 		if (look.ready) {
-			if (lend_due) {
+			if (lend_owed) {
 				/* Once per presentation; the hold-off runs on meanwhile. */
-				lend_due = false;
+				lend_owed = false;
 				drive_lend();
 				start_look();
 				continue;
@@ -582,8 +705,26 @@ static void host_wait(enum start_wait kind)
 	}
 }
 
+/*
+ * Gives the card worker its one word, where the first persona is applied:
+ * lend, when the persona's set holds the drive and its presentation takes the
+ * early connect over, with the lend before the presentation; end otherwise.
+ */
+static void word_give(const struct start_identity *id)
+{
+	if (word_given) {
+		return;
+	}
+
+	word_given = true;
+	start_card_word(IS_ENABLED(CONFIG_PNP_START_DRIVE_LEND_FIRST) && takeover &&
+			((mode_functions(id->mode) & PNP_USB_FN_DRIVE) != 0U));
+}
+
 void start_present(const struct start_identity *id, enum start_wait kind)
 {
+	word_give(id);
+
 	/* The same persona again, a restart's usual path, changes nothing. */
 	if (identity_presented(id)) {
 		return;
@@ -612,8 +753,36 @@ void start_present(const struct start_identity *id, enum start_wait kind)
 
 void start_usb_arm(void)
 {
+	struct start_identity id;
+
 	armed = true;
-	start_leave_bus();
+	start_led_arm();
+
+	start_identity_default(&id);
+	id.mode = PNP_VM_MODE_STORAGE;
+	word_give(&id);
+
+	if (identity_presented(&id)) {
+		/* No removal and no new enumeration; a drive that is not lent is owed a lend. */
+		lend_owed = !pnp_drive_is_lent();
+	} else {
+		current = id;
+		if (set_connect() == 0) {
+			identity = IDENTITY_SET;
+		} else {
+			/*
+			 * Nothing in arming is made again. The device leaves the bus,
+			 * which ends the early connect where that still holds it, and
+			 * presents nothing until the power goes.
+			 */
+			lend_owed = false;
+			start_leave_bus();
+			identity = IDENTITY_OFF;
+		}
+	}
+
+	/* The owed lend at once with CONFIG_PNP_START_DRIVE_LEND_FIRST, and the LED. */
+	start_usb_look();
 }
 
 void start_slot_save(void)
@@ -652,7 +821,8 @@ bool start_keyboard_presented(void)
 
 bool start_drive_alone(void)
 {
-	return (identity == IDENTITY_SET) && !armed && (current.mode == PNP_VM_MODE_STORAGE);
+	/* An armed device presents the drive alone, or nothing. */
+	return armed || ((identity == IDENTITY_SET) && (current.mode == PNP_VM_MODE_STORAGE));
 }
 
 enum pnp_vm_mode start_persona(uint16_t *vid, uint16_t *pid)

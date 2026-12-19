@@ -5,27 +5,33 @@
 
 /*
  * The start-up flow and the payload's runner. The device connects to the host
- * first, then the card is read under its deadline. A payload that loads is
- * run step by step on the caller's thread, after its first persona is
- * presented: the default keyboard, or the set that the payload's leading
- * attack mode statement asks for.
+ * first and reads the cause of the start. Only a start after power-on reads
+ * the card, under its deadline. A payload that loads is run step by step on
+ * the caller's thread, after its first persona is presented: the default
+ * keyboard, or the set that the payload's leading attack mode statement asks
+ * for.
  *
- * The flow reports its state and latches the first error. An error of the
- * start, a payload that ends before its first identity and a host that never
- * configures the set presented arm the device: it leaves the bus, or stays off
- * it. A payload that ends early after an identity lets its keys go, and the
- * device stays. The LED latches a terminal indication for each of these ends.
+ * The flow reports its state and latches the first error. Any other start
+ * cause, an error of the start, a payload that ends before its first identity
+ * and a host that never configures the set presented arm the device, in one
+ * function: the payload never runs again, and the device presents the drive
+ * alone with the default identity, with the card lent to the host whenever it
+ * can be lent. A payload that ends early after an identity lets its keys go,
+ * and the device stays. The LED latches a terminal indication for an error.
  *
- * The runner waits on one event object, which the device stack's messages and
- * the keyboard's changes post to, until an optional deadline; after each wake
- * it looks at the sources again. Under the drive alone every wait ends within
- * half a second and looks again: the configuration reaches the runner only as
- * a message of the stack, which can drop it. Some pauses are not waits on the
- * event object: the card read of the start, which has its own wait, the time
- * off the bus before a presentation, the one tick that the run loop leaves the
- * other threads after a burst of steps, and the lend, the withdraw and the
- * wait for a pause of the host, which the drive library ends by itself. A wait
- * or the port can request an end, which the run loop carries out before the
+ * The runner waits on one event object, which the device stack's messages,
+ * the keyboard's changes and the end of the card worker's lend post to, until
+ * an optional deadline; after each wake it looks at the sources again. Under
+ * the drive alone, and once the device is armed, every wait ends within half
+ * a second and looks again: the configuration reaches the runner only as a
+ * message of the stack, which can drop it. Some pauses are not waits on the
+ * event object: the card read of the start and the wait for the worker's lend
+ * before the first presentation, which have their own wait, the wait for the
+ * end of the worker's lend before a set leaves the bus, the time off the bus
+ * before a presentation, the one tick that the run loop leaves the other
+ * threads after a burst of steps, and the lend, the withdraw and the wait for
+ * a pause of the host, which the drive library ends by itself. A wait or the
+ * port can request an end, which the run loop carries out before the
  * machine's next step. After the end the runner goes on waiting and looking,
  * for as long as the device is powered.
  */
@@ -45,6 +51,7 @@
 
 #include <plugnpwn/card.h>
 #include <plugnpwn/drive.h>
+#include <plugnpwn/supervisor.h>
 #include <plugnpwn/usb_device.h>
 #include <plugnpwn/usb_early.h>
 #include <plugnpwn/usb_keyboard.h>
@@ -60,6 +67,8 @@ LOG_MODULE_REGISTER(app, CONFIG_APP_LOG_LEVEL);
 
 /* The device stack's messages and the keyboard's changes. */
 #define EVENT_USB BIT(0)
+/* The card worker's lend has ended. */
+#define EVENT_CARD BIT(1)
 
 /* Under the drive alone, the longest wait before the runner looks again. */
 #define DRIVE_LOOK_MS 500
@@ -121,7 +130,7 @@ void start_running(void)
 }
 
 /* Latches the first error, and the LED's terminal indication with it. */
-static void latch(enum pnp_start_error err)
+void start_latch(enum pnp_start_error err)
 {
 	if (!atomic_cas(&error, PNP_START_ERROR_NONE, (atomic_val_t)err)) {
 		LOG_WRN("error %s not latched: %s holds", error_names[err],
@@ -133,15 +142,24 @@ static void latch(enum pnp_start_error err)
 	start_led_latch((err == PNP_START_ERROR_INVALID) ? START_LED_INVALID : START_LED_MISSING);
 }
 
-/* Arming: the device leaves the bus, or stays off it. */
+/*
+ * Arming, the one way into ARMING. The entry's error comes first, so that a
+ * reader who sees the state finds it latched, and the state before the change
+ * of persona, so that no other state shows while the device changes its set.
+ * Every caller returns to the endless wait: the machine is never stepped
+ * again, and the port drops every report once the device is armed. Then the
+ * LED goes back to its start and the device presents the drive alone, with the
+ * card lent whenever it can be; a lend that fails latches "no card" when it
+ * ends, which can be after the state.
+ */
 static void arm(enum pnp_start_error err, const char *reason)
 {
 	if (err != PNP_START_ERROR_NONE) {
-		latch(err);
+		start_latch(err);
 	}
 
-	start_usb_arm();
 	enter(PNP_START_ARMING, reason);
+	start_usb_arm();
 }
 
 /*
@@ -151,7 +169,7 @@ static void arm(enum pnp_start_error err, const char *reason)
  */
 static void end_early(const char *reason)
 {
-	latch(PNP_START_ERROR_INVALID);
+	start_latch(PNP_START_ERROR_INVALID);
 	enter(PNP_START_COMPLETE, reason);
 	start_release_keys();
 }
@@ -177,8 +195,6 @@ static void carry_out(void)
 
 	switch (request) {
 	case START_REQUEST_NO_HOST:
-		/* The one terminal indication that no error latches. */
-		start_led_latch(START_LED_HOST_STOP);
 		arm(PNP_START_ERROR_NONE, "no host configured the set");
 		break;
 	default:
@@ -209,6 +225,12 @@ static void keyboard_wake(void *user_data)
 	(void)k_event_post(&events, EVENT_USB);
 }
 
+/* Runs in the card worker's thread, once its lend has ended. */
+void start_post_card(void)
+{
+	(void)k_event_post(&events, EVENT_CARD);
+}
+
 void start_look(void)
 {
 	start_usb_look();
@@ -218,7 +240,10 @@ void start_wait(int64_t deadline_ms)
 {
 	k_timeout_t timeout = K_FOREVER;
 
-	/* A message of the stack may be lost, and the drive alone sends the runner nothing else. */
+	/*
+	 * A message of the stack may be lost, and the drive alone, which an armed
+	 * device presents, sends the runner nothing else.
+	 */
 	if (start_drive_alone()) {
 		deadline_ms = MIN(deadline_ms, k_uptime_get() + DRIVE_LOOK_MS);
 	}
@@ -234,7 +259,7 @@ void start_wait(int64_t deadline_ms)
 		 * The bits that the wait returns are cleared with it, and only
 		 * those: a bit posted since then ends the next wait at once.
 		 */
-		(void)k_event_wait_safe(&events, EVENT_USB, false, timeout);
+		(void)k_event_wait_safe(&events, EVENT_USB | EVENT_CARD, false, timeout);
 	}
 
 	start_look();
@@ -374,7 +399,9 @@ static void flow(pnp_start_led_output_t led_output)
 {
 	const struct device *const udc = DEVICE_DT_GET(DT_NODELABEL(zephyr_udc0));
 	struct pnp_card_result res;
+	enum pnp_start_cause cause;
 	int64_t read_start;
+	bool read;
 	int err;
 
 	/* Every message of the stack and every change of the keyboard wakes the runner. */
@@ -396,7 +423,22 @@ static void flow(pnp_start_led_output_t led_output)
 		LOG_ERR("drive init failed (%d)", err);
 	}
 
-	read_start = start_card_begin();
+	/*
+	 * Only a start after power-on runs the payload: a reset by the watchdog,
+	 * a restart after a fault and every other start arm the device, without a
+	 * read of the card. Any cause but power-on counts, also one that the
+	 * supervisor names later.
+	 */
+	cause = pnp_supervisor_start_cause();
+	LOG_INF("start cause %d", (int)cause);
+	read = (cause == PNP_START_CAUSE_POWER);
+	read_start = start_card_begin(read);
+	if (!read) {
+		start_led_close(START_LED_BOOT);
+		arm(PNP_START_ERROR_NONE, "start cause");
+		return;
+	}
+
 	if (!start_card_wait(read_start, &res)) {
 		start_led_close(START_LED_BOOT);
 		LOG_ERR("no card: the read passed its deadline");
@@ -431,7 +473,10 @@ FUNC_NORETURN void pnp_start_run(pnp_start_led_output_t led_output)
 {
 	flow(led_output);
 
-	/* The end is carried out; the looks keep the LED in step with the bus. */
+	/*
+	 * The end is carried out. The looks keep the LED in step with the bus,
+	 * and lend the card to the host once the device is armed.
+	 */
 	start_look();
 	for (;;) {
 		start_wait(START_NO_DEADLINE);

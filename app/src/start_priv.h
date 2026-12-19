@@ -5,11 +5,12 @@
 
 /*
  * What the files of the start-up flow share. start.c runs the flow and the
- * payload, and keeps the event object on which the runner waits.
- * card_read.c reads the card under its deadline. keyboard.c presents the
- * personas, lends the card to the host, looks at the set presented and waits
- * for the host. port.c carries out the payload's effects, and led.c keeps the
- * status LED's categories.
+ * payload, arms the device, and keeps the event object on which the runner
+ * waits. card_read.c runs the card worker, which reads the card under its
+ * deadline and lends the card for the first presentation. keyboard.c presents
+ * the personas, lends the card to the host, looks at the set presented and
+ * waits for the host. port.c carries out the payload's effects, and led.c
+ * keeps the status LED's categories.
  */
 
 #ifndef PLUGNPWN_APP_START_PRIV_H_
@@ -31,19 +32,23 @@ enum start_led_cat {
 	START_LED_MISSING,
 	/* Terminal: an invalid payload, or one that ended early. */
 	START_LED_INVALID,
-	/* Terminal: stopped by the host side, at the third time-out of a wait for the host. */
-	START_LED_HOST_STOP,
 	/* From power-up to the card's result. */
 	START_LED_BOOT,
 	/* From the start of a change of persona until its presentation returns. */
 	START_LED_ATTACKMODE,
-	/* While a set is presented and not configured, and through the hold-off. */
+	/*
+	 * While a set is presented and not configured, and through the hold-off;
+	 * in arming, without the hold-off.
+	 */
 	START_LED_ENUMERATION,
 	/* While reports go out, and one blink period after the last. */
 	START_LED_INJECTING,
 	/* While the runner steps, until the end or the payload's first LED command. */
 	START_LED_PROCESSING,
-	/* After the payload's end without a fault, without an LED command. */
+	/*
+	 * After the payload's end without a fault, without an LED command; in
+	 * arming, while the host has the drive configured.
+	 */
 	START_LED_IDLE,
 	START_LED_COUNT,
 };
@@ -58,11 +63,17 @@ void start_led_flag(uint16_t id, uint16_t value);
 void start_led_running(bool running);
 void start_led_waiting(bool waiting);
 void start_led_injecting(bool sending);
+void start_led_arm(void);
 
 /* card_read.c */
 
-int64_t start_card_begin(void);
+int64_t start_card_begin(bool read);
 bool start_card_wait(int64_t read_start, struct pnp_card_result *res);
+void start_card_word(bool lend);
+void start_card_lend_wait_deadline(void);
+void start_card_lend_wait(void);
+bool start_card_lending(void);
+bool start_card_lend_result(int *err);
 
 /* keyboard.c */
 
@@ -127,6 +138,8 @@ enum start_request {
 void start_request(enum start_request request);
 bool start_requested(void);
 void start_running(void);
+void start_latch(enum pnp_start_error err);
+void start_post_card(void);
 void start_wait(int64_t deadline_ms);
 void start_look(void);
 

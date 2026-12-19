@@ -15,6 +15,11 @@
  * test: the flow keeps static state, and the early connect comes once per
  * boot. Every case ends with the device off the bus and nothing queued.
  *
+ * The image holds no supervisor library: the test gives the flow its start
+ * cause, a power-on unless the case sets another. The flow's thread and the
+ * card worker both lend the card, and the record of each card call names the
+ * thread that made it.
+ *
  * Where a test vector of the interpreter has the payload's source, the image
  * is that vector's; the others follow the interpreter's image format, with
  * their PnP Script source above them.
@@ -38,6 +43,7 @@
 
 #include <plugnpwn/drive.h>
 #include <plugnpwn/status_led.h>
+#include <plugnpwn/supervisor.h>
 #include <plugnpwn/usb_device.h>
 #include <plugnpwn/usb_early.h>
 #include <plugnpwn/usb_keyboard.h>
@@ -79,9 +85,6 @@
 
 /* How long a slow card takes to initialise: longer than every deadline. */
 #define SLOW_INIT_MS 2500
-
-/* The host-side stop shows each of its two colours this long. */
-#define LED_TURN_MS 500
 
 /*
  * How far the host's record of an event may lag the flow's own time: a tick,
@@ -136,6 +139,12 @@ BUILD_ASSERT(ENUMERATION_SHOWN_MS < (CONFIG_PNP_START_ENUM_TIMEOUT_MS - LATE_MS)
 	     "the host must configure the keyboard before the time-out");
 
 /*
+ * An armed device has no time-out: the host lets the enumeration category show
+ * for a few blink periods, then configures the drive.
+ */
+#define ARMED_SHOWN_MS 1600
+
+/*
  * After the delay of image_delay has ended with the bus suspended, the host
  * resumes the bus this long after the delay's end: just after the second look
  * of the report's wait. A wait that looked once a second would find the
@@ -158,8 +167,8 @@ BUILD_ASSERT(ENUMERATION_SHOWN_MS < (CONFIG_PNP_START_ENUM_TIMEOUT_MS - LATE_MS)
 #define DRIVE_LOOK_MS 500
 
 /*
- * The lend initialises the card again: the start's read is the card's first
- * initialisation, the first lend its second.
+ * After a power-on the lend initialises the card again: the start's read is
+ * the card's first initialisation, the first lend its second.
  */
 #define LEND_INIT 2U
 
@@ -169,7 +178,24 @@ BUILD_ASSERT(ENUMERATION_SHOWN_MS < (CONFIG_PNP_START_ENUM_TIMEOUT_MS - LATE_MS)
 /* A lend at the configuration that takes long, and ends well inside the hold-off. */
 #define LEND_LAST_INIT_MS 300
 
-/* A call of the flow that the host has seen act is recorded within this long. */
+/*
+ * A lend of the card worker that outlasts the way of image_storage_keyboard to
+ * its second statement: the start's deadline, the hold-off and the delay.
+ */
+#define LONG_LEND_MS 2500
+
+/* The lends that a case reads at most: as many as the host's record keeps. */
+#define LEND_RECORDS 8U
+
+/*
+ * A lend that finds the card's token held stays owed, and the flow makes it
+ * again at each look: from the configuration to the end of a slow read, one
+ * lend for each look and the one that succeeds.
+ */
+BUILD_ASSERT(((SLOW_INIT_MS / DRIVE_LOOK_MS) + 2) <= LEND_RECORDS,
+	     "the lends of a slow read must fit in the host's record");
+
+/* A call that the host has seen act is recorded within this long. */
 #define CALL_RECORD_MS 1000
 
 /* The reserved variables of the persona: $_CURRENT_VID, _PID and _ATTACKMODE. */
@@ -846,14 +872,26 @@ BUILD_ASSERT(SUSPEND_RESET_MS > (DELAY_MS + 100), "the reset must come after the
 BUILD_ASSERT((DELAY_RESET_MS + ENUMERATION_SHOWN_MS + 500) < DELAY_LONG_MS,
 	     "the new configuration must come well inside the delay");
 
+BUILD_ASSERT(LONG_LEND_MS > (REQUEST_ANSWER_MS + HOLD_OFF_MS + DELAY_MS + 200),
+	     "the lend must still run when the payload reaches its second statement");
+
 /* The ids of the identities of the test: the public test pair of pid.codes. */
 #define TEST_VID 0x1209U
 #define TEST_PID 0x0001U
+
+/* A cause beyond the library's last one, as a later version of the library may add. */
+#define CAUSE_BEYOND ((enum pnp_start_cause)(PNP_START_CAUSE_FAULT + 1))
 
 static K_THREAD_STACK_DEFINE(flow_stack, FLOW_STACK_SIZE);
 static struct k_thread flow_thread;
 static bool flow_started;
 static int64_t flow_start_ms;
+
+/* The cause that the flow reads: the case sets it before the flow starts. */
+static enum pnp_start_cause start_cause = PNP_START_CAUSE_POWER;
+
+/* The uptime at which the early connect kept the host's request. */
+static int64_t kept_ms;
 
 static struct usb_device_descriptor desc;
 
@@ -864,6 +902,12 @@ static struct bot_lun lun;
 static const uint8_t classes_keyboard[] = {USB_BCC_HID};
 static const uint8_t classes_drive[] = {USB_BCC_MASS_STORAGE};
 static const uint8_t classes_both[] = {USB_BCC_HID, USB_BCC_MASS_STORAGE};
+
+/* The supervisor library's function, which the flow calls: the image holds no library. */
+enum pnp_start_cause pnp_supervisor_start_cause(void)
+{
+	return start_cause;
+}
 
 static void flow_entry(void *p1, void *p2, void *p3)
 {
@@ -928,6 +972,16 @@ static void check_running(void)
 	zassert_equal(pnp_start_error(), PNP_START_ERROR_NONE, "error %d", pnp_start_error());
 }
 
+/* Notes when the early connect kept the host's request. */
+static void kept_note(void)
+{
+	struct pnp_usb_early_status status;
+
+	pnp_usb_early_status(&status);
+	zassert_true(status.kept, "no request kept");
+	kept_ms = status.kept_ms;
+}
+
 /*
  * The flow starts, and the host has a request kept before the card's result.
  * The state is BOOT before the flow starts, and while the disk holds the read.
@@ -938,9 +992,25 @@ static void flow_start_kept(void)
 		      pnp_start_state());
 	flow_start();
 	host_keep_request();
+	kept_note();
 	zassert_equal(pnp_start_state(), PNP_START_BOOT, "state %d while the card is read",
 		      pnp_start_state());
 	disk_open_gate();
+}
+
+/*
+ * The flow starts after a start of @p cause, and the host has a request kept.
+ * The flow reads no card, so a gated initialisation of the disk is the lend's:
+ * the case opens the gate.
+ */
+static void flow_start_cause(enum pnp_start_cause cause)
+{
+	zassert_equal(pnp_start_state(), PNP_START_BOOT, "state %d before the flow",
+		      pnp_start_state());
+	start_cause = cause;
+	flow_start();
+	host_keep_request();
+	kept_note();
 }
 
 static void check_disconnects(uint32_t early, uint32_t disables)
@@ -1152,7 +1222,10 @@ static void check_prompt(int64_t joined_ms)
 		     "a report submitted %lld ms after the join", submitted - joined_ms);
 }
 
-/* The flow's lends that took the card: the withdraw of each ends it with a DEINIT. */
+/*
+ * The lends that took the card, the flow's and the card worker's: the withdraw
+ * of each ends it with a DEINIT.
+ */
 static uint32_t lends_taken(void)
 {
 	struct host_call lends[8];
@@ -1230,54 +1303,6 @@ static int64_t check_early_end(void)
 	return end;
 }
 
-/* The host-side stop: red and green in turn, half a second each, from @p from_ms on. */
-static void check_led_host_stop(int64_t from_ms)
-{
-	struct fake_led_event events[64];
-	enum pnp_status_led_colour last = PNP_STATUS_LED_OFF;
-	int64_t last_on = -1;
-	size_t on = 0U;
-	size_t n;
-
-	k_sleep(K_TIMEOUT_ABS_MS(from_ms + (4 * LED_TURN_MS) + LATE_MS));
-	n = fake_led_events(from_ms, events, ARRAY_SIZE(events));
-	for (size_t i = 0U; i < n; i++) {
-		if (!events[i].on) {
-			continue;
-		}
-
-		if (last_on >= 0) {
-			zassert_not_equal(events[i].colour, last, "one colour twice at %lld ms",
-					  events[i].ms);
-			zassert_within(events[i].ms - last_on, LED_TURN_MS, LED_REFRESH_MS,
-				       "a colour after %lld ms", events[i].ms - last_on);
-		}
-
-		last = events[i].colour;
-		last_on = events[i].ms;
-		on++;
-	}
-
-	zassert_true(on >= 4U, "a colour came on %zu times", on);
-	zassert_equal(fake_led_violations(), 0U, "both halves were lit");
-	zassert_equal(fake_led_overflows(), 0U, "the record of the LED is full");
-}
-
-/*
- * No host: the third time-out arms the device without an error, the device
- * stays off the bus, and the host-side stop latches. The flow disabled the
- * stack @p disables times.
- */
-static void check_no_host(uint32_t disables)
-{
-	const int64_t end = check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
-
-	zassert_equal(host_wait_connect(K_MSEC(QUIET_MS)), -EAGAIN,
-		      "the device came back after arming");
-	check_disconnects(0U, disables);
-	check_led_host_stop(end);
-}
-
 /* A time-out: the device leaves the bus @p after_ms after @p from_ms. */
 static void check_removed_after(int64_t from_ms, int64_t after_ms)
 {
@@ -1315,23 +1340,6 @@ static void check_reconnected(bool configure)
 }
 
 /*
- * A statement after the default keyboard presents the keyboard 1209:0001,
- * which the host enumerates and never configures: two time-outs present it
- * again, and the third arms the device without an error.
- */
-static void check_statement_no_host(void)
-{
-	zassert_ok(host_wait_removed(K_SECONDS(3)), "the default keyboard did not leave");
-	for (int i = 0; i < 3; i++) {
-		check_presented_again(TEST_VID, TEST_PID, false);
-		check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
-	}
-
-	/* The default keyboard's removal, two presentations again, and the arming. */
-	check_no_host(4U);
-}
-
-/*
  * An early end after a key that the host took: the state and the error are
  * set at once, while the release waits for the host. The keyboard stays
  * configured and the invalid indication latches; the release arrives when the
@@ -1359,28 +1367,6 @@ static void check_release_waits(void)
 	check_no_more_reports(ARRAY_SIZE(reports_held));
 	host_down();
 	check_disconnects(0U, 1U);
-}
-
-/*
- * An error before any identity: the kept request is never answered, the device
- * arms with @p error and leaves the bus. Returns the uptime at which the test
- * found the state.
- */
-static int64_t check_error(enum pnp_start_error error)
-{
-	struct pnp_usb_early_status status;
-	int64_t end;
-
-	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
-		      "the kept request did not come back cancelled");
-	end = check_state(PNP_START_ARMING, error, STATE_WAIT_MS);
-	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
-	check_disconnects(1U, 0U);
-	pnp_usb_early_status(&status);
-	/* Off, not claimed: the stack never took the controller over. */
-	zassert_equal(status.state, PNP_USB_EARLY_STATE_OFF, "early state %d", status.state);
-
-	return end;
 }
 
 /* The configuration that the host set last has the interfaces of @p classes, in their order. */
@@ -1487,9 +1473,9 @@ static void check_inquiry(void)
 }
 
 /*
- * Copies the flow's calls of @p kind to @p out: exactly @p count of them. A
- * call is recorded when it returns, and the host sees a removal before that,
- * so the copy waits for the record first.
+ * Copies the calls of @p kind, the flow's and the card worker's, to @p out:
+ * exactly @p count of them. A call is recorded when it returns, and the host
+ * sees a removal before that, so the copy waits for the record first.
  */
 static void calls_get(enum host_call_kind kind, struct host_call *out, size_t count)
 {
@@ -1501,7 +1487,7 @@ static void calls_get(enum host_call_kind kind, struct host_call *out, size_t co
 	zassert_equal(n, count, "%zu calls of kind %d, not %zu", n, (int)kind, count);
 }
 
-/* Waits for the @p nth lend of the flow, counted from 1, to return, and copies it. */
+/* Waits for the @p nth lend of either thread, counted from 1, to return, and copies it. */
 static void lend_wait(size_t nth, int32_t timeout_ms, struct host_call *lend)
 {
 	struct host_call lends[4];
@@ -1594,6 +1580,268 @@ static void check_report_dropped(void)
 	zassert_equal(host_submit_count(), count, "the report was submitted");
 }
 
+/* Copies the latest lend that the record holds; false, and an empty record, while there is none. */
+static bool lend_latest(struct host_call *lend)
+{
+	struct host_call lends[LEND_RECORDS];
+	const size_t n = host_calls(HOST_CALL_LEND, lends, ARRAY_SIZE(lends));
+
+	*lend = (struct host_call){0};
+	if ((n == 0U) || (n > ARRAY_SIZE(lends))) {
+		return false;
+	}
+
+	*lend = lends[n - 1U];
+
+	return true;
+}
+
+/*
+ * The presentation that took the early connect over answered the kept request
+ * within the host's wait: it came at the latest at the start's deadline for
+ * the request, the answer margin before that wait runs out.
+ */
+static void check_kept_answered(const struct host_call *present)
+{
+	const int64_t deadline =
+		kept_ms + REQUEST_ANSWER_MS - (int64_t)CONFIG_PNP_START_ANSWER_MARGIN_MS;
+
+	TC_PRINT("request kept at %lld ms, deadline at %lld ms, presented from %lld to %lld ms\n",
+		 kept_ms, deadline, present->called_ms, present->returned_ms);
+	zassert_ok(present->ret, "the presentation failed (%d)", present->ret);
+	zassert_true(present->called_ms <= (deadline + LATE_MS),
+		     "presented %lld ms after the deadline", present->called_ms - deadline);
+	zassert_true(present->returned_ms < (kept_ms + REQUEST_ANSWER_MS),
+		     "presented %lld ms after the request", present->returned_ms - kept_ms);
+}
+
+/*
+ * The card worker lent the card for the presentation that took the early
+ * connect over, with no set presented, and the lend ended before that
+ * presentation: the drive was lent at it when the lend took the card.
+ */
+static void check_worker_lend(const struct host_call *lend, const struct host_call *present)
+{
+	TC_PRINT("the worker lent from %lld to %lld ms: %d; presented at %lld ms\n",
+		 lend->called_ms, lend->returned_ms, lend->ret, present->called_ms);
+	zassert_equal(lend->caller, HOST_CALLER_WORKER, "the flow's thread lent");
+	zassert_equal(lend->functions, 0U, "set 0x%x presented at the lend", lend->functions);
+	zassert_true(lend->returned_ms <= present->called_ms,
+		     "the lend returned %lld ms after the presentation",
+		     lend->returned_ms - present->called_ms);
+	zassert_equal(present->lent, lend->ret == 0, "the drive was %s at the presentation",
+		      present->lent ? "lent" : "not lent");
+}
+
+/*
+ * The first persona holds the drive: the card worker lent the card, and the
+ * lend took it, before the presentation that took the early connect over.
+ */
+static void check_first_lend(void)
+{
+	struct host_call present;
+	struct host_call lend;
+
+	zassert_true(host_calls(HOST_CALL_PRESENT, &present, 1U) >= 1U, "nothing presented");
+	lend_wait(1U, 1000, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	check_worker_lend(&lend, &present);
+}
+
+/*
+ * The test takes the drive off the bus. The flow disconnected the early
+ * connect @p early times and disabled the stack @p disables times before. The
+ * disk went back @p released times at the start's read, and once at the
+ * withdraw of each lend that took the card.
+ */
+static void check_drive_down(uint32_t early, uint32_t disables, uint32_t released)
+{
+	host_down();
+	check_disconnects(early, disables + 1U);
+	zassert_equal(disk_deinits(), released + lends_taken(), "%u DEINITs", disk_deinits());
+}
+
+/*
+ * The armed device presented the drive alone at @p presented_ms, with nothing
+ * latched. The host lets the enumeration category show, then configures the
+ * drive, after which the LED shows idle.
+ */
+static void check_armed_idle(int64_t presented_ms)
+{
+	k_sleep(K_TIMEOUT_ABS_MS(presented_ms + ARMED_SHOWN_MS));
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+
+	TC_PRINT("presented at %lld ms, configured at %lld ms\n", presented_ms, host_config_ms());
+	/* The change of persona shows for its minimum time after the presentation, at most. */
+	check_led_blink(PNP_STATUS_LED_GREEN, presented_ms + LED_5HZ_MS + LATE_MS,
+			host_config_ms() - LED_REFRESH_MS, LED_2HZ_MS, 2U);
+	check_led_solid(PNP_STATUS_LED_GREEN, host_config_ms() + LATE_MS);
+}
+
+/*
+ * No host: the third time-out arms the device without an error. Arming takes
+ * the set presented off the bus, and presents the drive alone with the default
+ * identity once the detach time has passed, with the card lent first. The host
+ * finds the medium, and the test then takes the drive off. The flow disabled
+ * the stack @p disables times, at the arming's removal included. Returns the
+ * uptime of the arming's removal.
+ */
+static int64_t check_no_host(uint32_t disables)
+{
+	struct host_disconnects d;
+	struct host_call lend;
+
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	host_disconnects(&d);
+	check_disconnects(0U, disables);
+
+	host_attach(&desc);
+	check_desc_default();
+	zassert_true(lend_latest(&lend), "no lend");
+	check_lend_first(&lend, host_removed_ms());
+	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
+	check_armed_idle(host_connect_ms());
+	check_medium();
+
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+	check_drive_down(0U, disables, 1U);
+
+	return d.called_ms;
+}
+
+/*
+ * A statement after the default keyboard presents the keyboard 1209:0001,
+ * which the host enumerates and never configures: two time-outs present it
+ * again, and the third arms the device without an error. Returns the uptime
+ * of the arming's removal.
+ */
+static int64_t check_statement_no_host(void)
+{
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the default keyboard did not leave");
+	for (int i = 0; i < 3; i++) {
+		check_presented_again(TEST_VID, TEST_PID, false);
+		check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
+	}
+
+	/* The default keyboard's removal, two presentations again, and the arming's removal. */
+	return check_no_host(4U);
+}
+
+/*
+ * An error of the start: the flow arms with @p error, latched when the state
+ * shows. The card worker lends the card, and the drive alone with the default
+ * identity answers the kept request in time once the lend has ended. The host
+ * configures the drive. Copies the worker's lend to @p lend, and returns the
+ * uptime at which the presentation returned.
+ */
+static int64_t check_error(enum pnp_start_error error, struct host_call *lend)
+{
+	struct host_call present;
+
+	check_state(PNP_START_ARMING, error, STATE_WAIT_MS);
+	zassert_ok(host_kept_result(&desc, K_SECONDS(3)), "the kept request was not answered");
+	check_desc_default();
+	calls_get(HOST_CALL_PRESENT, &present, 1U);
+	check_kept_answered(&present);
+	lend_wait(1U, 1000, lend);
+	check_worker_lend(lend, &present);
+
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+	check_disconnects(0U, 0U);
+	check_state(PNP_START_ARMING, error, 0);
+
+	return present.returned_ms;
+}
+
+/*
+ * A start of @p cause: the device arms with no error and reads nothing of the
+ * card. The card worker lends the card, and the drive alone with the default
+ * identity answers the kept request in time once the lend has ended. The host
+ * finds the medium, and the first read of the disk is the host's.
+ */
+static void check_cause(enum pnp_start_cause cause)
+{
+	uint8_t block[DISK_SECTOR_SIZE];
+	struct host_call present;
+	struct host_call lend;
+	uint8_t cb[BOT_CB_MAX];
+	int64_t sent;
+	size_t len;
+
+	disk_prepare_volume(true, image_hello, sizeof(image_hello));
+	disk_set_init(0, 0, true);
+	flow_start_cause(cause);
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	disk_open_gate();
+
+	zassert_ok(host_kept_result(&desc, K_SECONDS(1)), "the kept request was not answered");
+	check_desc_default();
+	calls_get(HOST_CALL_PRESENT, &present, 1U);
+	check_kept_answered(&present);
+	lend_wait(1U, 1000, &lend);
+	check_worker_lend(&lend, &present);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+
+	check_armed_idle(present.returned_ms);
+	check_medium();
+
+	/* The lend's initialisation is the disk's only one, and no read came before the host's. */
+	TC_PRINT("initialised %u times, first at %lld ms; %u reads\n", disk_inits(), disk_init_ms(),
+		 disk_reads());
+	zassert_equal(disk_inits(), 1U, "%u initialisations", disk_inits());
+	zassert_true(disk_init_ms() >= lend.called_ms, "initialised before the lend");
+	zassert_equal(disk_reads(), 0U, "%u reads before the host's", disk_reads());
+	sent = k_uptime_get();
+	len = bot_cb_read(cb, 0U, 1U);
+	zassert_equal(drive_command(cb, len, block, sizeof(block)), BOT_STATUS_PASSED,
+		      "READ failed");
+	zassert_true(disk_reads() > 0U, "the host's read did not reach the disk");
+	zassert_true(disk_first_read_ms() >= sent, "read at %lld ms, before the host's at %lld ms",
+		     disk_first_read_ms(), sent);
+
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+	check_drive_down(0U, 0U, 0U);
+}
+
+/*
+ * A start that is not a power-on, and a lend that fails with @p err: the case
+ * holds the lend's initialisation until it has seen the state with nothing
+ * latched. The failed lend latches "no card", which shows; the drive alone
+ * answers the kept request in time, and the host finds no medium.
+ */
+static void check_cause_lend_fails(int err)
+{
+	struct host_call present;
+	struct host_call lend;
+
+	disk_prepare_volume(true, image_hello, sizeof(image_hello));
+	disk_set_init(err, 0, true);
+	flow_start_cause(PNP_START_CAUSE_OTHER);
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	disk_open_gate();
+
+	zassert_ok(host_kept_result(&desc, K_SECONDS(1)), "the kept request was not answered");
+	check_desc_default();
+	calls_get(HOST_CALL_PRESENT, &present, 1U);
+	check_kept_answered(&present);
+	lend_wait(1U, 1000, &lend);
+	check_worker_lend(&lend, &present);
+	zassert_equal(lend.ret, err, "the lend returned %d", lend.ret);
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NO_CARD, 0);
+
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+	check_no_medium();
+	/* The latch came with the lend's end, before the presentation. */
+	check_led_solid(PNP_STATUS_LED_RED, present.returned_ms + LATE_MS);
+	check_drive_down(0U, 0U, 0U);
+}
+
 static void stack_print(const struct k_thread *thread, void *user_data)
 {
 	size_t unused;
@@ -1606,14 +1854,21 @@ static void stack_print(const struct k_thread *thread, void *user_data)
 	}
 }
 
-/* The card's thread has ended: its stack is measured apart. */
+/*
+ * The card worker has ended: its stack is measured apart, at the release of
+ * its read and at the return of its lend, which is its last call.
+ */
 static void stacks_print(void)
 {
 	size_t used;
 	size_t size;
 
 	if (disk_deinit_stack(&used, &size)) {
-		TC_PRINT("stack card: %zu of %zu bytes used\n", used, size);
+		TC_PRINT("stack card at the read's release: %zu of %zu bytes used\n", used, size);
+	}
+
+	if (host_worker_stack(&used, &size)) {
+		TC_PRINT("stack card at the lend's return: %zu of %zu bytes used\n", used, size);
 	}
 
 	k_thread_foreach(stack_print, NULL);
@@ -1690,67 +1945,105 @@ ZTEST(start, test_id_variable)
 		     end - joined);
 }
 
+/* An image cut inside its opening pool: the machine faults before any identity. */
 ZTEST(start, test_unclosed_pool)
 {
+	struct host_call lend;
+	int64_t presented;
+
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_UNCLOSED_POOL);
 
 	disk_prepare_volume(true, image_statement, UNCLOSED_LEN);
 	disk_set_init(0, 0, true);
 	flow_start_kept();
 
-	check_led_invalid(check_error(PNP_START_ERROR_INVALID));
+	presented = check_error(PNP_START_ERROR_INVALID, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	check_medium();
+	check_led_invalid(presented + LATE_MS);
+	check_drive_down(0U, 0U, 1U);
 }
 
+/* No card: the lend finds none either, and the host finds no medium. */
 ZTEST(start, test_no_card)
 {
+	struct host_call lend;
+	int64_t presented;
+
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_NO_CARD);
 
 	disk_prepare_empty();
 	disk_set_init(-ENODEV, 0, true);
 	flow_start_kept();
 
-	check_led_solid(PNP_STATUS_LED_RED, check_error(PNP_START_ERROR_NO_CARD));
-	zassert_equal(disk_deinits(), 0U, "%u DEINITs", disk_deinits());
+	presented = check_error(PNP_START_ERROR_NO_CARD, &lend);
+	zassert_equal(lend.ret, -ENODEV, "the lend returned %d", lend.ret);
+	check_no_medium();
+	check_led_solid(PNP_STATUS_LED_RED, presented + LATE_MS);
+	check_drive_down(0U, 0U, 0U);
 }
 
+/* A card that does not initialise counts as no card, at the start and at the lend. */
 ZTEST(start, test_card_fails)
 {
+	struct host_call lend;
+	int64_t presented;
+
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CARD_FAILS);
 
 	disk_prepare_empty();
 	disk_set_init(-EIO, 0, true);
 	flow_start_kept();
 
-	check_led_solid(PNP_STATUS_LED_RED, check_error(PNP_START_ERROR_NO_CARD));
-	zassert_equal(disk_deinits(), 0U, "%u DEINITs", disk_deinits());
+	presented = check_error(PNP_START_ERROR_NO_CARD, &lend);
+	zassert_equal(lend.ret, -EIO, "the lend returned %d", lend.ret);
+	check_no_medium();
+	check_led_solid(PNP_STATUS_LED_RED, presented + LATE_MS);
+	check_drive_down(0U, 0U, 0U);
 }
 
+/* A card without a volume is lent like any other: the host finds the medium. */
 ZTEST(start, test_no_volume)
 {
+	struct host_call lend;
+	int64_t presented;
+
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_NO_VOLUME);
 
 	disk_prepare_empty();
 	disk_set_init(0, 0, true);
 	flow_start_kept();
 
-	check_led_solid(PNP_STATUS_LED_RED, check_error(PNP_START_ERROR_NO_PAYLOAD));
-	zassert_equal(disk_deinits(), 1U, "%u DEINITs", disk_deinits());
+	presented = check_error(PNP_START_ERROR_NO_PAYLOAD, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	check_medium();
+	check_led_solid(PNP_STATUS_LED_RED, presented + LATE_MS);
+	check_drive_down(0U, 0U, 1U);
 }
 
 ZTEST(start, test_no_file)
 {
+	struct host_call lend;
+	int64_t presented;
+
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_NO_FILE);
 
 	disk_prepare_volume(false, NULL, 0U);
 	disk_set_init(0, 0, true);
 	flow_start_kept();
 
-	check_led_solid(PNP_STATUS_LED_RED, check_error(PNP_START_ERROR_NO_PAYLOAD));
-	zassert_equal(disk_deinits(), 1U, "%u DEINITs", disk_deinits());
+	presented = check_error(PNP_START_ERROR_NO_PAYLOAD, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	check_medium();
+	check_led_solid(PNP_STATUS_LED_RED, presented + LATE_MS);
+	check_drive_down(0U, 0U, 1U);
 }
 
 ZTEST(start, test_odd_file)
 {
+	struct host_call lend;
+	int64_t presented;
+
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_ODD_FILE);
 
 	/* The first three bytes of a payload. */
@@ -1758,44 +2051,68 @@ ZTEST(start, test_odd_file)
 	disk_set_init(0, 0, true);
 	flow_start_kept();
 
-	check_led_invalid(check_error(PNP_START_ERROR_INVALID));
+	presented = check_error(PNP_START_ERROR_INVALID, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	check_medium();
+	check_led_invalid(presented + LATE_MS);
+	check_drive_down(0U, 0U, 1U);
 }
 
 ZTEST(start, test_empty_file)
 {
+	struct host_call lend;
+	int64_t presented;
+
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_EMPTY_FILE);
 
 	disk_prepare_volume(true, NULL, 0U);
 	disk_set_init(0, 0, true);
 	flow_start_kept();
 
-	check_led_invalid(check_error(PNP_START_ERROR_INVALID));
+	presented = check_error(PNP_START_ERROR_INVALID, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	check_medium();
+	check_led_invalid(presented + LATE_MS);
+	check_drive_down(0U, 0U, 1U);
 }
 
 ZTEST(start, test_big_file)
 {
+	struct host_call lend;
+	int64_t presented;
+
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BIG_FILE);
 
 	disk_prepare_volume(true, image_big, sizeof(image_big));
 	disk_set_init(0, 0, true);
 	flow_start_kept();
 
-	check_led_invalid(check_error(PNP_START_ERROR_INVALID));
-	zassert_equal(disk_deinits(), 1U, "%u DEINITs", disk_deinits());
+	presented = check_error(PNP_START_ERROR_INVALID, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	check_medium();
+	check_led_invalid(presented + LATE_MS);
+	check_drive_down(0U, 0U, 1U);
 }
 
-/* The kept request's deadline ends the read of a slow card, ahead of the cap. */
+/*
+ * The kept request's deadline ends the read of a slow card, ahead of the cap:
+ * "no card" is latched, and the drive alone answers the request by the
+ * deadline. The read ends on its own and its result is dropped; the worker
+ * then lends the card, and the medium appears without a new enumeration.
+ */
 ZTEST(start, test_kept_deadline)
 {
 	struct pnp_usb_early_status status;
-	struct host_disconnects d;
+	struct host_call present;
+	struct host_call lend;
 	int64_t deadline;
-	int64_t end;
 
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_KEPT_DEADLINE);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, SLOW_INIT_MS, false);
+	/* Only the read is slow: the card is ready by the lend. */
+	disk_set_init_at(LEND_INIT, 0, 0);
 	flow_start();
 	host_keep_request();
 
@@ -1806,33 +2123,53 @@ ZTEST(start, test_kept_deadline)
 	zassert_true(deadline < (flow_start_ms + CONFIG_PNP_START_CARD_CAP_MS),
 		     "the cap would come first");
 
-	end = check_error(PNP_START_ERROR_NO_CARD);
-	host_disconnects(&d);
-	TC_PRINT("request kept at %u ms, deadline at %lld ms, no card at %lld ms\n", status.kept_ms,
-		 deadline, d.called_ms);
-	zassert_between_inclusive(d.called_ms, deadline, deadline + LATE_MS,
-				  "no card at %lld ms, the deadline at %lld ms", d.called_ms,
-				  deadline);
-	check_led_red_blink(flow_start_ms, d.called_ms - LED_REFRESH_MS, LED_5HZ_MS, 2U);
-	check_led_solid(PNP_STATUS_LED_RED, end);
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NO_CARD, STATE_WAIT_MS);
+	zassert_ok(host_kept_result(&desc, K_SECONDS(1)), "the kept request was not answered");
+	check_desc_default();
+	calls_get(HOST_CALL_PRESENT, &present, 1U);
+	TC_PRINT("request kept at %u ms, deadline at %lld ms, presented at %lld ms\n",
+		 status.kept_ms, deadline, present.called_ms);
+	zassert_ok(present.ret, "the presentation failed (%d)", present.ret);
+	zassert_between_inclusive(present.called_ms, deadline, deadline + LATE_MS,
+				  "presented at %lld ms, the deadline at %lld ms",
+				  present.called_ms, deadline);
+	zassert_false(present.lent, "the drive was lent at the presentation");
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+	check_no_medium();
 
-	/* The read ends on its own, and its result is dropped. */
-	zassert_true(WAIT_FOR(disk_deinits() == 1U, 3 * USEC_PER_SEC, k_msleep(10)),
-		     "the card was not released");
+	lend_wait(1U, SLOW_INIT_MS + 1000, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_equal(lend.caller, HOST_CALLER_WORKER, "the flow's thread lent");
+	zassert_true(lend.called_ms >= (disk_init_ms() + SLOW_INIT_MS),
+		     "lent at %lld ms, before the read's end", lend.called_ms);
+	zassert_equal(disk_deinits(), 1U, "the read did not give the card back");
+	check_medium();
+	check_disconnects(0U, 0U);
+
+	check_led_red_blink(flow_start_ms, present.called_ms - LED_REFRESH_MS, LED_5HZ_MS, 2U);
+	check_led_solid(PNP_STATUS_LED_RED, present.returned_ms + LATE_MS);
+	check_drive_down(0U, 0U, 1U);
 }
 
-/* A request kept before the latest bus reset is stale: the cap ends the read. */
+/*
+ * A request kept before the latest bus reset is stale: the cap ends the read,
+ * and the drive alone is presented then, without a request to answer. The
+ * worker lends the card once the read has ended.
+ */
 ZTEST(start, test_stale_request)
 {
 	struct pnp_usb_early_status status;
-	struct host_disconnects d;
+	struct host_call present;
+	struct host_call lend;
 	int64_t cap;
-	int64_t end;
 
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STALE_REQUEST);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, SLOW_INIT_MS, false);
+	disk_set_init_at(LEND_INIT, 0, 0);
 	flow_start();
 	host_keep_request();
 	host_take_back();
@@ -1842,22 +2179,36 @@ ZTEST(start, test_stale_request)
 	zassert_true(status.kept && (status.kept_ms < status.last_reset_ms),
 		     "the request is not kept from before the reset");
 
-	end = check_state(PNP_START_ARMING, PNP_START_ERROR_NO_CARD, STATE_WAIT_MS);
-	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
-	check_disconnects(1U, 0U);
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NO_CARD, STATE_WAIT_MS);
+	calls_get(HOST_CALL_PRESENT, &present, 1U);
 
 	/* The read starts just before the disk's initialisation. */
-	host_disconnects(&d);
 	cap = disk_init_ms() + CONFIG_PNP_START_CARD_CAP_MS;
-	TC_PRINT("kept at %u ms, reset at %u ms, read from %lld ms, no card at %lld ms\n",
-		 status.kept_ms, status.last_reset_ms, disk_init_ms(), d.called_ms);
-	zassert_between_inclusive(d.called_ms, cap - 10, cap + LATE_MS,
-				  "no card at %lld ms, the cap at %lld ms", d.called_ms, cap);
-	check_led_red_blink(flow_start_ms, d.called_ms - LED_REFRESH_MS, LED_5HZ_MS, 5U);
-	check_led_solid(PNP_STATUS_LED_RED, end);
+	TC_PRINT("kept at %u ms, reset at %u ms, read from %lld ms, presented at %lld ms\n",
+		 status.kept_ms, status.last_reset_ms, disk_init_ms(), present.called_ms);
+	zassert_ok(present.ret, "the presentation failed (%d)", present.ret);
+	zassert_between_inclusive(present.called_ms, cap - 10, cap + LATE_MS,
+				  "presented at %lld ms, the cap at %lld ms", present.called_ms,
+				  cap);
+	host_enumerate(&desc);
+	check_desc_default();
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+	check_no_medium();
 
-	zassert_true(WAIT_FOR(disk_deinits() == 1U, 3 * USEC_PER_SEC, k_msleep(10)),
-		     "the card was not released");
+	lend_wait(1U, SLOW_INIT_MS + 1000, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_equal(lend.caller, HOST_CALLER_WORKER, "the flow's thread lent");
+	zassert_true(lend.called_ms >= (disk_init_ms() + SLOW_INIT_MS),
+		     "lent at %lld ms, before the read's end", lend.called_ms);
+	zassert_equal(disk_deinits(), 1U, "the read did not give the card back");
+	check_medium();
+	check_disconnects(0U, 0U);
+
+	check_led_red_blink(flow_start_ms, present.called_ms - LED_REFRESH_MS, LED_5HZ_MS, 5U);
+	check_led_solid(PNP_STATUS_LED_RED, present.returned_ms + LATE_MS);
+	check_drive_down(0U, 0U, 1U);
 }
 
 /*
@@ -1947,14 +2298,18 @@ ZTEST(start, test_mid_off)
 
 /*
  * A leading ATTACKMODE STORAGE takes the early connect over with the drive
- * alone: the presentation answers the kept request first, and the card is
- * lent after it. While the lend takes long, the host already sees the drive,
- * without a medium; the medium comes with the lend. The drive answers INQUIRY
- * with the options' texts and the application's version.
+ * alone, and the card worker lends the card for that presentation. The lend
+ * takes longer than the kept request allows: the presentation comes at the
+ * start's deadline, while the lend runs, and the host sees the drive without a
+ * medium; the medium comes with the end of the lend, without a new
+ * enumeration. The drive answers INQUIRY with the options' texts and the
+ * application's version.
  */
 ZTEST(start, test_storage_first)
 {
+	struct host_call present;
 	struct host_call lend;
+	int64_t deadline;
 
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_FIRST);
 
@@ -1965,6 +2320,12 @@ ZTEST(start, test_storage_first)
 
 	/* The statement gives no ids: the defaults, with the serial number that the drive needs. */
 	check_identity_default();
+	calls_get(HOST_CALL_PRESENT, &present, 1U);
+	check_kept_answered(&present);
+	deadline = kept_ms + REQUEST_ANSWER_MS - CONFIG_PNP_START_ANSWER_MARGIN_MS;
+	zassert_true(present.called_ms >= deadline, "presented %lld ms before the deadline",
+		     deadline - present.called_ms);
+	zassert_false(present.lent, "the drive was lent at the presentation");
 	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
 	host_drive_lun(&lun);
 	check_inquiry();
@@ -1974,21 +2335,25 @@ ZTEST(start, test_storage_first)
 
 	lend_wait(1U, SLOW_LEND_MS + 1000, &lend);
 	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
-	zassert_equal(lend.functions, PNP_USB_FN_DRIVE, "set 0x%x presented at the lend",
-		      lend.functions);
+	zassert_equal(lend.caller, HOST_CALLER_WORKER, "the flow's thread lent");
+	zassert_equal(lend.functions, 0U, "set 0x%x presented at the lend", lend.functions);
+	zassert_true(lend.called_ms < present.called_ms, "lent after the presentation");
 	zassert_true((lend.returned_ms - lend.called_ms) >= SLOW_LEND_MS, "the lend took %lld ms",
 		     lend.returned_ms - lend.called_ms);
 	check_medium();
+	check_disconnects(0U, 0U);
 	check_complete(0U, 0U);
 }
 
 /*
  * A leading ATTACKMODE HID STORAGE presents the keyboard and the drive, the
- * keyboard as interface 0, and lends the card after the presentation. The
+ * keyboard as interface 0. The card worker's lend is quick: it ends before the
+ * presentation, which follows it at once and answers the kept request. The
  * payload reads mode 3 and the default ids.
  */
 ZTEST(start, test_hid_storage)
 {
+	struct host_call present;
 	struct host_call lend;
 
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_HID_STORAGE);
@@ -1999,13 +2364,16 @@ ZTEST(start, test_hid_storage)
 
 	/* The statement gives no ids: the defaults. */
 	check_identity_default();
+	calls_get(HOST_CALL_PRESENT, &present, 1U);
+	check_kept_answered(&present);
+	lend_wait(1U, 1000, &lend);
+	check_worker_lend(&lend, &present);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_true((present.called_ms - lend.returned_ms) <= LATE_MS,
+		     "presented %lld ms after the lend", present.called_ms - lend.returned_ms);
 	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
 	host_drive_lun(&lun);
 	check_inquiry();
-	lend_wait(1U, 1000, &lend);
-	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
-	zassert_equal(lend.functions, PNP_USB_FN_KEYBOARD | PNP_USB_FN_DRIVE,
-		      "set 0x%x presented at the lend", lend.functions);
 	check_medium();
 
 	check_typed(reports_3z1, ARRAY_SIZE(reports_3z1));
@@ -2284,7 +2652,8 @@ ZTEST(start, test_after_complete)
 
 /*
  * A host that enumerates the device and never configures it: two time-outs
- * present the keyboard again, the third arms the device.
+ * present the keyboard again, and the third arms the device, which presents
+ * the drive alone in the keyboard's place.
  */
 ZTEST(start, test_never_configured)
 {
@@ -2306,7 +2675,7 @@ ZTEST(start, test_never_configured)
 	check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
 	check_reconnected(false);
 	check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
-	check_no_host(3U);
+	(void)check_no_host(3U);
 }
 
 /*
@@ -2323,7 +2692,7 @@ ZTEST(start, test_statement_no_host)
 
 	check_identity_default();
 	check_typed(reports_a, ARRAY_SIZE(reports_a));
-	check_statement_no_host();
+	(void)check_statement_no_host();
 	zassert_false(start_led_commanded(), "the LED command after the statement ran");
 }
 
@@ -2338,7 +2707,7 @@ ZTEST(start, test_last_statement_no_host)
 
 	check_identity_default();
 	check_typed(reports_a, ARRAY_SIZE(reports_a));
-	check_statement_no_host();
+	(void)check_statement_no_host();
 }
 
 /*
@@ -2367,7 +2736,7 @@ ZTEST(start, test_suspend_unconfigured)
 		check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
 	}
 
-	check_no_host(3U);
+	(void)check_no_host(3U);
 }
 
 /*
@@ -2410,7 +2779,7 @@ ZTEST(start, test_count_restarts)
 	check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
 	check_reconnected(false);
 	check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
-	check_no_host(5U);
+	(void)check_no_host(5U);
 }
 
 /*
@@ -2979,14 +3348,16 @@ ZTEST(start, test_led_off_early_end)
 }
 
 /*
- * LED_OFF, then a statement whose keyboard no host configures: the host-side
- * stop shows through LED_OFF at the third time-out.
+ * LED_OFF, then a statement whose keyboard no host configures: the device
+ * that the third time-out arms is not dark. Arming opens the LED's gates
+ * again, the change of persona shows from the arming's removal on, and the
+ * enumeration and idle categories after it.
  */
 ZTEST(start, test_led_off_no_host)
 {
-	struct host_disconnects d;
+	int64_t armed;
 	int64_t since;
-	int64_t stop;
+	int64_t shown;
 
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LED_OFF_NO_HOST);
 
@@ -2996,16 +3367,15 @@ ZTEST(start, test_led_off_no_host)
 
 	check_identity_default();
 	zassert_true(pnp_usb_keyboard_ready(&since), "the keyboard is not configured");
-	check_statement_no_host();
+	armed = check_statement_no_host();
 
-	/* Dark from LED_OFF until the stop: the presentations and their waits show nothing. */
-	host_disconnects(&d);
-	stop = fake_led_first_on(PNP_STATUS_LED_RED, since + HOLD_OFF_MS + LATE_MS);
-	TC_PRINT("the stop shown at %lld ms, the device armed at %lld ms\n", stop, d.called_ms);
-	zassert_between_inclusive(stop, d.called_ms - LATE_MS, d.called_ms + LATE_MS,
-				  "the stop shown at %lld ms, the arming at %lld ms", stop,
-				  d.called_ms);
-	check_led_steady(PNP_STATUS_LED_OFF, since + HOLD_OFF_MS + LATE_MS, stop);
+	/* Dark from LED_OFF until the arming: the presentations and their waits show nothing. */
+	shown = fake_led_first_on(PNP_STATUS_LED_RED, since + HOLD_OFF_MS + LATE_MS);
+	TC_PRINT("red again at %lld ms, the arming's removal at %lld ms\n", shown, armed);
+	zassert_between_inclusive(shown, armed - LATE_MS, armed + LATE_MS,
+				  "red again at %lld ms, the arming's removal at %lld ms", shown,
+				  armed);
+	check_led_steady(PNP_STATUS_LED_OFF, since + HOLD_OFF_MS + LATE_MS, shown);
 }
 
 /*
@@ -3198,7 +3568,8 @@ ZTEST(start, test_led_off_end)
 /*
  * The reserved variables of the persona: 0 for all three before the first
  * identity and under OFF; under a set its mode and its ids in their register
- * form. A report before the first identity is dropped at once.
+ * form. A report before the first identity is dropped at once. The card worker
+ * lends the card for the drive's presentation.
  */
 ZTEST(start, test_storage_registers)
 {
@@ -3216,6 +3587,7 @@ ZTEST(start, test_storage_registers)
 
 	check_identity(TEST_VID, TEST_PID, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
 	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	check_first_lend();
 
 	/* OFF takes the drive off the bus, after a pause of the host and the withdraw. */
 	zassert_ok(host_wait_removed(K_SECONDS(3)), "the drive did not leave");
@@ -3235,6 +3607,7 @@ ZTEST(start, test_storage_registers)
 /*
  * An empty serial number: the drive takes the default one, as the device
  * presents no set with the drive without it, and the keyboard keeps it empty.
+ * The card worker lends the card for the drive's presentation.
  */
 ZTEST(start, test_empty_serial)
 {
@@ -3246,6 +3619,7 @@ ZTEST(start, test_empty_serial)
 
 	check_identity_default();
 	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	check_first_lend();
 
 	zassert_ok(host_wait_removed(K_SECONDS(3)), "the drive did not leave");
 	host_attach(&desc);
@@ -3303,10 +3677,10 @@ ZTEST(start, test_same_persona)
 
 /*
  * After a leading OFF the drive alone is entered like any later set: the card
- * is lent once the detach time has passed, before the presentation, and the
- * first command finds the medium. The change of persona shows through the
- * lend, and the enumeration category through the wait for the host and the
- * hold-off.
+ * worker ends without a lend, and the flow lends the card once the detach time
+ * has passed, before the presentation. The first command finds the medium.
+ * The change of persona shows through the lend, and the enumeration category
+ * through the wait for the host and the hold-off.
  */
 ZTEST(start, test_off_storage)
 {
@@ -3331,6 +3705,8 @@ ZTEST(start, test_off_storage)
 	check_desc_default();
 	lend_wait(1U, 1000, &lend);
 	check_lend_first(&lend, removed);
+	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
+	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 1U, "the worker lent");
 	zassert_true((lend.returned_ms - lend.called_ms) >= SLOW_LEND_MS, "the lend took %lld ms",
 		     lend.returned_ms - lend.called_ms);
 
@@ -3350,12 +3726,13 @@ ZTEST(start, test_off_storage)
 }
 
 /*
- * With the lend at the configuration: the presentation lends nothing, the
- * first look that finds the drive configured lends the card, and the host's
- * first command comes while the lend takes long. The host then takes the
- * configuration back inside the hold-off: a time-out from the look that
- * found it gone presents the drive again, after a pause of the host and the
- * withdraw, and the next configuration lends the card again.
+ * With the lend at the configuration: the card worker and the presentation
+ * lend nothing, the first look of the flow that finds the drive configured
+ * lends the card, and the host's first command comes while the lend takes
+ * long. The host then takes the configuration back inside the hold-off: a
+ * time-out from the look that found it gone presents the drive again, after a
+ * pause of the host and the withdraw, and the next configuration lends the
+ * card again.
  */
 ZTEST(start, test_storage_lend_last)
 {
@@ -3385,6 +3762,7 @@ ZTEST(start, test_storage_lend_last)
 
 	lend_wait(1U, LEND_LAST_INIT_MS + 1000, &lend);
 	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
 	zassert_equal(lend.functions, PNP_USB_FN_DRIVE, "set 0x%x presented at the lend",
 		      lend.functions);
 	zassert_true(lend.called_ms >= configured, "lent %lld ms before the configuration",
@@ -3414,6 +3792,7 @@ ZTEST(start, test_storage_lend_last)
 	host_configure();
 	lend_wait(2U, 1000, &lend);
 	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
 	zassert_true(lend.called_ms >= host_config_ms(), "lent before the configuration");
 	host_drive_lun(&lun);
 	check_medium();
@@ -3421,18 +3800,20 @@ ZTEST(start, test_storage_lend_last)
 }
 
 /*
- * The drive alone, and a host that never configures it: each of the three
- * time-outs leaves the drive after a pause of the host and the withdraw, the
- * first two present it again with the card lent first, and the third arms the
- * device. The armed device presents nothing, drops a report at once, and its
- * persona reads 0.
+ * The drive alone, and a host that never configures it: each of the first two
+ * time-outs leaves the drive after a pause of the host and the withdraw, and
+ * presents it again with the card lent first. The third arms the device, which
+ * presents that persona already: it stays, lent, with no removal and no new
+ * enumeration, and the host finds the medium. The armed device drops a report
+ * at once, and its persona reads 0.
  */
 ZTEST(start, test_storage_no_host)
 {
-	struct host_call withdraws[3];
-	struct host_call removals[3];
-	struct host_call quiets[3];
+	struct host_call withdraws[2];
+	struct host_call removals[2];
+	struct host_call quiets[2];
 	struct host_call lends[3];
+	int64_t armed;
 	int64_t from;
 
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_NO_HOST);
@@ -3444,42 +3825,62 @@ ZTEST(start, test_storage_no_host)
 	zassert_ok(host_kept_result(&desc, K_SECONDS(1)), "the kept request was not answered");
 	from = k_uptime_get();
 	check_desc_default();
-	for (int i = 0; i < 3; i++) {
+	for (int i = 0; i < 2; i++) {
 		check_removed_after(from, CONFIG_PNP_START_ENUM_TIMEOUT_MS + DRIVE_QUIET_MS);
-		if (i < 2) {
-			host_attach(&desc);
-			check_desc_default();
-			from = host_connect_ms();
-		}
+		host_attach(&desc);
+		check_desc_default();
+		from = host_connect_ms();
 	}
 
-	check_no_host(3U);
-	calls_get(HOST_CALL_QUIET, quiets, 3U);
-	calls_get(HOST_CALL_WITHDRAW, withdraws, 3U);
-	calls_get(HOST_CALL_REMOVE, removals, 3U);
+	/* The third time-out runs from the third presentation. */
+	armed = check_state(PNP_START_ARMING, PNP_START_ERROR_NONE,
+			    CONFIG_PNP_START_ENUM_TIMEOUT_MS + 1000);
+	TC_PRINT("presented at %lld ms, armed at %lld ms\n", from, armed);
+	zassert_between_inclusive(armed - from, CONFIG_PNP_START_ENUM_TIMEOUT_MS - HOST_LAG_MS,
+				  CONFIG_PNP_START_ENUM_TIMEOUT_MS + LATE_MS,
+				  "armed %lld ms after the presentation", armed - from);
+	zassert_equal(host_wait_removed(K_MSEC(QUIET_MS)), -EAGAIN, "the drive left the bus");
+	check_disconnects(0U, 2U);
+
+	calls_get(HOST_CALL_QUIET, quiets, 2U);
+	calls_get(HOST_CALL_WITHDRAW, withdraws, 2U);
+	calls_get(HOST_CALL_REMOVE, removals, 2U);
 	calls_get(HOST_CALL_LEND, lends, 3U);
-	for (size_t i = 0U; i < 3U; i++) {
+	for (size_t i = 0U; i < 2U; i++) {
 		check_leave(&quiets[i], &withdraws[i], &removals[i]);
-		zassert_ok(lends[i].ret, "lend %zu failed (%d)", i, lends[i].ret);
 	}
 
-	/* The first lend follows the presentation that took the early connect over. */
-	zassert_equal(lends[0].functions, PNP_USB_FN_DRIVE, "set 0x%x presented at the lend",
-		      lends[0].functions);
-	zassert_equal(lends[1].functions, 0U, "set 0x%x presented at the lend", lends[1].functions);
-	zassert_equal(lends[2].functions, 0U, "set 0x%x presented at the lend", lends[2].functions);
-	zassert_false(pnp_drive_is_lent(), "the armed device lends the card");
+	/* The worker lent for the presentation that took the early connect over, the flow after. */
+	for (size_t i = 0U; i < 3U; i++) {
+		zassert_ok(lends[i].ret, "lend %zu failed (%d)", i, lends[i].ret);
+		zassert_equal(lends[i].functions, 0U, "set 0x%x presented at lend %zu",
+			      lends[i].functions, i);
+		zassert_equal(lends[i].caller, (i == 0U) ? HOST_CALLER_WORKER : HOST_CALLER_FLOW,
+			      "lend %zu made by the other thread", i);
+	}
+
+	/* Lent as it is: arming made no lend. */
+	zassert_true(pnp_drive_is_lent(), "the drive is not lent");
+	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 3U, "arming lent");
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+	check_medium();
+
 	check_persona_values(0U, 0U, 0U);
 	check_report_dropped();
-	zassert_equal(disk_deinits(), 1U + lends_taken(), "%u DEINITs", disk_deinits());
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+	check_drive_down(0U, 2U, 1U);
 }
 
 /*
- * A card that is missing at the lend: the set is presented all the same, the
- * drive shows no medium, the payload goes on, and nothing is latched.
+ * A card that is missing at the card worker's lend: the set is presented all
+ * the same, the drive shows no medium, the payload goes on, and nothing is
+ * latched.
  */
 ZTEST(start, test_lend_no_card)
 {
+	struct host_call present;
 	struct host_call lend;
 
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LEND_NO_CARD);
@@ -3491,7 +3892,9 @@ ZTEST(start, test_lend_no_card)
 
 	check_identity_default();
 	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	calls_get(HOST_CALL_PRESENT, &present, 1U);
 	lend_wait(1U, 1000, &lend);
+	check_worker_lend(&lend, &present);
 	zassert_equal(lend.ret, -ENODEV, "the lend returned %d", lend.ret);
 	zassert_false(pnp_drive_is_lent(), "the drive is lent");
 	host_drive_lun(&lun);
@@ -3506,14 +3909,14 @@ ZTEST(start, test_lend_no_card)
  * A host that reads the drive without a pause at a change of persona: the
  * wait for a pause ends at DRIVE_QUIET_LIMIT_MS without one, the card is
  * withdrawn all the same, and the removal of the drive follows at once. The
- * change shows through the wait.
+ * change shows through the wait. The card worker lent the card for the drive's
+ * presentation.
  */
 ZTEST(start, test_quiet_limit)
 {
 	struct host_call withdraw;
 	struct host_call removal;
 	struct host_call quiet;
-	struct host_call lend;
 	int64_t stopped;
 	int64_t joined;
 	uint32_t reads;
@@ -3526,8 +3929,7 @@ ZTEST(start, test_quiet_limit)
 
 	check_identity_default();
 	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
-	lend_wait(1U, 1000, &lend);
-	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	check_first_lend();
 	host_drive_lun(&lun);
 
 	/* Until the device leaves the bus: through the hold-off, the delay and the change. */
@@ -3570,7 +3972,8 @@ ZTEST(start, test_quiet_limit)
  * The drive alone, and a configuration whose message the flow never gets:
  * every wait of the flow under the drive alone ends within DRIVE_LOOK_MS, in
  * the wait for the host, in the payload's delay and after the end. The
- * hold-off runs from the look that saw the configuration.
+ * hold-off runs from the look that saw the configuration. The card worker
+ * lent the card for the drive's presentation.
  */
 ZTEST(start, test_storage_look_withheld)
 {
@@ -3587,6 +3990,7 @@ ZTEST(start, test_storage_look_withheld)
 	zassert_ok(host_kept_result(&desc, K_SECONDS(1)), "the kept request was not answered");
 	answered = k_uptime_get();
 	check_desc_default();
+	check_first_lend();
 	host_withhold_message(USBD_MSG_CONFIGURATION);
 	host_configure();
 	configured = host_config_ms();
@@ -3686,13 +4090,13 @@ ZTEST(start, test_present_fails)
  * OFF out of the drive, under a host that reads it without a pause: the
  * change shows through the whole wait for a pause, which ends at
  * DRIVE_QUIET_LIMIT_MS, and its indication is over once the drive has left.
+ * The card worker lent the card for the drive's presentation.
  */
 ZTEST(start, test_off_quiet_limit)
 {
 	struct host_call withdraw;
 	struct host_call removal;
 	struct host_call quiet;
-	struct host_call lend;
 	int64_t stopped;
 	int64_t end;
 	uint32_t reads;
@@ -3705,8 +4109,7 @@ ZTEST(start, test_off_quiet_limit)
 
 	check_identity_default();
 	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
-	lend_wait(1U, 1000, &lend);
-	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	check_first_lend();
 	host_drive_lun(&lun);
 
 	/* Until the device leaves the bus: through the hold-off and the change. */
@@ -3944,6 +4347,501 @@ ZTEST(start, test_slot_restart)
 	host_attach(&desc);
 	check_desc(TEST_VID, TEST_PID + 1U, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
 	check_running();
+}
+
+/* Any start but a power-on arms the device, and the payload is not read. */
+ZTEST(start, test_cause_other)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CAUSE_OTHER);
+
+	check_cause(PNP_START_CAUSE_OTHER);
+}
+
+ZTEST(start, test_cause_update)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CAUSE_UPDATE);
+
+	check_cause(PNP_START_CAUSE_UPDATE);
+}
+
+ZTEST(start, test_cause_restart)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CAUSE_RESTART);
+
+	check_cause(PNP_START_CAUSE_RESTART);
+}
+
+ZTEST(start, test_cause_debug)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CAUSE_DEBUG);
+
+	check_cause(PNP_START_CAUSE_DEBUG);
+}
+
+ZTEST(start, test_cause_watchdog)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CAUSE_WATCHDOG);
+
+	check_cause(PNP_START_CAUSE_WATCHDOG);
+}
+
+ZTEST(start, test_cause_fault)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CAUSE_FAULT);
+
+	check_cause(PNP_START_CAUSE_FAULT);
+}
+
+/* The rule names the power-on alone: a cause that the library does not know yet arms too. */
+ZTEST(start, test_cause_beyond)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CAUSE_BEYOND);
+
+	check_cause(CAUSE_BEYOND);
+}
+
+/* A lend in arming that finds no card latches "no card". */
+ZTEST(start, test_cause_no_card)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CAUSE_NO_CARD);
+
+	check_cause_lend_fails(-ENODEV);
+}
+
+/* A card that does not initialise at the lend counts as no card. */
+ZTEST(start, test_cause_card_fails)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CAUSE_CARD_FAILS);
+
+	check_cause_lend_fails(-EIO);
+}
+
+/*
+ * With the lend at the configuration, a start that is not a power-on: the card
+ * worker neither reads nor lends, so nothing delays the drive alone, which
+ * takes the early connect over at once. The flow lends the card at its first
+ * look that finds the drive configured.
+ */
+ZTEST(start, test_cause_lend_last)
+{
+	struct host_call present;
+	struct host_call lend;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CAUSE_LEND_LAST);
+
+	disk_prepare_volume(true, image_hello, sizeof(image_hello));
+	disk_set_init(0, 0, false);
+	start_cause = PNP_START_CAUSE_OTHER;
+	flow_start();
+
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	calls_get(HOST_CALL_PRESENT, &present, 1U);
+	TC_PRINT("started at %lld ms, presented at %lld ms\n", flow_start_ms, present.called_ms);
+	zassert_ok(present.ret, "the presentation failed (%d)", present.ret);
+	zassert_false(present.lent, "the drive was lent at the presentation");
+	zassert_true((present.called_ms - flow_start_ms) <= LATE_MS,
+		     "presented %lld ms after the start", present.called_ms - flow_start_ms);
+	host_attach(&desc);
+	check_desc_default();
+	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 0U, "lent before the configuration");
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+
+	lend_wait(1U, DRIVE_LOOK_MS + 1000, &lend);
+	TC_PRINT("configured at %lld ms\n", host_config_ms());
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
+	zassert_equal(lend.functions, PNP_USB_FN_DRIVE, "set 0x%x presented at the lend",
+		      lend.functions);
+	zassert_between_inclusive(lend.called_ms - host_config_ms(), 0, DRIVE_LOOK_MS + LATE_MS,
+				  "lent %lld ms after the configuration",
+				  lend.called_ms - host_config_ms());
+	host_drive_lun(&lun);
+	check_medium();
+	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 1U, "lent again");
+
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+	check_drive_down(0U, 0U, 0U);
+}
+
+/*
+ * With the lend at the configuration, a card too slow for the start: "no card"
+ * arms the device while the card worker's read still holds the card. The
+ * flow's lend at its first look that finds the drive configured finds the
+ * card's token held, and the lend stays owed: it is made again at each look
+ * until the read has given the card back, and then succeeds. The worker lends
+ * nothing.
+ */
+ZTEST(start, test_slow_lend_last)
+{
+	struct host_call lends[LEND_RECORDS];
+	struct host_call lend;
+	size_t n;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SLOW_LEND_LAST);
+
+	disk_prepare_volume(true, image_hello, sizeof(image_hello));
+	disk_set_init(0, SLOW_INIT_MS, true);
+	/* Only the read is slow: the card is ready by the lend. */
+	disk_set_init_at(LEND_INIT, 0, 0);
+	flow_start_kept();
+
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NO_CARD, STATE_WAIT_MS);
+	zassert_ok(host_kept_result(&desc, K_SECONDS(1)), "the kept request was not answered");
+	check_desc_default();
+	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 0U, "lent before the configuration");
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+	check_no_medium();
+
+	zassert_true(WAIT_FOR(lend_latest(&lend) && (lend.ret == 0),
+			      (SLOW_INIT_MS + 1000) * USEC_PER_MSEC, k_msleep(10)),
+		     "the card was not lent");
+	n = host_calls(HOST_CALL_LEND, lends, ARRAY_SIZE(lends));
+	TC_PRINT("configured at %lld ms, the read from %lld ms, %zu lends\n", host_config_ms(),
+		 disk_init_ms(), n);
+	zassert_true((n >= 2U) && (n <= ARRAY_SIZE(lends)), "%zu lends", n);
+	zassert_true(lends[0].called_ms >= host_config_ms(), "lent before the configuration");
+	for (size_t i = 0U; i < n; i++) {
+		TC_PRINT("lend %zu at %lld ms: %d\n", i, lends[i].called_ms, lends[i].ret);
+		zassert_equal(lends[i].caller, HOST_CALLER_FLOW, "the worker lent");
+		zassert_equal(lends[i].ret, (i < (n - 1U)) ? -EBUSY : 0, "lend %zu returned %d", i,
+			      lends[i].ret);
+		if (i > 0U) {
+			zassert_true((lends[i].called_ms - lends[i - 1U].called_ms) <=
+					     (DRIVE_LOOK_MS + LATE_MS),
+				     "lend %zu came %lld ms after the one before", i,
+				     lends[i].called_ms - lends[i - 1U].called_ms);
+		}
+	}
+
+	zassert_true(lends[n - 1U].called_ms >= (disk_init_ms() + SLOW_INIT_MS),
+		     "lent at %lld ms, before the read's end", lends[n - 1U].called_ms);
+	check_medium();
+	check_disconnects(0U, 0U);
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NO_CARD, 0);
+	check_led_solid(PNP_STATUS_LED_RED, k_uptime_get());
+	check_drive_down(0U, 0U, 1U);
+}
+
+/*
+ * A change of persona while the card worker's lend runs: the drive alone,
+ * presented at the start's deadline, and a lend that still runs when the
+ * payload reaches its keyboard. The leave waits for the lend's end, then for
+ * a pause of the host, and withdraws the drive; the removal that follows is
+ * not refused. The change shows through the wait.
+ */
+ZTEST(start, test_lend_change)
+{
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call present;
+	struct host_call quiet;
+	struct host_call lend;
+	int64_t joined;
+	int64_t change;
+	int64_t shown;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LEND_CHANGE);
+
+	disk_prepare_volume(true, image_storage_keyboard, sizeof(image_storage_keyboard));
+	disk_set_init(0, 0, true);
+	disk_set_init_at(LEND_INIT, 0, LONG_LEND_MS);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	calls_get(HOST_CALL_PRESENT, &present, 1U);
+	check_kept_answered(&present);
+	zassert_false(present.lent, "the drive was lent at the presentation");
+
+	/* The keyboard follows the drive once the lend has ended. */
+	zassert_ok(host_wait_removed(K_MSEC(LONG_LEND_MS + 1000)), "the drive did not leave");
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+	check_interfaces(classes_keyboard, ARRAY_SIZE(classes_keyboard));
+
+	lend_wait(1U, 1000, &lend);
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+
+	/* The payload reaches its keyboard once the hold-off and the delay have passed. */
+	change = host_first_config_ms() + HOLD_OFF_MS + DELAY_MS;
+	TC_PRINT("the change from %lld ms, lent from %lld to %lld ms\n", change, lend.called_ms,
+		 lend.returned_ms);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_equal(lend.caller, HOST_CALLER_WORKER, "the flow's thread lent");
+	zassert_equal(lend.functions, 0U, "set 0x%x presented at the lend", lend.functions);
+	zassert_true(lend.called_ms < present.called_ms, "lent after the presentation");
+	zassert_true(lend.returned_ms > (change + LATE_MS), "the lend ended before the change");
+
+	/* The leave waited for the lend's end: its wait for a pause began at once after it. */
+	zassert_between_inclusive(quiet.called_ms - lend.returned_ms, 0, LATE_MS,
+				  "the pause began %lld ms after the lend's end",
+				  quiet.called_ms - lend.returned_ms);
+	check_leave(&quiet, &withdraw, &removal);
+	zassert_equal(removal.functions, PNP_USB_FN_DRIVE, "set 0x%x removed", removal.functions);
+
+	/* The change of persona shows while the leave waits for the lend. */
+	shown = lend.returned_ms - (change + LATE_MS);
+	check_led_red_blink(change + LATE_MS, lend.returned_ms, LED_5HZ_MS,
+			    (size_t)(shown / LED_5HZ_MS));
+
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	check_prompt(joined);
+	check_complete(0U, 1U);
+}
+
+/*
+ * Arming from the set of both, lent: a host that never configures the set of
+ * ATTACKMODE HID STORAGE. Each time-out, the arming's at the third included,
+ * leaves the set after a pause of the host, with the drive withdrawn before
+ * the removal. The arming lends the card again before it presents the drive
+ * alone, and the host finds the medium.
+ */
+ZTEST(start, test_arm_from_both)
+{
+	struct host_call withdraws[3];
+	struct host_call removals[3];
+	struct host_call presents[4];
+	struct host_call quiets[3];
+	struct host_call lends[4];
+	int64_t from;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_ARM_FROM_BOTH);
+
+	disk_prepare_volume(true, image_hid_storage_b, sizeof(image_hid_storage_b));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	zassert_ok(host_kept_result(&desc, K_SECONDS(1)), "the kept request was not answered");
+	from = k_uptime_get();
+	check_desc_default();
+	for (int i = 0; i < 3; i++) {
+		check_removed_after(from, CONFIG_PNP_START_ENUM_TIMEOUT_MS + DRIVE_QUIET_MS);
+		host_attach(&desc);
+		check_desc_default();
+		from = host_connect_ms();
+	}
+
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+	check_medium();
+
+	calls_get(HOST_CALL_QUIET, quiets, 3U);
+	calls_get(HOST_CALL_WITHDRAW, withdraws, 3U);
+	calls_get(HOST_CALL_REMOVE, removals, 3U);
+	calls_get(HOST_CALL_LEND, lends, 4U);
+	calls_get(HOST_CALL_PRESENT, presents, 4U);
+	for (size_t i = 0U; i < 3U; i++) {
+		check_leave(&quiets[i], &withdraws[i], &removals[i]);
+		zassert_equal(removals[i].functions, PNP_USB_FN_KEYBOARD | PNP_USB_FN_DRIVE,
+			      "set 0x%x removed", removals[i].functions);
+	}
+
+	for (size_t i = 0U; i < 4U; i++) {
+		zassert_ok(lends[i].ret, "lend %zu failed (%d)", i, lends[i].ret);
+		zassert_equal(lends[i].caller, (i == 0U) ? HOST_CALLER_WORKER : HOST_CALLER_FLOW,
+			      "lend %zu made by the other thread", i);
+		zassert_true(presents[i].lent && (presents[i].called_ms >= lends[i].returned_ms),
+			     "the card was not lent before presentation %zu", i);
+	}
+
+	/* The arming's lend, once the detach time had passed since its removal. */
+	check_lend_first(&lends[3], removals[2].returned_ms);
+	check_drive_down(0U, 3U, 1U);
+}
+
+/*
+ * Arming from the drive alone with the default identity whose lends failed: a
+ * card that initialises only for the start's read, and a host that never
+ * configures the drive. The third time-out arms the device, which keeps the
+ * drive presented, with no removal and no new enumeration, and lends the card
+ * once more. By then the card initialises, and the host finds the medium.
+ */
+ZTEST(start, test_arm_drive_unlent)
+{
+	struct host_call lends[4];
+	int64_t armed;
+	int64_t from;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_ARM_DRIVE_UNLENT);
+
+	disk_prepare_volume(true, image_storage, sizeof(image_storage));
+	disk_set_init(-ENODEV, 0, true);
+	disk_set_init_at(1U, 0, 0);
+	flow_start_kept();
+
+	zassert_ok(host_kept_result(&desc, K_SECONDS(1)), "the kept request was not answered");
+	from = k_uptime_get();
+	check_desc_default();
+	for (int i = 0; i < 2; i++) {
+		/* Nothing is lent: the drive leaves at the time-out, with no pause of the host. */
+		check_removed_after(from, CONFIG_PNP_START_ENUM_TIMEOUT_MS);
+		host_attach(&desc);
+		check_desc_default();
+		from = host_connect_ms();
+	}
+
+	calls_get(HOST_CALL_LEND, lends, 3U);
+	for (size_t i = 0U; i < 3U; i++) {
+		zassert_equal(lends[i].ret, -ENODEV, "lend %zu returned %d", i, lends[i].ret);
+	}
+
+	/* The card initialises from now on. */
+	disk_set_init(0, 0, false);
+	armed = check_state(PNP_START_ARMING, PNP_START_ERROR_NONE,
+			    CONFIG_PNP_START_ENUM_TIMEOUT_MS + 1000);
+	lend_wait(4U, 1000, &lends[3]);
+	TC_PRINT("presented at %lld ms, armed at %lld ms\n", from, armed);
+	zassert_ok(lends[3].ret, "the lend failed (%d)", lends[3].ret);
+	zassert_equal(lends[3].caller, HOST_CALLER_FLOW, "the worker lent");
+	zassert_equal(lends[3].functions, PNP_USB_FN_DRIVE, "set 0x%x presented at the lend",
+		      lends[3].functions);
+	zassert_within(lends[3].called_ms, armed, LATE_MS, "lent at %lld ms, armed at %lld ms",
+		       lends[3].called_ms, armed);
+	zassert_equal(host_wait_removed(K_MSEC(QUIET_MS)), -EAGAIN, "the drive left the bus");
+	check_disconnects(0U, 2U);
+
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+	check_medium();
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+	check_drive_down(0U, 2U, 1U);
+}
+
+/*
+ * A presentation that fails in arming: a start that is not a power-on, a lend
+ * of the card worker that outlasts the kept request's deadline, and a
+ * presentation that fails while the lend runs. The flow waits for the lend's
+ * end, withdraws the drive that no set holds, and leaves the bus: the early
+ * connect ends, and nothing is presented again. Nothing is latched, and the
+ * LED shows nothing.
+ */
+ZTEST(start, test_arm_present_fails)
+{
+	struct pnp_usb_early_status status;
+	struct host_disconnects d;
+	struct host_call withdraw;
+	struct host_call present;
+	struct host_call lend;
+	int64_t deadline;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_ARM_PRESENT_FAILS);
+
+	disk_prepare_volume(true, image_hello, sizeof(image_hello));
+	disk_set_init(0, SLOW_LEND_MS, true);
+	host_fail_present(-EIO);
+	flow_start_cause(PNP_START_CAUSE_OTHER);
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	disk_open_gate();
+
+	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
+		      "the kept request did not come back cancelled");
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
+	calls_get(HOST_CALL_PRESENT, &present, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	lend_wait(1U, 1000, &lend);
+
+	deadline = kept_ms + REQUEST_ANSWER_MS - CONFIG_PNP_START_ANSWER_MARGIN_MS;
+	TC_PRINT("deadline at %lld ms; presented at %lld ms: %d; lent from %lld to %lld ms; "
+		 "withdrawn at %lld ms\n",
+		 deadline, present.called_ms, present.ret, lend.called_ms, lend.returned_ms,
+		 withdraw.called_ms);
+	zassert_equal(present.ret, -EIO, "the presentation returned %d", present.ret);
+	zassert_between_inclusive(present.called_ms, deadline, deadline + LATE_MS,
+				  "presented at %lld ms, the deadline at %lld ms",
+				  present.called_ms, deadline);
+	zassert_false(present.lent, "the drive was lent at the presentation");
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_equal(lend.caller, HOST_CALLER_WORKER, "the flow's thread lent");
+	zassert_true(lend.called_ms < present.called_ms, "lent after the presentation");
+	zassert_true(lend.returned_ms > present.returned_ms,
+		     "the lend ended before the presentation");
+	zassert_equal(withdraw.caller, HOST_CALLER_FLOW, "the worker withdrew");
+	zassert_true(withdraw.lent, "the drive was not lent at the withdraw");
+	zassert_equal(withdraw.functions, 0U, "set 0x%x presented at the withdraw",
+		      withdraw.functions);
+	zassert_ok(withdraw.ret, "the withdraw reported %d", withdraw.ret);
+	zassert_true(withdraw.called_ms >= lend.returned_ms, "withdrawn before the lend's end");
+	zassert_equal(host_calls(HOST_CALL_QUIET, NULL, 0U), 0U, "the flow waited for a pause");
+	zassert_equal(host_calls(HOST_CALL_REMOVE, NULL, 0U), 0U, "a set was removed");
+
+	/* The early connect has ended after the withdraw, and the device stays off the bus. */
+	check_disconnects(1U, 0U);
+	host_disconnects(&d);
+	zassert_true(d.called_ms >= withdraw.returned_ms, "disconnected before the withdraw");
+	pnp_usb_early_status(&status);
+	zassert_equal(status.state, PNP_USB_EARLY_STATE_OFF, "early state %d", status.state);
+	zassert_equal(host_wait_connect(K_MSEC(CONFIG_PNP_START_ENUM_TIMEOUT_MS + 1000)), -EAGAIN,
+		      "the device came back");
+	zassert_equal(host_calls(HOST_CALL_PRESENT, NULL, 0U), 1U, "presented again");
+	zassert_false(pnp_drive_is_lent(), "the drive is lent");
+	zassert_equal(disk_deinits(), 1U, "%u DEINITs", disk_deinits());
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+
+	/* No category is open while no set is presented. */
+	check_led_solid(PNP_STATUS_LED_OFF, d.called_ms + LATE_MS);
+}
+
+/*
+ * In arming nothing times out: after the third time-out at a statement, the
+ * host enumerates the drive alone and leaves it unconfigured for longer than
+ * three time-outs, and the drive stays. A configuration, a bus reset and a new
+ * configuration change only what the LED shows: the state stays ARMING, no
+ * report is submitted, and the payload's instruction after the statement
+ * never runs.
+ */
+ZTEST(start, test_arm_no_timeout)
+{
+	int64_t reset;
+	size_t count;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_ARM_NO_TIMEOUT);
+
+	disk_prepare_volume(true, image_statement_red, sizeof(image_statement_red));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	count = host_submit_count();
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the default keyboard did not leave");
+	for (int i = 0; i < 3; i++) {
+		check_presented_again(TEST_VID, TEST_PID, false);
+		check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
+	}
+
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	host_attach(&desc);
+	check_desc_default();
+	zassert_equal(host_wait_removed(K_MSEC(PAST_TIMEOUTS_MS)), -EAGAIN,
+		      "the drive left the bus");
+	check_disconnects(0U, 4U);
+
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+	check_medium();
+
+	reset = k_uptime_get();
+	host_enumerate(&desc);
+	check_desc_default();
+	check_armed_idle(reset);
+	check_medium();
+	TC_PRINT("reset at %lld ms, configured again at %lld ms\n", reset, host_config_ms());
+
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+	zassert_equal(host_submit_count(), count, "a report was submitted after the statement");
+	zassert_false(start_led_commanded(), "the LED command after the statement ran");
+	check_drive_down(0U, 4U, 1U);
 }
 
 static void *start_setup(void)

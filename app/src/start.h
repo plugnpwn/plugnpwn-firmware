@@ -7,13 +7,16 @@
  * @file
  * @brief The start-up flow of the firmware.
  *
- * The flow connects the device to the host early, reads the payload from the
- * card while the host waits, and runs the payload, a PnP Script image. What
- * the device presents to the host is the payload's choice: the keyboard, the
- * drive, which lends the card to the host, both, or nothing; a payload that
- * does not choose first gets the keyboard. The flow reports its state and the
- * error that it latched. The status LED shows each stage, and a terminal
- * indication when the payload could not run, ended early or found no host.
+ * The flow connects the device to the host early and reads the cause of the
+ * start. After a power-on it reads the payload from the card while the host
+ * waits, and runs the payload, a PnP Script image. What the device presents
+ * to the host is the payload's choice: the keyboard, the drive, which lends
+ * the card to the host, both, or nothing; a payload that does not choose
+ * first gets the keyboard. Every other start, and a payload that cannot run
+ * or finds no host, arms the device. The flow reports its state and the error
+ * that it latched. The status LED shows each stage, and a terminal indication
+ * when the payload could not run or ended early, or when no card could be
+ * lent to the host.
  */
 
 #ifndef PLUGNPWN_APP_START_H_
@@ -35,11 +38,15 @@ enum pnp_start_state {
 	 */
 	PNP_START_COMPLETE,
 	/**
-	 * The device is armed: the start found an error, the payload ended
-	 * before its first identity, or no host configured the set presented
-	 * three times in a row. An armed device takes the card back from the
-	 * host, leaves the bus, or stays off it, and presents nothing until the
-	 * power goes.
+	 * The device is armed: the start was not a power-on, the start found an
+	 * error, the payload ended before its first identity, or no host
+	 * configured the set presented three times in a row. The payload does
+	 * not run again. An armed device presents the drive alone with the
+	 * default identity, with the card lent to the host whenever it can be
+	 * lent, until the power goes; when that presentation fails, it presents
+	 * nothing. A lend that fails in this state latches
+	 * #PNP_START_ERROR_NO_CARD when it ends, so a reader that finds the state
+	 * with no error may find that error later.
 	 */
 	PNP_START_ARMING,
 };
@@ -48,7 +55,10 @@ enum pnp_start_state {
 enum pnp_start_error {
 	/** No error. */
 	PNP_START_ERROR_NONE,
-	/** No card, a card that could not be read, or a read past its deadline or its cap. */
+	/**
+	 * No card, a card that could not be read, or a read past its deadline or
+	 * its cap; in arming, also a card that could not be lent to the host.
+	 */
 	PNP_START_ERROR_NO_CARD,
 	/** No FAT volume, or no payload file on it. */
 	PNP_START_ERROR_NO_PAYLOAD,
@@ -81,7 +91,9 @@ enum pnp_start_state pnp_start_state(void);
  *
  * May be called from any thread, also before pnp_start_run().
  *
- * @return The first error latched, or #PNP_START_ERROR_NONE.
+ * @return The first error latched, or #PNP_START_ERROR_NONE. In
+ *         #PNP_START_ARMING a lend that fails can latch
+ *         #PNP_START_ERROR_NO_CARD after the state was entered.
  */
 enum pnp_start_error pnp_start_error(void);
 
@@ -91,7 +103,8 @@ enum pnp_start_error pnp_start_error(void);
  * Called once per boot, from a preemptible thread, which becomes the payload's
  * runner. It first connects the device to the host. It never returns: once the
  * payload has ended or the device has armed, the thread goes on following the
- * bus for the status LED for as long as the device is powered.
+ * bus for the status LED, and in arming lends the card to the host, for as
+ * long as the device is powered.
  *
  * @param led_output Makes the output of the status LED, after the early
  *                   connect.

@@ -222,3 +222,53 @@ tests:
   app.start.slot_restart:
     extra_configs:
       - CONFIG_TEST_START_SLOT_RESTART=y
+  app.start.cause_other:
+    extra_configs:
+      - CONFIG_TEST_START_CAUSE_OTHER=y
+  app.start.cause_update:
+    extra_configs:
+      - CONFIG_TEST_START_CAUSE_UPDATE=y
+  app.start.cause_restart:
+    extra_configs:
+      - CONFIG_TEST_START_CAUSE_RESTART=y
+  app.start.cause_debug:
+    extra_configs:
+      - CONFIG_TEST_START_CAUSE_DEBUG=y
+  app.start.cause_watchdog:
+    extra_configs:
+      - CONFIG_TEST_START_CAUSE_WATCHDOG=y
+  app.start.cause_fault:
+    extra_configs:
+      - CONFIG_TEST_START_CAUSE_FAULT=y
+  app.start.cause_beyond:
+    extra_configs:
+      - CONFIG_TEST_START_CAUSE_BEYOND=y
+  app.start.cause_no_card:
+    extra_configs:
+      - CONFIG_TEST_START_CAUSE_NO_CARD=y
+  app.start.cause_card_fails:
+    extra_configs:
+      - CONFIG_TEST_START_CAUSE_CARD_FAILS=y
+  app.start.cause_lend_last:
+    extra_configs:
+      - CONFIG_TEST_START_CAUSE_LEND_LAST=y
+      - CONFIG_PNP_START_DRIVE_LEND_FIRST=n
+  app.start.slow_lend_last:
+    extra_configs:
+      - CONFIG_TEST_START_SLOW_LEND_LAST=y
+      - CONFIG_PNP_START_DRIVE_LEND_FIRST=n
+  app.start.lend_change:
+    extra_configs:
+      - CONFIG_TEST_START_LEND_CHANGE=y
+  app.start.arm_from_both:
+    extra_configs:
+      - CONFIG_TEST_START_ARM_FROM_BOTH=y
+  app.start.arm_drive_unlent:
+    extra_configs:
+      - CONFIG_TEST_START_ARM_DRIVE_UNLENT=y
+  app.start.arm_present_fails:
+    extra_configs:
+      - CONFIG_TEST_START_ARM_PRESENT_FAILS=y
+  app.start.arm_no_timeout:
+    extra_configs:
+      - CONFIG_TEST_START_ARM_NO_TIMEOUT=y

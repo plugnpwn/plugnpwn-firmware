@@ -68,7 +68,7 @@ int pnp_supervisor_arch_capture(struct pnp_start_records *records)
 	records->scratch0 = watchdog_hw->scratch[0];
 	records->scratch1 = watchdog_hw->scratch[1];
 
-	/* The restart marker counts for one start; the run marker stays until a hard reset. */
+	/* A restart's marker counts for one start; the run marker stays until a hard reset. */
 	watchdog_hw->scratch[0] = 0U;
 	watchdog_hw->scratch[1] = PNP_START_RAN_MARKER;
 

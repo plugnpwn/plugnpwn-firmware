@@ -70,15 +70,29 @@ static const struct table_case table_cases[] = {
 	{"update after a run",
 	 {0U, 0U, PNP_START_BOOT_TYPE_FLASH_UPDATE, 0U, PNP_START_RAN_MARKER},
 	 PNP_START_CAUSE_UPDATE},
-	/* Row 2: the restart marker, over REASON, a debugger's reset and power. */
-	{"restart, rows 3 to 5 set",
+	{"update over the fault marker",
+	 {0U, 0U, PNP_START_BOOT_TYPE_FLASH_UPDATE, PNP_START_FAULT_MARKER, PNP_START_RAN_MARKER},
+	 PNP_START_CAUSE_UPDATE},
+	/* Row 2: the fault marker, over REASON, a debugger's reset and power. */
+	{"fault, rows 4 to 6 set",
+	 {PNP_START_CHIP_RESET_DP_RESET_REQ | PNP_START_CHIP_RESET_POR, 1U, 0,
+	  PNP_START_FAULT_MARKER, 0U},
+	 PNP_START_CAUSE_FAULT},
+	{"fault through the watchdog",
+	 {CHIP_RESET_UNREAD, 2U, 0, PNP_START_FAULT_MARKER, PNP_START_RAN_MARKER},
+	 PNP_START_CAUSE_FAULT},
+	{"fault, power-on kept across a soft reset",
+	 {PNP_START_CHIP_RESET_POR, 0U, 0, PNP_START_FAULT_MARKER, PNP_START_RAN_MARKER},
+	 PNP_START_CAUSE_FAULT},
+	/* Row 3: the restart marker, over REASON, a debugger's reset and power. */
+	{"restart, rows 4 to 6 set",
 	 {PNP_START_CHIP_RESET_RESCUE | PNP_START_CHIP_RESET_BOR, 2U, 0, PNP_START_RESTART_MARKER,
 	  0U},
 	 PNP_START_CAUSE_RESTART},
 	{"restart through the watchdog",
 	 {CHIP_RESET_UNREAD, 2U, 0, PNP_START_RESTART_MARKER, PNP_START_RAN_MARKER},
 	 PNP_START_CAUSE_RESTART},
-	/* Row 3: REASON, over a debugger's reset and power. */
+	/* Row 4: REASON, over a debugger's reset and power. */
 	{"watchdog, power-on set",
 	 {PNP_START_CHIP_RESET_POR, 1U, 0, 0U, 0U},
 	 PNP_START_CAUSE_WATCHDOG},
@@ -91,7 +105,7 @@ static const struct table_case table_cases[] = {
 	 PNP_START_CAUSE_WATCHDOG},
 	/* REASON with only its bit of a forced reset. */
 	{"watchdog forced", {0U, 2U, 0, 0U, PNP_START_RAN_MARKER}, PNP_START_CAUSE_WATCHDOG},
-	/* Row 4: each debugger's reset, over power. */
+	/* Row 5: each debugger's reset, over power. */
 	{"Arm debugger",
 	 {PNP_START_CHIP_RESET_DP_RESET_REQ | PNP_START_CHIP_RESET_POR, 0U, 0, 0U, 0U},
 	 PNP_START_CAUSE_DEBUG},
@@ -101,14 +115,14 @@ static const struct table_case table_cases[] = {
 	{"RISC-V debugger",
 	 {PNP_START_CHIP_RESET_HZD_SYS_RESET_REQ | PNP_START_CHIP_RESET_RUN_LOW, 0U, 0, 0U, 0U},
 	 PNP_START_CAUSE_DEBUG},
-	/* Row 5: each reset that comes with power, without the run marker. */
+	/* Row 6: each reset that comes with power, without the run marker. */
 	{"power-on", {PNP_START_CHIP_RESET_POR, 0U, 0, 0U, 0U}, PNP_START_CAUSE_POWER},
 	{"brown-out", {PNP_START_CHIP_RESET_BOR, 0U, 0, 0U, 0U}, PNP_START_CAUSE_POWER},
 	{"RUN pin", {PNP_START_CHIP_RESET_RUN_LOW, 0U, 0, 0U, 0U}, PNP_START_CAUSE_POWER},
 	{"power-on, other SCRATCH1",
 	 {PNP_START_CHIP_RESET_POR, 0U, 0, 0U, PNP_START_RAN_MARKER ^ 1U},
 	 PNP_START_CAUSE_POWER},
-	/* Row 6: the rest. */
+	/* Row 7: the rest. */
 	{"power-on kept across a soft reset",
 	 {PNP_START_CHIP_RESET_POR, 0U, 0, 0U, PNP_START_RAN_MARKER},
 	 PNP_START_CAUSE_OTHER},
@@ -123,6 +137,9 @@ static const struct table_case table_cases[] = {
 	{"no boot type", {0U, 0U, -16, 0U, PNP_START_RAN_MARKER}, PNP_START_CAUSE_OTHER},
 	{"other SCRATCH0",
 	 {0U, 0U, 0, PNP_START_RESTART_MARKER ^ 1U, PNP_START_RAN_MARKER},
+	 PNP_START_CAUSE_OTHER},
+	{"SCRATCH0 next to the fault marker",
+	 {0U, 0U, 0, PNP_START_FAULT_MARKER ^ 1U, PNP_START_RAN_MARKER},
 	 PNP_START_CAUSE_OTHER},
 };
 
@@ -192,6 +209,48 @@ ZTEST(supervisor_cause, test_precedence)
 	ARRAY_FOR_EACH_PTR(reasons, reason) {
 		for (uint32_t set = 0U; set <= SET_ALL; set++) {
 			check_combination(set, *reason);
+		}
+	}
+}
+
+/*
+ * The fault marker against one combination of the other conditions, with REASON at @p reason.
+ * SCRATCH0 holds one marker, so the restart marker is not among them.
+ */
+static void check_fault_combination(uint32_t set, uint32_t reason)
+{
+	struct pnp_start_records records = {
+		.boot_type = ((set & SET_UPDATE) != 0U) ? PNP_START_BOOT_TYPE_FLASH_UPDATE : 0,
+		.scratch0 = PNP_START_FAULT_MARKER,
+		.watchdog_reason = ((set & SET_REASON) != 0U) ? reason : 0U,
+		.scratch1 = ((set & SET_RAN) != 0U) ? PNP_START_RAN_MARKER : 0U,
+	};
+	/* Only the update's row comes before the fault's. */
+	enum pnp_start_cause expected =
+		((set & SET_UPDATE) != 0U) ? PNP_START_CAUSE_UPDATE : PNP_START_CAUSE_FAULT;
+
+	if ((set & SET_DEBUG) != 0U) {
+		records.chip_reset |= PNP_START_CHIP_RESET_HZD_SYS_RESET_REQ;
+	}
+	if ((set & SET_POWER) != 0U) {
+		records.chip_reset |= PNP_START_CHIP_RESET_POR;
+	}
+
+	zassert_equal(pnp_supervisor_classify(&records), expected,
+		      "conditions 0x%02x, REASON %u: cause %d, expected %d", set, reason,
+		      pnp_supervisor_classify(&records), expected);
+}
+
+ZTEST(supervisor_cause, test_fault_precedence)
+{
+	/* REASON's two bits, each alone, then both. */
+	static const uint32_t reasons[] = {1U, 2U, 3U};
+
+	ARRAY_FOR_EACH_PTR(reasons, reason) {
+		for (uint32_t set = 0U; set <= SET_ALL; set++) {
+			if ((set & SET_RESTART) == 0U) {
+				check_fault_combination(set, *reason);
+			}
 		}
 	}
 }

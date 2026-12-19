@@ -56,6 +56,11 @@ static bool after_update(const struct pnp_start_records *records)
 	return records->boot_type == PNP_START_BOOT_TYPE_FLASH_UPDATE;
 }
 
+static bool after_fault(const struct pnp_start_records *records)
+{
+	return records->scratch0 == PNP_START_FAULT_MARKER;
+}
+
 static bool after_restart(const struct pnp_start_records *records)
 {
 	return records->scratch0 == PNP_START_RESTART_MARKER;
@@ -82,13 +87,15 @@ static bool after_power_on(const struct pnp_start_records *records)
 }
 
 /*
- * The first row that matches gives the cause. A restart or an update resets the chip through
- * the watchdog, so their rows come before the watchdog's. The watchdog's row comes before the
- * debugger's: REASON is the fresh record of the reset that just happened, while the power
- * manager keeps its record of a debugger's reset across a reset by the watchdog.
+ * The first row that matches gives the cause. A restart, after a request or after a fatal error,
+ * and an update reset the chip through the watchdog, so their rows come before the watchdog's.
+ * The watchdog's row comes before the debugger's: REASON is the fresh record of the reset that
+ * just happened, while the power manager keeps its record of a debugger's reset across a reset by
+ * the watchdog.
  */
 static const struct start_row start_table[] = {
 	{after_update, PNP_START_CAUSE_UPDATE},
+	{after_fault, PNP_START_CAUSE_FAULT},
 	{after_restart, PNP_START_CAUSE_RESTART},
 	{after_watchdog_reset, PNP_START_CAUSE_WATCHDOG},
 	{after_debug_reset, PNP_START_CAUSE_DEBUG},
@@ -99,6 +106,7 @@ static const char *const cause_names[] = {
 	[PNP_START_CAUSE_OTHER] = "other",       [PNP_START_CAUSE_UPDATE] = "update",
 	[PNP_START_CAUSE_RESTART] = "restart",   [PNP_START_CAUSE_DEBUG] = "debug",
 	[PNP_START_CAUSE_WATCHDOG] = "watchdog", [PNP_START_CAUSE_POWER] = "power",
+	[PNP_START_CAUSE_FAULT] = "fault",
 };
 
 static struct pnp_start_records start_records;

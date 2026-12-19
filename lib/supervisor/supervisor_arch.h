@@ -18,8 +18,8 @@
  *
  * Called once at start-up, at the first level of initialisation: before any
  * driver starts, and before the kernel can serve a call. After the read,
- * SCRATCH0 no longer holds the restart marker and SCRATCH1 holds the run
- * marker.
+ * SCRATCH0 holds neither the restart marker nor the fault marker, and
+ * SCRATCH1 holds the run marker.
  *
  * @param[out] records The records as found.
  *

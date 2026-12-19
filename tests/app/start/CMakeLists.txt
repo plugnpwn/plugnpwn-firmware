@@ -35,8 +35,9 @@ target_include_directories(app PRIVATE ${FLOW_DIR} ${BOT_DIR})
 # host records the time of each look of the flow, through the call of the
 # keyboard's suspend state that each look makes, and each lend, withdraw,
 # wait for a pause of the host, presentation and removal of a set that the
-# flow makes, and fails a presentation where a case asks. The host calls the
-# __real_ functions, so a lost --wrap fails the link.
+# flow or the card worker makes, with the thread that made it, and fails a
+# presentation where a case asks. The host calls the __real_ functions, so a
+# lost --wrap fails the link.
 zephyr_link_libraries(
   -Wl,--wrap=usbd_disable
   -Wl,--wrap=pnp_usb_early_disconnect

@@ -9,9 +9,9 @@ common:
   integration_platforms:
     - qemu_cortex_m3
 tests:
-  # Zephyr's host stack is the host: cases A and B.
+  # Zephyr's host stack is the host: cases A, B and R.
   lib.usb_early.host_stack: {}
-  # The test is the host, through the host controller interface: cases C to M.
+  # The test is the host, through the host controller interface: cases C to Q.
   lib.usb_early.uhc:
     extra_configs:
       - CONFIG_USB_HOST_STACK=n

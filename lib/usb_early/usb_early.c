@@ -13,7 +13,10 @@
  *
  * The state changes only under the controller's lock. The event handler
  * changes counters and the early address with atomic operations, and in
- * thread context it completes the library's own Set Address.
+ * thread context it completes the library's own Set Address. The wrap of
+ * udc_setup_received() first counts the host's requests for the configuration
+ * descriptor, for every controller and in every state, with an atomic
+ * operation.
  */
 
 #include <errno.h>
@@ -130,6 +133,8 @@ struct usb_early {
 	atomic_t passed_inits;
 	atomic_t passed_enables;
 	atomic_t passed_shutdowns;
+	/* The count of pnp_usb_early_request_count(). */
+	atomic_t config_requests;
 };
 
 static struct usb_early early;
@@ -370,6 +375,30 @@ static bool early_kept_set_address(const struct udc_data *const data, uint8_t *c
 	*address = (uint8_t)sys_le16_to_cpu(setup.wValue);
 
 	return true;
+}
+
+/*
+ * Whether a SETUP packet is one that the count takes: a standard
+ * GET_DESCRIPTOR request to the device for a configuration descriptor. The
+ * three fields of bmRequestType cover its eight bits, so it is 0x80. The
+ * descriptor index, wIndex and wLength do not matter. A driver passes NULL
+ * for a SETUP that was not valid.
+ */
+static bool early_config_request(const void *const packet)
+{
+	struct usb_setup_packet setup;
+
+	if (packet == NULL) {
+		return false;
+	}
+
+	memcpy(&setup, packet, sizeof(setup));
+
+	return (setup.RequestType.direction == USB_REQTYPE_DIR_TO_HOST) &&
+	       (setup.RequestType.type == USB_REQTYPE_TYPE_STANDARD) &&
+	       (setup.RequestType.recipient == USB_REQTYPE_RECIPIENT_DEVICE) &&
+	       (setup.bRequest == USB_SREQ_GET_DESCRIPTOR) &&
+	       (USB_GET_DESCRIPTOR_TYPE(sys_le16_to_cpu(setup.wValue)) == USB_DESC_CONFIGURATION);
 }
 
 /*
@@ -664,6 +693,16 @@ void __wrap_udc_setup_received(const struct device *dev, const void *const setup
 	uint8_t address;
 
 	/*
+	 * Counted as it arrives, from the bytes that the real function takes
+	 * next. The stack gets a kept request from the cache, not through this
+	 * function, so the request counts once. The drivers call this function in
+	 * their threads; an atomic increment is safe there and in any context.
+	 */
+	if (early_config_request(setup)) {
+		(void)atomic_inc(&early.config_requests);
+	}
+
+	/*
 	 * The real function returns the control transfers still queued with
 	 * -ECONNRESET, a status stage of the library included, then caches the
 	 * SETUP.
@@ -884,4 +923,10 @@ void pnp_usb_early_status(struct pnp_usb_early_status *status)
 	status->handed_address = early.handed_address;
 
 	early_unlock(held);
+}
+
+uint32_t pnp_usb_early_request_count(void)
+{
+	/* On a target with a wider atomic_t the cast keeps the count modulo 2^32. */
+	return (uint32_t)atomic_get(&early.config_requests);
 }

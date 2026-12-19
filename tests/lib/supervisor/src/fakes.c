@@ -152,10 +152,11 @@ void fake_button_report(bool pressed)
 			       K_FOREVER);
 }
 
-int pnp_supervisor_arch_reboot(void)
+int pnp_supervisor_arch_reboot(uint32_t marker)
 {
 	fake_reboot.calls++;
 	fake_reboot.at_ms = k_uptime_get();
+	fake_reboot.marker = marker;
 
 	return FAKE_REBOOT_RESULT;
 }

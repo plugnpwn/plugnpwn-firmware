@@ -75,7 +75,7 @@ int pnp_supervisor_arch_capture(struct pnp_start_records *records)
 	return 0;
 }
 
-int pnp_supervisor_arch_reboot(void)
+int pnp_supervisor_arch_reboot(uint32_t marker)
 {
 	unsigned int key;
 	int ret;
@@ -85,7 +85,7 @@ int pnp_supervisor_arch_reboot(void)
 	 * time would load the watchdog's own timeout again: nothing may run until the reset.
 	 */
 	key = irq_lock();
-	watchdog_hw->scratch[0] = PNP_START_RESTART_MARKER;
+	watchdog_hw->scratch[0] = marker;
 	ret = rom_reboot(REBOOT2_FLAG_REBOOT_TYPE_NORMAL | REBOOT2_FLAG_NO_RETURN_ON_SUCCESS, 1U,
 			 0U, 0U);
 	/*

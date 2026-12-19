@@ -139,8 +139,10 @@ __weak int pnp_supervisor_arch_capture(struct pnp_start_records *records)
 }
 
 /* A SoC without a port has no restart. */
-__weak int pnp_supervisor_arch_reboot(void)
+__weak int pnp_supervisor_arch_reboot(uint32_t marker)
 {
+	ARG_UNUSED(marker);
+
 	return -ENOTSUP;
 }
 
@@ -423,7 +425,7 @@ static int restart_released(k_timeout_t release)
 
 	ret = wait_released(end);
 	if (ret == 0) {
-		ret = pnp_supervisor_arch_reboot();
+		ret = pnp_supervisor_arch_reboot(PNP_START_RESTART_MARKER);
 	}
 
 	(void)k_mutex_unlock(&restart_lock);
@@ -446,7 +448,7 @@ int pnp_supervisor_restart(k_timeout_t release)
 #else
 	ARG_UNUSED(release);
 
-	return pnp_supervisor_arch_reboot();
+	return pnp_supervisor_arch_reboot(PNP_START_RESTART_MARKER);
 #endif
 }
 

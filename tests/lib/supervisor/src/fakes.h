@@ -41,6 +41,8 @@ struct fake_wdt {
 struct fake_reboot {
 	uint32_t calls;
 	int64_t at_ms;
+	/* The marker of the latest call. */
+	uint32_t marker;
 };
 
 /* What reached the test's capture of the records. */

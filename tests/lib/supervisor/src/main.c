@@ -430,6 +430,7 @@ static void reset_reboot(void *fixture)
 
 	fake_reboot.calls = 0U;
 	fake_reboot.at_ms = 0;
+	fake_reboot.marker = 0U;
 	refused_ret = 0;
 }
 
@@ -525,6 +526,19 @@ static void assert_restart_after(int ret, int64_t event_ms)
 		     "restart %lld ms after the last event", fake_reboot.at_ms - event_ms);
 	zassert_true(fake_reboot.at_ms <= (event_ms + SETTLE_MS + LATE_MS),
 		     "restart %lld ms after the last event", fake_reboot.at_ms - event_ms);
+}
+
+ZTEST(supervisor_restart, test_restart_marker)
+{
+	int ret;
+
+	/* Released: the restart reaches the step once settled, with the restart's own marker. */
+	ret = pnp_supervisor_restart(K_SECONDS(1));
+
+	zassert_equal(ret, FAKE_REBOOT_RESULT, "restart returned %d", ret);
+	zassert_equal(fake_reboot.calls, 1U);
+	zassert_equal(fake_reboot.marker, PNP_START_RESTART_MARKER, "marker 0x%08x",
+		      fake_reboot.marker);
 }
 
 ZTEST(supervisor_restart, test_waits_while_pressed)
@@ -867,6 +881,18 @@ ZTEST(supervisor_no_button, test_no_wait)
 	zassert_equal(fake_reboot.calls, 1U);
 	zassert_true((fake_reboot.at_ms - start) <= 1);
 	fake_button_report(false);
+}
+
+ZTEST(supervisor_no_button, test_restart_marker)
+{
+	int ret;
+
+	ret = pnp_supervisor_restart(K_NO_WAIT);
+
+	zassert_equal(ret, FAKE_REBOOT_RESULT, "restart returned %d", ret);
+	zassert_equal(fake_reboot.calls, 1U);
+	zassert_equal(fake_reboot.marker, PNP_START_RESTART_MARKER, "marker 0x%08x",
+		      fake_reboot.marker);
 }
 
 ZTEST_SUITE(supervisor_no_button, NULL, NULL, reset_reboot, NULL, NULL);

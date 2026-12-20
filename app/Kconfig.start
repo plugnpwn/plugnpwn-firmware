@@ -63,7 +63,12 @@ config PNP_START_DRIVE_LEND_FIRST
 	  card is lent once per presentation, when the flow first finds the
 	  set configured. An armed device lends it in the same way and, while
 	  the read of a slow card still holds the card, tries again at each
-	  later look that finds the set configured.
+	  later look that finds the set configured. Whatever this option
+	  says, a set that is entered while a hide or a restore of the
+	  payload file waits to be written, and an armed drive in that case,
+	  get the card only after the write: the first look that finds the
+	  set configured and the bus not suspended writes the file, then
+	  lends the card.
 
 config PNP_START_DRIVE_QUIET_MS
 	int "Pause of the host before the card is withdrawn [ms]"

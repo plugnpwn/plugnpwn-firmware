@@ -29,13 +29,14 @@
  * message of the stack, which can drop it. Some pauses are not waits on the
  * event object: the card read of the start and the wait for the worker's lend
  * before the first presentation, which have their own wait, the wait for the
- * end of the worker's lend before a set leaves the bus, the time off the bus
- * before a presentation, the one tick that the run loop leaves the other
- * threads after a burst of steps, and the lend, the withdraw and the wait for
- * a pause of the host, which the drive library ends by itself. A wait or the
- * port can request an end, which the run loop carries out before the
- * machine's next step. After the end the runner goes on waiting and looking,
- * for as long as the device is powered.
+ * end of the worker's lend before a set leaves the bus and before a statement
+ * on the payload's file, the time off the bus before a presentation, the one
+ * tick that the run loop leaves the other threads after a burst of steps, the
+ * lend, the withdraw and the wait for a pause of the host, which the drive
+ * library ends by itself, and a write of the card writer, which the card
+ * library ends by itself. A wait or the port can request an end, which the
+ * run loop carries out before the machine's next step. After the end the
+ * runner goes on waiting and looking, for as long as the device is powered.
  */
 
 #include <errno.h>
@@ -82,7 +83,8 @@ static struct pnp_vm vm;
 
 /*
  * The machine keeps a payload's registers in its image, and the card library
- * hands out its buffer read-only: the image is a copy.
+ * hands out its buffer read-only: the image is a copy. The card writer keeps
+ * the registers of a restore that waits in the bytes behind the payload.
  */
 static uint8_t image[CONFIG_PNP_CARD_BUFFER_SIZE];
 
@@ -274,6 +276,11 @@ static void runner_done(void)
 
 	start_led_running(false);
 
+	if (start_write_pending()) {
+		/* The looks after the end write it when they may; under a lent drive none can. */
+		LOG_WRN("the payload ends with a statement on its file not written");
+	}
+
 	if (fault == PNP_VM_FAULT_NONE) {
 		if (!start_led_commanded()) {
 			start_led_open(START_LED_IDLE);
@@ -388,6 +395,9 @@ static void load(size_t len)
 		arm(PNP_START_ERROR_INVALID, "a fault before the first step");
 		return;
 	}
+
+	/* A step changes no byte of the image but a register of the pool, in its head. */
+	start_write_image(image, sizeof(image), len, 2U * pnp_vm_start(&vm));
 
 	LOG_INF("payload of %zu bytes loaded", len);
 	if (!pnp_vm_mode_first(&vm)) {
@@ -516,7 +526,8 @@ FUNC_NORETURN void pnp_start_run(pnp_start_led_output_t led_output)
 
 	/*
 	 * The end is carried out. The looks keep the LED in step with the bus,
-	 * and lend the card to the host once the device is armed.
+	 * have what the payload left pending written when they may, and make an
+	 * owed lend, which once the device is armed lends the card to the host.
 	 */
 	start_look();
 	for (;;) {

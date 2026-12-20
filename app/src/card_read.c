@@ -19,8 +19,9 @@
  * runs is taken up when the read has ended. On a lend the worker lends the
  * card once, keeps the result, marks the lend ended and wakes the runner. The
  * runner waits for that end under the start's deadline before the first
- * presentation, and without a deadline before any card call of its own and
- * before it takes a set off the bus.
+ * presentation, and without a deadline before a lend of its own, before it
+ * carries out a statement on the payload's file and before it takes a set off
+ * the bus. A look makes no card call while that lend runs.
  */
 
 #include <stdbool.h>
@@ -34,10 +35,6 @@
 #include <plugnpwn/usb_early.h>
 
 #include "start_priv.h"
-
-#define CARD_DISK  "SD"
-#define CARD_MOUNT "/SD:"
-#define CARD_PATH  CARD_MOUNT "/inject.bin"
 
 /*
  * The worker carries the read and then the lend, and both initialise the

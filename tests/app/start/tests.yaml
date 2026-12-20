@@ -285,3 +285,65 @@ tests:
   app.start.arm_no_timeout:
     extra_configs:
       - CONFIG_TEST_START_ARM_NO_TIMEOUT=y
+  app.start.write_hide_keyboard:
+    extra_configs:
+      - CONFIG_TEST_START_WRITE_HIDE_KEYBOARD=y
+  app.start.write_hide_detached:
+    extra_configs:
+      - CONFIG_TEST_START_WRITE_HIDE_DETACHED=y
+  app.start.write_hide_detached_last:
+    extra_configs:
+      - CONFIG_TEST_START_WRITE_HIDE_DETACHED_LAST=y
+      - CONFIG_PNP_START_DRIVE_LEND_FIRST=n
+  app.start.write_hide_suspended:
+    extra_configs:
+      - CONFIG_TEST_START_WRITE_HIDE_SUSPENDED=y
+  app.start.write_suspend_at_once:
+    extra_configs:
+      - CONFIG_TEST_START_WRITE_SUSPEND_AT_ONCE=y
+  app.start.write_entry_reset:
+    extra_configs:
+      - CONFIG_TEST_START_WRITE_ENTRY_RESET=y
+      - CONFIG_PNP_START_DRIVE_LEND_FIRST=n
+  app.start.write_restore_keyboard:
+    extra_configs:
+      - CONFIG_TEST_START_WRITE_RESTORE_KEYBOARD=y
+  app.start.write_restore_waits:
+    extra_configs:
+      - CONFIG_TEST_START_WRITE_RESTORE_WAITS=y
+  app.start.write_hide_drops:
+    extra_configs:
+      - CONFIG_TEST_START_WRITE_HIDE_DROPS=y
+  app.start.write_restore_no_room:
+    extra_configs:
+      - CONFIG_TEST_START_WRITE_RESTORE_NO_ROOM=y
+  app.start.write_lent_hide:
+    extra_configs:
+      - CONFIG_TEST_START_WRITE_LENT_HIDE=y
+  app.start.write_lent_restore:
+    extra_configs:
+      - CONFIG_TEST_START_WRITE_LENT_RESTORE=y
+  app.start.write_lent_suspended:
+    extra_configs:
+      - CONFIG_TEST_START_WRITE_LENT_SUSPENDED=y
+  app.start.write_lent_restores:
+    extra_configs:
+      - CONFIG_TEST_START_WRITE_LENT_RESTORES=y
+  app.start.write_lent_no_host:
+    extra_configs:
+      - CONFIG_TEST_START_WRITE_LENT_NO_HOST=y
+  app.start.write_worker_lend:
+    extra_configs:
+      - CONFIG_TEST_START_WRITE_WORKER_LEND=y
+  app.start.write_card_fails:
+    extra_configs:
+      - CONFIG_TEST_START_WRITE_CARD_FAILS=y
+  app.start.write_disk_fails:
+    extra_configs:
+      - CONFIG_TEST_START_WRITE_DISK_FAILS=y
+  app.start.write_arm_persona:
+    extra_configs:
+      - CONFIG_TEST_START_WRITE_ARM_PERSONA=y
+  app.start.write_arm_drive:
+    extra_configs:
+      - CONFIG_TEST_START_WRITE_ARM_DRIVE=y

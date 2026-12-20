@@ -14,6 +14,7 @@ set(BOT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../lib/usb_device/src)
 
 target_sources(app PRIVATE
   ${FLOW_DIR}/card_read.c
+  ${FLOW_DIR}/card_write.c
   ${FLOW_DIR}/keyboard.c
   ${FLOW_DIR}/led.c
   ${FLOW_DIR}/port.c

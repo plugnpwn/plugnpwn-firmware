@@ -108,10 +108,14 @@ enum pnp_start_error pnp_start_error(void);
  * @brief Run the start-up flow.
  *
  * Called once per boot, from a preemptible thread, which becomes the payload's
- * runner. It first connects the device to the host. It never returns: once the
- * payload has ended or the device has armed, the thread goes on following the
- * bus for the status LED, and in arming lends the card to the host, for as
- * long as the device is powered.
+ * runner. It first connects the device to the host. The runner carries out a
+ * hide and a restore of the payload's file on the card while a host has the
+ * device configured and the bus is not suspended, after it has taken the card
+ * back from the host where the drive holds it, and keeps the request
+ * otherwise. It never returns: once the payload has ended or the device has
+ * armed, the thread goes on following the bus for the status LED, writes what
+ * the payload left pending when it may, and in arming lends the card to the
+ * host, for as long as the device is powered.
  *
  * @param led_output Makes the output of the status LED, after the early
  *                   connect.

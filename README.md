@@ -41,6 +41,18 @@ has not run there. Later steps add the use of the button and the payload feature
 application does not cover yet, and at each step this section will say what works and
 whether it ran on the device or only in emulation.
 
+The payload can hide its file on the card and restore it: the application then removes
+`inject.bin`, or writes the payload back with its variables as they stand at that statement,
+or as they stand at the write when the payload is too long to keep a copy of them. It writes
+to the card only while a host has the device configured and the bus is not suspended, and
+only while the host does not have the card: at once when it can, and otherwise as soon as it
+can, before the host gets the card again. When the host has the card, the application takes
+the drive off the bus for the write and presents it again. A statement made while the host
+has the card, but the bus is suspended or the device is not configured, waits until the
+drive leaves the bus: if the payload ends before that, the statement is lost when the power
+goes. A write that fails is not made again. An armed device with a write pending lends the
+card only after the write.
+
 So far the repository has the board definition of the device, `plugnpwn/rp2350a/m33_0`
 (see [its page](boards/plugnpwn/plugnpwn/README.md)). The application builds for it; it has
 not run on the device.

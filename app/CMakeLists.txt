@@ -12,6 +12,7 @@ project(app LANGUAGES C)
 
 target_sources(app PRIVATE
   src/card_read.c
+  src/card_write.c
   src/keyboard.c
   src/led.c
   src/main.c

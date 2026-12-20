@@ -6,7 +6,10 @@
 /*
  * The status LED of the flow. The renderer paints the payload's colour, the
  * user layer, unless a category of the system layer is active and not hidden:
- * then the highest of them. The payload's five LED flags are the renderer's
+ * then the highest of them. The categories, the highest first: the two
+ * terminal ones, boot, the change of persona, enumeration, the host's storage
+ * transfer, injecting, the host's storage activity with time left and run out,
+ * processing and idle. The payload's five LED flags are the renderer's
  * gates 0 to 4. The two terminal categories have no gate, so that they show
  * through LED_OFF and the flags, and only the first one latched is shown.
  * Arming takes the payload's colour and flags back to their start: the
@@ -38,6 +41,9 @@ LOG_MODULE_DECLARE(app, CONFIG_APP_LOG_LEVEL);
 #define GATE_SYSTEM    ((int8_t)(PNP_VM_ID_SYSTEM_LEDS_ENABLED - LED_FLAG_FIRST))
 /* $_INJECTING_LEDS_ENABLED. */
 #define GATE_INJECTING ((int8_t)(0x4288U - LED_FLAG_FIRST))
+/* $_LED_SHOW_STORAGE_ACTIVITY and $_STORAGE_LEDS_ENABLED. */
+#define GATE_ACTIVITY  ((int8_t)(0x4285U - LED_FLAG_FIRST))
+#define GATE_STORAGE   ((int8_t)(0x4287U - LED_FLAG_FIRST))
 
 /* The blink periods: 2 Hz, 4 Hz and 5 Hz. */
 #define PERIOD_2HZ_MS 500U
@@ -53,7 +59,7 @@ LOG_MODULE_DECLARE(app, CONFIG_APP_LOG_LEVEL);
 BUILD_ASSERT(LED_FLAG_LAST - LED_FLAG_FIRST < PNP_STATUS_LED_GATES,
 	     "each LED flag needs a gate of its own");
 BUILD_ASSERT(START_LED_COUNT <= PNP_STATUS_LED_MAX_CATEGORIES,
-	     "the status LED needs CONFIG_PNP_STATUS_LED_MAX_CATEGORIES=8");
+	     "the status LED needs CONFIG_PNP_STATUS_LED_MAX_CATEGORIES=11");
 
 /* clang-format off */
 static const struct pnp_status_led_category categories[START_LED_COUNT] = {
@@ -89,11 +95,30 @@ static const struct pnp_status_led_category categories[START_LED_COUNT] = {
 		.period_ms = PERIOD_2HZ_MS,
 		.gate = GATE_SYSTEM,
 	},
+	/* Red and green for 100 ms each. */
+	[START_LED_STORAGE_TRANSFER] = {
+		.colour = PNP_STATUS_LED_RED,
+		.alt = PNP_STATUS_LED_GREEN,
+		.period_ms = PERIOD_5HZ_MS,
+		.gate = GATE_STORAGE,
+	},
 	[START_LED_INJECTING] = {
 		.colour = PNP_STATUS_LED_GREEN,
 		.alt = PNP_STATUS_LED_OFF,
 		.period_ms = PERIOD_4HZ_MS,
 		.gate = GATE_INJECTING,
+	},
+	[START_LED_STORAGE_ACTIVE] = {
+		.colour = PNP_STATUS_LED_RED,
+		.alt = PNP_STATUS_LED_OFF,
+		.period_ms = 0U,
+		.gate = GATE_ACTIVITY,
+	},
+	[START_LED_STORAGE_INACTIVE] = {
+		.colour = PNP_STATUS_LED_GREEN,
+		.alt = PNP_STATUS_LED_OFF,
+		.period_ms = 0U,
+		.gate = GATE_ACTIVITY,
 	},
 	[START_LED_PROCESSING] = {
 		.colour = PNP_STATUS_LED_GREEN,

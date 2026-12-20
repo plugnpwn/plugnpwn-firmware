@@ -19,6 +19,7 @@ target_sources(app PRIVATE
   ${FLOW_DIR}/led.c
   ${FLOW_DIR}/port.c
   ${FLOW_DIR}/start.c
+  ${FLOW_DIR}/storage.c
   ${BOT_DIR}/bot.c
   src/disk.c
   src/fake_led.c
@@ -38,8 +39,10 @@ target_include_directories(app PRIVATE ${FLOW_DIR} ${BOT_DIR})
 # wait for a pause of the host, presentation and removal of a set, and each
 # write and removal of the payload's file on the card, that the flow or the
 # card worker makes, with the thread that made it, and fails a presentation
-# where a case asks. The host calls the __real_ functions, so a lost --wrap
-# fails the link.
+# where a case asks. It also records the first look after its latest
+# configuration, and when its latest command to the drive went out and the
+# status of a command came last. The host calls the __real_ functions, so a
+# lost --wrap fails the link.
 zephyr_link_libraries(
   -Wl,--wrap=usbd_disable
   -Wl,--wrap=pnp_usb_early_disconnect

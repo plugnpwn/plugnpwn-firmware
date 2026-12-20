@@ -348,6 +348,42 @@ config TEST_START_WRITE_ARM_PERSONA
 config TEST_START_WRITE_ARM_DRIVE
 	bool "Arming from the drive alone with a hide pending"
 
+config TEST_START_STORAGE_COMMAND
+	bool "The storage countdown from the configuration and a command without data"
+
+config TEST_START_STORAGE_READ
+	bool "The transfer blink of the host's reads"
+
+config TEST_START_STORAGE_TIMEOUT
+	bool "A storage time-out that the payload writes"
+
+config TEST_START_STORAGE_ZERO
+	bool "A storage time-out of 0, written with and without a countdown"
+
+config TEST_START_STORAGE_PERSONAS
+	bool "The storage countdown across the personas"
+
+config TEST_START_STORAGE_LATCHED
+	bool "The storage categories under a latched error"
+
+config TEST_START_STORAGE_FLAGS
+	bool "The storage categories under the payload's LED flags"
+
+config TEST_START_STORAGE_SUSPEND
+	bool "The storage countdown while the bus is suspended"
+
+config TEST_START_STORAGE_OWN_CALLS
+	bool "The storage countdown through the flow's own card calls"
+
+config TEST_START_STORAGE_LEAVE
+	bool "The storage countdown at a leave after the host's reads"
+
+config TEST_START_STORAGE_LEAVE_READING
+	bool "The storage categories at a leave under a host that reads"
+
+config TEST_START_STORAGE_ARMED
+	bool "The storage categories of an armed device"
+
 endchoice
 
 rsource "../../../app/Kconfig.start"

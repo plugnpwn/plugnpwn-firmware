@@ -12,7 +12,9 @@
  * than taken. Without the keyboard a report is dropped at once. An
  * attack mode statement presents its persona. The LED commands and
  * flags go to the status LED, and the current persona answers
- * the reserved variables that describe it.
+ * the reserved variables that describe it. The storage state answers the
+ * storage time-out with the time left and the storage activity, and takes a
+ * write of the time-out.
  *
  * A save and a restore of the attack mode go to the slot that keeps one.
  *
@@ -52,6 +54,10 @@ LOG_MODULE_DECLARE(app, CONFIG_APP_LOG_LEVEL);
 /* The host's lock keys, their saved values and $_RECEIVED_HOST_LOCK_LED_REPLY. */
 #define RESERVED_LOCK_FIRST 0x4290U
 #define RESERVED_LOCK_LAST  0x4296U
+
+/* $_STORAGE_ACTIVITY_TIMEOUT and $_STORAGE_ACTIVE. */
+#define RESERVED_STORAGE_TIMEOUT 0x4298U
+#define RESERVED_STORAGE_ACTIVE  0x42A4U
 
 BUILD_ASSERT(PNP_VM_REPORT_SIZE == PNP_USB_KEYBOARD_REPORT_SIZE,
 	     "the machine's reports must be the keyboard's");
@@ -215,6 +221,13 @@ static bool port_reserved_get(void *ctx, uint16_t id, uint16_t *value)
 	case RESERVED_CURRENT_PID:
 		*value = BSWAP_16(pid);
 		return true;
+	case RESERVED_STORAGE_TIMEOUT:
+		/* The time left, which the countdown moves between two reads. */
+		*value = start_storage_left();
+		return true;
+	case RESERVED_STORAGE_ACTIVE:
+		*value = start_storage_active() ? 1U : 0U;
+		return true;
 	default:
 		break;
 	}
@@ -240,6 +253,11 @@ static void port_reserved_set(void *ctx, uint16_t id, uint16_t value)
 	}
 
 	start_led_flag(id, value);
+
+	if (id == RESERVED_STORAGE_TIMEOUT) {
+		/* Also a write of the value that the variable holds. */
+		start_storage_timeout(value);
+	}
 }
 
 /* Returns once the persona has changed, if it does: the step does nothing after the call. */

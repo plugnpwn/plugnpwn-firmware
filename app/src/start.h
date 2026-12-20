@@ -19,7 +19,12 @@
  * elsewhere such a start is a power-on like any other, and the payload runs.
  * The flow reports its state and the error that it latched. The status LED
  * shows each stage, and a terminal indication when the payload could not run
- * or ended early, or when no card could be lent to the host.
+ * or ended early, or when no card could be lent to the host. While a host has
+ * a set with the drive configured, the LED also shows the host's activity on
+ * the drive: red until the storage time-out has passed since the latest of
+ * the configuration, the host's last command and the payload's last write of
+ * the time-out, then green, and a red and green blink for 200 ms from each
+ * read or write of the host.
  */
 
 #ifndef PLUGNPWN_APP_START_H_

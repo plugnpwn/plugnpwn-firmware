@@ -53,11 +53,13 @@
  * finds gone, and starts the one-second hold-off at the first configuration
  * after the chip's start, and at no later one. It keeps the LED's enumeration
  * category open while a set is presented and not configured, and through the
- * hold-off; once the device is armed, without the hold-off, and the idle
- * category while the drive is configured. It takes up the end of the worker's
- * lend, has the card writer write what is pending when it found the set
- * configured, and makes an owed lend, in every state. It notes whether it made
- * a card call: what it found is then older than that call.
+ * hold-off; once the device is armed, without the hold-off. It tells the
+ * storage state whether a set with the drive is configured, before its card
+ * calls, and a set that leaves the bus ends the storage countdown. It takes
+ * up the end of the worker's lend, has the card writer write what is pending
+ * when it found the set configured, and makes an owed lend, in every state. It
+ * notes whether it made a card call: what it found is then older than that
+ * call.
  *
  * Each presentation of the payload is followed by the wait for the host,
  * which ends when the set is configured and the hold-off has passed. The wait
@@ -195,9 +197,8 @@ static struct {
 	/* The first configuration was seen, and its hold-off ends then. */
 	bool held;
 	int64_t hold_until;
-	/* The LED's enumeration category is open, and in arming the idle one. */
+	/* The LED's enumeration category is open. */
 	bool enumeration;
-	bool idle;
 } look;
 
 /* The functions of the device library that a mode presents. */
@@ -378,7 +379,8 @@ static void drive_withdraw(void)
  * a pause of the host when one comes within the limit, and without it
  * otherwise: the device library refuses to remove the drive while it is lent.
  * The card writer then writes what is pending, while the host may still have
- * the device configured. Then the detach time starts.
+ * the device configured, and the storage countdown ends with the set. Then the
+ * detach time starts.
  */
 static void leave_set(void)
 {
@@ -409,6 +411,7 @@ static void leave_set(void)
 	}
 
 	(void)start_write_flush();
+	start_storage_configured(false);
 
 	err = pnp_usb_device_remove();
 	note_detach();
@@ -555,12 +558,11 @@ static bool identity_presented(const struct start_identity *id)
 }
 
 /* The LED in arming: no hold-off, and no category while no set is presented. */
-static void armed_look(bool ready, bool *enumeration, bool *idle)
+static void armed_look(bool ready, bool *enumeration)
 {
 	const bool presented = pnp_usb_device_functions() != 0U;
 
 	*enumeration = presented && !ready;
-	*idle = presented && ready;
 }
 
 void start_usb_look(void)
@@ -570,7 +572,6 @@ void start_usb_look(void)
 	int64_t join_ms = now;
 	bool came_and_went = false;
 	bool enumeration;
-	bool idle = false;
 	bool ready;
 
 	/* A lend of the worker that has ended, at the bit that its end posts. */
@@ -616,6 +617,13 @@ void start_usb_look(void)
 	look.card_call = false;
 
 	/*
+	 * The storage countdown starts and ends with this reading: before the
+	 * card calls below, which send the host no command and so are no
+	 * activity of the host.
+	 */
+	start_storage_configured(ready && ((pnp_usb_device_functions() & PNP_USB_FN_DRIVE) != 0U));
+
+	/*
 	 * What the card writer has pending, once this look found the set
 	 * configured: a look that found it not configured makes no card call, so
 	 * no time-out is counted from a reading that a card call has aged.
@@ -638,7 +646,7 @@ void start_usb_look(void)
 	}
 
 	if (armed) {
-		armed_look(ready, &enumeration, &idle);
+		armed_look(ready, &enumeration);
 	} else {
 		enumeration = (identity == IDENTITY_SET) && (!ready || (now < look.hold_until));
 	}
@@ -646,15 +654,6 @@ void start_usb_look(void)
 	if (enumeration != look.enumeration) {
 		look.enumeration = enumeration;
 		start_led_waiting(enumeration);
-	}
-
-	if (idle != look.idle) {
-		look.idle = idle;
-		if (idle) {
-			start_led_open(START_LED_IDLE);
-		} else {
-			start_led_close(START_LED_IDLE);
-		}
 	}
 }
 

@@ -33,6 +33,7 @@
 
 #include "bot.h"
 #include "host.h"
+#include "start_priv.h"
 
 /* Every wait polls once per millisecond and sleeps in between. */
 #define WAIT_MS(cond, ms) WAIT_FOR((cond), (ms) * USEC_PER_MSEC, k_msleep(1))
@@ -76,6 +77,12 @@
 
 /* The flow's looks that the record keeps, the latest ones: more than any window of a case. */
 #define LOOK_MAX 256U
+
+/* A command block wrapper of the drive's transport, and the status wrapper that ends it. */
+#define DRIVE_CBW_LEN       31U
+#define DRIVE_CBW_SIGNATURE 0x43425355U
+#define DRIVE_CSW_LEN       13U
+#define DRIVE_CSW_SIGNATURE 0x53425355U
 
 /* The calls of each kind that the record keeps: more than any case makes. */
 #define CALL_MAX 8U
@@ -148,6 +155,10 @@ static int64_t first_config_ms = -1;
 /* The host sent its latest SET_CONFIGURATION at this uptime. */
 static int64_t config_ms = -1;
 
+/* The latest command block that the host sent to the drive, and the status that ended it. */
+static int64_t drive_sent_ms = -1;
+static int64_t drive_done_ms = -1;
+
 /* The flow's listener of the device stack's messages, and what the test withholds from it. */
 static void (*flow_listener)(const struct usbd_msg *msg);
 static atomic_t withhold = ATOMIC_INIT(WITHHOLD_NONE);
@@ -173,6 +184,9 @@ static uint32_t looks[LOOK_MAX];
 static size_t look_count;
 static struct host_call calls[HOST_CALL_KINDS][CALL_MAX];
 static size_t call_counts[HOST_CALL_KINDS];
+/* The host sent its latest SET_CONFIGURATION at this uptime, and the flow looked first after it. */
+static int64_t configuring_ms = -1;
+static int64_t configured_look_ms = -1;
 
 /* The error with which the wrap fails the flow's next presentation, or 0. */
 static atomic_t present_failure;
@@ -568,6 +582,7 @@ static bool config_has_class(const uint8_t class)
 
 void host_configure(void)
 {
+	k_spinlock_key_t key;
 	uint8_t setup[8];
 	int64_t sent;
 	size_t len;
@@ -593,7 +608,11 @@ void host_configure(void)
 	}
 
 	setup_make(setup, REQTYPE_DEVICE_OUT, USB_SREQ_SET_CONFIGURATION, 1U, 0U, 0U);
+	key = k_spin_lock(&record_lock);
 	sent = k_uptime_get();
+	configuring_ms = sent;
+	configured_look_ms = -1;
+	k_spin_unlock(&record_lock, key);
 	zassert_ok(host_control(setup, NULL, 0U, NULL), "Set Configuration failed");
 	config_ms = sent;
 
@@ -622,6 +641,16 @@ int64_t host_first_config_ms(void)
 int64_t host_config_ms(void)
 {
 	return config_ms;
+}
+
+int64_t host_configured_look_ms(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&record_lock);
+	const int64_t at = configured_look_ms;
+
+	k_spin_unlock(&record_lock, key);
+
+	return at;
 }
 
 size_t host_interface_classes(uint8_t *classes, size_t max)
@@ -748,6 +777,10 @@ static int pipe_out(const uint8_t ep, const uint8_t *const data, const size_t le
 {
 	int err;
 
+	if ((len == DRIVE_CBW_LEN) && (sys_get_le32(data) == DRIVE_CBW_SIGNATURE)) {
+		drive_sent_ms = k_uptime_get();
+	}
+
 	host_alloc(ep, len);
 	net_buf_add_mem(req.buf, data, len);
 	err = pipe_run();
@@ -770,6 +803,9 @@ static int pipe_in(const uint8_t ep, uint8_t *const data, const size_t size, siz
 	}
 
 	host_free();
+	if ((*len == DRIVE_CSW_LEN) && (sys_get_le32(data) == DRIVE_CSW_SIGNATURE)) {
+		drive_done_ms = k_uptime_get();
+	}
 
 	return err;
 }
@@ -824,6 +860,16 @@ void host_drive_lun(struct bot_lun *lun)
 	};
 }
 
+int64_t host_drive_sent_ms(void)
+{
+	return drive_sent_ms;
+}
+
+int64_t host_drive_done_ms(void)
+{
+	return drive_done_ms;
+}
+
 uint32_t host_drive_read_on(struct bot_lun *lun)
 {
 	static uint8_t block[READ_BLOCK_SIZE];
@@ -867,6 +913,7 @@ static void call_begin(struct host_call *call, enum host_caller caller)
 	call->called_ms = k_uptime_get();
 	call->functions = pnp_usb_device_functions();
 	call->lent = pnp_drive_is_lent();
+	call->active = start_storage_active();
 	call->caller = caller;
 }
 
@@ -942,11 +989,17 @@ bool __real_pnp_usb_keyboard_suspended(void);
 bool __wrap_pnp_usb_keyboard_suspended(void)
 {
 	k_spinlock_key_t key;
+	int64_t now;
 
 	if (flow_calls()) {
 		key = k_spin_lock(&record_lock);
-		looks[look_count % LOOK_MAX] = (uint32_t)k_uptime_get();
+		now = k_uptime_get();
+		looks[look_count % LOOK_MAX] = (uint32_t)now;
 		look_count++;
+		if ((configuring_ms >= 0) && (configured_look_ms < 0)) {
+			configured_look_ms = now;
+		}
+
 		k_spin_unlock(&record_lock, key);
 	}
 

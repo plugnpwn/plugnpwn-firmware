@@ -12,7 +12,9 @@
  * has the device configured, the bus is not suspended and the firmware owns
  * the card. keyboard.c presents the personas, lends the card to the host,
  * looks at the set presented and waits for the host. port.c carries out the
- * payload's effects, and led.c keeps the status LED's categories.
+ * payload's effects, and led.c keeps the status LED's categories. storage.c
+ * counts down the host's activity on the drive while a set with the drive is
+ * configured, for the payload and the LED.
  */
 
 #ifndef PLUGNPWN_APP_START_PRIV_H_
@@ -49,14 +51,17 @@ enum start_led_cat {
 	 * in arming, without the hold-off.
 	 */
 	START_LED_ENUMERATION,
+	/* In the host's storage countdown, from each read or write for its tail. */
+	START_LED_STORAGE_TRANSFER,
 	/* While reports go out, and one blink period after the last. */
 	START_LED_INJECTING,
+	/* In the host's storage countdown, while time is left. */
+	START_LED_STORAGE_ACTIVE,
+	/* In the host's storage countdown, once it has run out. */
+	START_LED_STORAGE_INACTIVE,
 	/* While the runner steps, until the end or the payload's first LED command. */
 	START_LED_PROCESSING,
-	/*
-	 * After the payload's end without a fault, without an LED command; in
-	 * arming, while the host has the drive configured.
-	 */
+	/* After the payload's end without a fault, without an LED command. */
 	START_LED_IDLE,
 	START_LED_COUNT,
 };
@@ -144,6 +149,14 @@ bool start_keyboard_can_send(int64_t *deadline_ms);
 
 extern const struct pnp_vm_port start_port;
 void start_release_keys(void);
+
+/* storage.c */
+
+void start_storage_command(bool read_write);
+void start_storage_configured(bool configured);
+void start_storage_timeout(uint16_t ms);
+uint16_t start_storage_left(void);
+bool start_storage_active(void);
 
 /* start.c */
 

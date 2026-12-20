@@ -10,7 +10,8 @@
  * card write, which a restart during the write leaves. A payload that loads is
  * run step by step on the caller's thread, after its first persona is
  * presented: the default keyboard, or the set that the payload's leading
- * attack mode statement asks for.
+ * attack mode statement asks for. From the start on, every command that the
+ * host sends to the drive reaches the storage state.
  *
  * The flow reports its state and latches the first error. Any other start
  * cause, a power-on after a restart during a card write, an error of the
@@ -453,6 +454,8 @@ static void flow(pnp_start_led_output_t led_output)
 	/* Every message of the stack and every change of the keyboard wakes the runner. */
 	pnp_usb_device_set_listener(usb_message);
 	pnp_usb_keyboard_wake_listener(keyboard_wake, NULL);
+	/* Every command of the host to the drive reaches the storage state. */
+	pnp_usb_device_storage_listener(start_storage_command);
 
 	/* On the bus before anything else; on an error the stack connects later. */
 	err = pnp_usb_early_connect(udc);

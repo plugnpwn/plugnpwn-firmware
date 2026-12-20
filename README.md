@@ -56,6 +56,15 @@ drive leaves the bus: if the payload ends before that, the statement is lost whe
 goes. A write that fails is not made again. An armed device with a write pending lends the
 card only after the write.
 
+While a host has a set with the drive configured, the application counts down the host's
+activity on the drive: from the storage time-out, 1000 ms unless the payload sets another,
+at the configuration and again at each command of the host. The status LED shows red while
+time is left and green once it has run out, and blinks red and green from each read or
+write until 200 ms after it, below the indications of a higher rank and unless the payload
+hides these with its storage flags; an armed device shows them as well. A payload reads the
+time left and whether the countdown runs with time left, and can write the time-out, which
+also sets the time left.
+
 So far the repository has the board definition of the device, `plugnpwn/rp2350a/m33_0`
 (see [its page](boards/plugnpwn/plugnpwn/README.md)). The application builds for it; it has
 not run on the device.

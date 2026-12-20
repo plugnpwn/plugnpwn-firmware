@@ -19,9 +19,12 @@
  * In an image with the drive, the test's RAM disk carries the drive's name,
  * and the host talks to the drive through the Bulk-Only Transport of bot.c
  * over its bulk pipes. The last cases read what the library counts of the
- * host's command blocks and tells its listener. The image without the drive
- * checks the refusal of a set with it, and the image with a second logical
- * unit a presentation that fails.
+ * host's command blocks and tells its listener, and what it tells its data
+ * listener of each piece of data that a READ (10) or WRITE (10) moves. Those
+ * log the calls of both listeners and of the disk in their order, on a disk
+ * that a case may make larger than one buffer of the class, or failing. The
+ * image without the drive checks the refusal of a set with it, and the image
+ * with a second logical unit a presentation that fails.
  */
 
 #include <errno.h>
@@ -1864,6 +1867,526 @@ ZTEST(usb_device, test_15_storage_listener)
 	device_down();
 }
 
+/*
+ * The class moves the data of a READ (10) or WRITE (10) in pieces of at most
+ * its one buffer, which the whole disk fills exactly (see DISK_BLOCKS): a
+ * piece is RAM_DISK_SIZE bytes, and the large disk takes three.
+ */
+#define DATA_PIECE   RAM_DISK_SIZE
+#define DATA_PIECES  (RAM_DISK_LARGE_SIZE / DATA_PIECE)
+#define LARGE_BLOCKS ((uint16_t)RAM_DISK_LARGE_SECTOR_COUNT)
+BUILD_ASSERT(DATA_PIECES == 3U, "the calls that the cases expect are those of three pieces");
+BUILD_ASSERT(!IS_ENABLED(CONFIG_USBD_MSC_DOUBLE_BUFFERING),
+	     "the paced read expects the class to read into one buffer");
+
+/*
+ * The paced read's pause before each piece: long enough for the class's
+ * thread to make every call that it would make, and longer than a tick, so
+ * that an uptime taken in a call would differ from its command block's.
+ */
+#define DATA_PAUSE_MS 20
+BUILD_ASSERT(DATA_PAUSE_MS > (MSEC_PER_SEC / CONFIG_SYS_CLOCK_TICKS_PER_SEC),
+	     "the pause is not longer than a tick");
+
+/*
+ * The calls that a data case watches, in their order, a letter each: 'C' for
+ * the first listener's call of a command block, 'A' or 'B' for a data
+ * listener's call, and the disk's RAM_DISK_OP_READ, RAM_DISK_OP_WRITE and
+ * RAM_DISK_OP_SYNC. The calls past DATA_LOG_MAX are counted but not kept.
+ */
+#define DATA_LOG_MAX 32U
+static char data_log[DATA_LOG_MAX + 1U];
+static atomic_t data_log_len;
+
+/*
+ * What the two data listeners heard: the calls of each, the command count that
+ * the latest call read, and whether a call ran outside the class's thread.
+ */
+static atomic_t data_calls[2];
+static atomic_t data_seen_commands;
+static atomic_t data_elsewhere;
+
+/* From the class's thread, and from the test's for the device's own calls of the disk. */
+static void data_log_add(const char letter)
+{
+	const atomic_val_t at = atomic_inc(&data_log_len);
+
+	if (at < (atomic_val_t)DATA_LOG_MAX) {
+		data_log[at] = letter;
+	}
+}
+
+static void data_log_clear(void)
+{
+	(void)atomic_clear(&data_log_len);
+	memset(data_log, 0, sizeof(data_log));
+}
+
+/* Compares the calls since the last check with @p expected, then clears the log. */
+static void data_log_check(const char *const expected, const char *const step)
+{
+	zassert_true(atomic_get(&data_log_len) <= (atomic_val_t)DATA_LOG_MAX, "%s: %ld calls", step,
+		     (long)atomic_get(&data_log_len));
+	zassert_str_equal(data_log, expected, "%s: the calls were \"%s\"", step, data_log);
+	data_log_clear();
+}
+
+/* Runs in the class's thread: it only records. */
+static void data_record(const size_t listener, const char letter)
+{
+	struct pnp_usb_device_storage_stats stats;
+
+	if (k_current_get() != usbd_msc) {
+		(void)atomic_set(&data_elsewhere, 1);
+	}
+
+	pnp_usb_device_storage_stats(&stats);
+	(void)atomic_set(&data_seen_commands, (atomic_val_t)stats.commands);
+	(void)atomic_inc(&data_calls[listener]);
+	data_log_add(letter);
+}
+
+static void data_listener_a(void)
+{
+	data_record(0U, 'A');
+}
+
+static void data_listener_b(void)
+{
+	data_record(1U, 'B');
+}
+
+/* The first listener of the data cases, which logs each command block. */
+static void data_command_block(bool read_write)
+{
+	ARG_UNUSED(read_write);
+
+	data_log_add('C');
+}
+
+/* The disk's observer, which logs each of its reads, writes and syncs. */
+static void data_disk_call(char op)
+{
+	data_log_add(op);
+}
+
+/*
+ * Starts a data case on a clean record: the first listener logs the command
+ * blocks, @p listener hears the data, and the disk's observer logs its calls.
+ */
+static void data_watch(void (*const listener)(void))
+{
+	for (size_t i = 0U; i < ARRAY_SIZE(data_calls); i++) {
+		(void)atomic_clear(&data_calls[i]);
+	}
+
+	(void)atomic_clear(&data_seen_commands);
+	(void)atomic_clear(&data_elsewhere);
+	data_log_clear();
+	pnp_usb_device_storage_listener(data_command_block);
+	pnp_usb_device_storage_data_listener(listener);
+	ram_disk_set_observer(data_disk_call);
+}
+
+/* What each data listener heard in all, every call in the class's thread. */
+static void data_heard(const atomic_val_t a_calls, const atomic_val_t b_calls,
+		       const char *const step)
+{
+	zassert_equal(atomic_get(&data_calls[0]), a_calls, "%s: data listener a called %ld times",
+		      step, (long)atomic_get(&data_calls[0]));
+	zassert_equal(atomic_get(&data_calls[1]), b_calls, "%s: data listener b called %ld times",
+		      step, (long)atomic_get(&data_calls[1]));
+	zassert_equal(atomic_get(&data_elsewhere), 0,
+		      "%s: a data listener ran outside the class's thread", step);
+}
+
+/* READ (10) of the block at @p lba into drive_data: the command passes with the block's bytes. */
+static void data_read_block(struct bot_lun *const lun, const uint32_t lba)
+{
+	const uint32_t len = RAM_DISK_SECTOR_SIZE;
+	struct bot_result res;
+	uint8_t cb[BOT_CB_MAX];
+	const size_t cb_len = bot_cb_read(cb, lba, 1U);
+
+	zassert_ok(bot_command(lun, cb, cb_len, BOT_DIR_IN, drive_data, len, &res),
+		   "READ (10) of one block: no valid status");
+	zassert_equal(res.status, BOT_STATUS_PASSED, "READ (10) of one block: status %u",
+		      res.status);
+	zassert_equal(res.moved, len, "READ (10) of one block: %zu bytes", res.moved);
+	zassert_equal(res.residue, 0U, "READ (10) of one block: residue %u",
+		      (unsigned int)res.residue);
+	zassert_mem_equal(drive_data, &ram_disk_data()[lba * RAM_DISK_SECTOR_SIZE], len);
+}
+
+/* The host takes piece @p piece of a READ (10) of the large disk, and compares it with the disk. */
+static void data_take_piece(struct bot_lun *const lun, const size_t piece)
+{
+	size_t moved;
+
+	zassert_ok(bot_data_in(lun, drive_data, DATA_PIECE, &moved), "piece %zu not taken", piece);
+	zassert_equal(moved, DATA_PIECE, "piece %zu: %zu bytes", piece, moved);
+	zassert_mem_equal(drive_data, &ram_disk_data()[piece * DATA_PIECE], DATA_PIECE,
+			  "piece %zu differs from the disk", piece);
+}
+
+/* The status of a command of the large disk: it passed, and moved every byte. */
+static void data_check_passed(struct bot_lun *const lun, const char *const step)
+{
+	struct bot_result res;
+
+	zassert_ok(bot_receive_csw(lun, &res), "%s: no valid status", step);
+	zassert_equal(res.status, BOT_STATUS_PASSED, "%s: status %u", step, res.status);
+	zassert_equal(res.residue, 0U, "%s: residue %u", step, (unsigned int)res.residue);
+}
+
+/* READ (10) of the whole large disk, which the host takes a piece at a time. */
+static void data_read_large(struct bot_lun *const lun)
+{
+	uint8_t cb[BOT_CB_MAX];
+	const size_t cb_len = bot_cb_read(cb, 0U, LARGE_BLOCKS);
+
+	zassert_ok(bot_send_cbw(lun, cb, cb_len, BOT_DIR_IN, RAM_DISK_LARGE_SIZE));
+
+	for (size_t piece = 0U; piece < DATA_PIECES; piece++) {
+		data_take_piece(lun, piece);
+	}
+
+	data_check_passed(lun, "READ (10) of the large disk");
+}
+
+/* What the writes give piece @p piece: other bytes than the fill's and the other pieces'. */
+static void data_fill_piece(const size_t piece)
+{
+	for (size_t i = 0U; i < DATA_PIECE; i++) {
+		drive_data[i] = (uint8_t)((i * 3U) + (piece * 0x55U) + 0x0FU);
+	}
+}
+
+/* WRITE (10) of the block at @p lba: the command passes, and the block lands on the disk. */
+static void data_write_block(struct bot_lun *const lun, const uint32_t lba)
+{
+	const uint32_t len = RAM_DISK_SECTOR_SIZE;
+	struct bot_result res;
+	uint8_t cb[BOT_CB_MAX];
+	const size_t cb_len = bot_cb_write(cb, lba, 1U);
+
+	data_fill_piece(0U);
+	zassert_ok(bot_command(lun, cb, cb_len, BOT_DIR_OUT, drive_data, len, &res),
+		   "WRITE (10) of one block: no valid status");
+	zassert_equal(res.status, BOT_STATUS_PASSED, "WRITE (10) of one block: status %u",
+		      res.status);
+	zassert_equal(res.moved, len, "WRITE (10) of one block: %zu bytes", res.moved);
+	zassert_equal(res.residue, 0U, "WRITE (10) of one block: residue %u",
+		      (unsigned int)res.residue);
+	zassert_mem_equal(&ram_disk_data()[lba * RAM_DISK_SECTOR_SIZE], drive_data, len);
+}
+
+/* WRITE (10) over the whole large disk, which the host sends a piece at a time. */
+static void data_write_large(struct bot_lun *const lun)
+{
+	uint8_t cb[BOT_CB_MAX];
+	const size_t cb_len = bot_cb_write(cb, 0U, LARGE_BLOCKS);
+	size_t moved;
+
+	zassert_ok(bot_send_cbw(lun, cb, cb_len, BOT_DIR_OUT, RAM_DISK_LARGE_SIZE));
+
+	for (size_t piece = 0U; piece < DATA_PIECES; piece++) {
+		data_fill_piece(piece);
+		zassert_ok(bot_data_out(lun, drive_data, DATA_PIECE, &moved), "piece %zu not sent",
+			   piece);
+		zassert_equal(moved, DATA_PIECE, "piece %zu: %zu bytes", piece, moved);
+	}
+
+	data_check_passed(lun, "WRITE (10) of the large disk");
+
+	for (size_t piece = 0U; piece < DATA_PIECES; piece++) {
+		data_fill_piece(piece);
+		zassert_mem_equal(&ram_disk_data()[piece * DATA_PIECE], drive_data, DATA_PIECE,
+				  "piece %zu did not land on the disk", piece);
+	}
+}
+
+ZTEST(usb_device, test_16_data_read)
+{
+	struct pnp_usb_device_storage_stats last;
+	struct bot_result res;
+	uint8_t cb[BOT_CB_MAX];
+	struct bot_lun *lun;
+	size_t cb_len;
+	int64_t start;
+
+	Z_TEST_SKIP_IFDEF(CONFIG_TEST_USB_DEVICE_SECOND_LUN);
+
+	ram_disk_fill(0x21U);
+	ram_disk_set_large(true);
+	lun = storage_drive_up();
+	data_watch(data_listener_a);
+
+	/*
+	 * One block is one piece: one call, after the command block's and after
+	 * the class has read the piece from the disk. The listener reads the
+	 * counts with the command block in them, and the piece counts nothing.
+	 */
+	pnp_usb_device_storage_stats(&last);
+	start = k_uptime_get();
+	data_read_block(lun, 1U);
+	data_heard(1, 0, "READ (10) of one block");
+	data_log_check("CrA", "READ (10) of one block");
+	storage_check(&last, 1U, 1U, start, "READ (10) of one block");
+	zassert_equal((uint32_t)atomic_get(&data_seen_commands), last.commands,
+		      "the data listener read the counts without the command block");
+
+	/* The whole large disk is three pieces: a call after each is read. */
+	TC_PRINT("READ (10) of %u bytes in pieces of %u bytes: %u pieces\n", RAM_DISK_LARGE_SIZE,
+		 DATA_PIECE, DATA_PIECES);
+	start = k_uptime_get();
+	data_read_large(lun);
+	data_heard((atomic_val_t)(1U + DATA_PIECES), 0, "READ (10) of three pieces");
+	data_log_check("CrArArA", "READ (10) of three pieces");
+	storage_check(&last, 1U, 1U, start, "READ (10) of three pieces");
+
+	/*
+	 * A piece that the disk fails to read reaches the host as no data. The
+	 * class's function returns nothing for it, and the call comes all the same.
+	 */
+	ram_disk_set_failing(true);
+	cb_len = bot_cb_read(cb, 0U, DISK_BLOCKS);
+	zassert_ok(bot_command(lun, cb, cb_len, BOT_DIR_IN, drive_data, sizeof(drive_data), &res),
+		   "READ (10) that the disk fails: no valid status");
+	zassert_equal(res.moved, 0U, "READ (10) that the disk fails: %zu bytes", res.moved);
+	zassert_equal(res.residue, sizeof(drive_data), "READ (10) that the disk fails: residue %u",
+		      (unsigned int)res.residue);
+	data_heard((atomic_val_t)(2U + DATA_PIECES), 0, "READ (10) that the disk fails");
+	data_log_check("CrA", "READ (10) that the disk fails");
+	ram_disk_set_failing(false);
+
+	pnp_usb_device_storage_data_listener(NULL);
+	device_down();
+}
+
+ZTEST(usb_device, test_17_data_read_paced)
+{
+	struct pnp_usb_device_storage_stats last;
+	uint8_t cb[BOT_CB_MAX];
+	struct bot_lun *lun;
+	atomic_val_t calls;
+	size_t cb_len;
+	int64_t start;
+
+	Z_TEST_SKIP_IFDEF(CONFIG_TEST_USB_DEVICE_SECOND_LUN);
+
+	ram_disk_fill(0x32U);
+	ram_disk_set_large(true);
+	lun = storage_drive_up();
+	data_watch(data_listener_a);
+
+	pnp_usb_device_storage_stats(&last);
+	start = k_uptime_get();
+	cb_len = bot_cb_read(cb, 0U, LARGE_BLOCKS);
+	zassert_ok(bot_send_cbw(lun, cb, cb_len, BOT_DIR_IN, RAM_DISK_LARGE_SIZE));
+
+	/*
+	 * The class reads a piece into its one buffer as soon as the buffer is
+	 * free: the first right after the command block, each next one once the
+	 * host has taken the one before. So it is a piece ahead of the host until
+	 * the last, and a call comes for each piece read. The host pauses before
+	 * each piece, so that the class makes every call that it would make by
+	 * then. The pieces count nothing and leave the uptime of the command
+	 * block as it was.
+	 */
+	for (size_t taken = 0U; taken <= DATA_PIECES; taken++) {
+		const atomic_val_t expected = (atomic_val_t)MIN(taken + 1U, DATA_PIECES);
+
+		(void)WAIT_MS(atomic_get(&data_calls[0]) >= expected, 1000);
+		k_msleep(DATA_PAUSE_MS);
+		calls = atomic_get(&data_calls[0]);
+		TC_PRINT("paced READ (10): %zu of %u pieces taken, %ld data calls\n", taken,
+			 DATA_PIECES, (long)calls);
+		zassert_equal(calls, expected, "%zu pieces taken: %ld data calls", taken,
+			      (long)calls);
+
+		if (taken == 0U) {
+			storage_check(&last, 1U, 1U, start, "paced READ (10), its command block");
+		} else {
+			storage_check(&last, 0U, 0U, start, "paced READ (10), a piece");
+		}
+
+		if (taken < DATA_PIECES) {
+			data_take_piece(lun, taken);
+		}
+	}
+
+	data_check_passed(lun, "paced READ (10)");
+	data_log_check("CrArArA", "paced READ (10)");
+	storage_check(&last, 0U, 0U, start, "paced READ (10), its status");
+
+	pnp_usb_device_storage_data_listener(NULL);
+	device_down();
+}
+
+ZTEST(usb_device, test_18_data_write)
+{
+	struct pnp_usb_device_storage_stats last;
+	struct bot_result res;
+	uint8_t cb[BOT_CB_MAX];
+	struct bot_lun *lun;
+	size_t cb_len;
+	int64_t start;
+
+	Z_TEST_SKIP_IFDEF(CONFIG_TEST_USB_DEVICE_SECOND_LUN);
+
+	ram_disk_fill(0x43U);
+	ram_disk_set_large(true);
+	lun = storage_drive_up();
+	data_watch(data_listener_a);
+
+	/*
+	 * One block is one piece: one call, after the class has written the
+	 * piece and, as it is the last, synchronised the disk.
+	 */
+	pnp_usb_device_storage_stats(&last);
+	start = k_uptime_get();
+	data_write_block(lun, 2U);
+	data_heard(1, 0, "WRITE (10) of one block");
+	data_log_check("CwsA", "WRITE (10) of one block");
+	storage_check(&last, 1U, 1U, start, "WRITE (10) of one block");
+
+	/* The whole large disk is three pieces: a call after each, the last after the sync. */
+	TC_PRINT("WRITE (10) of %u bytes in pieces of %u bytes: %u pieces\n", RAM_DISK_LARGE_SIZE,
+		 DATA_PIECE, DATA_PIECES);
+	start = k_uptime_get();
+	data_write_large(lun);
+	data_heard((atomic_val_t)(1U + DATA_PIECES), 0, "WRITE (10) of three pieces");
+	data_log_check("CwAwAwsA", "WRITE (10) of three pieces");
+	storage_check(&last, 1U, 1U, start, "WRITE (10) of three pieces");
+
+	/*
+	 * A piece that the disk fails to write fails the command. The class's
+	 * function returns nothing for it, and the call comes all the same, after
+	 * the sync that the class makes regardless.
+	 */
+	ram_disk_set_failing(true);
+	cb_len = bot_cb_write(cb, 0U, DISK_BLOCKS);
+	zassert_ok(bot_command(lun, cb, cb_len, BOT_DIR_OUT, drive_data, sizeof(drive_data), &res),
+		   "WRITE (10) that the disk fails: no valid status");
+	zassert_equal(res.status, BOT_STATUS_FAILED, "WRITE (10) that the disk fails: status %u",
+		      res.status);
+	data_heard((atomic_val_t)(2U + DATA_PIECES), 0, "WRITE (10) that the disk fails");
+	data_log_check("CwsA", "WRITE (10) that the disk fails");
+	ram_disk_set_failing(false);
+
+	pnp_usb_device_storage_data_listener(NULL);
+	device_down();
+}
+
+ZTEST(usb_device, test_19_data_none)
+{
+	uint8_t capacities[BOT_FORMAT_CAPACITIES_LEN];
+	uint8_t capacity[BOT_CAPACITY_LEN];
+	uint8_t sense[BOT_SENSE_LEN];
+	struct bot_result res;
+	uint8_t cb[BOT_CB_MAX];
+	struct bot_lun *lun;
+	uint32_t sectors;
+	size_t cb_len;
+
+	Z_TEST_SKIP_IFDEF(CONFIG_TEST_USB_DEVICE_SECOND_LUN);
+
+	ram_disk_fill(0x54U);
+	lun = storage_drive_up();
+	data_watch(data_listener_a);
+
+	/*
+	 * A command without data, or with data that the class puts together as it
+	 * handles the command block, passes neither data function: no call.
+	 */
+	zassert_equal(drive_test_unit_ready(lun), BOT_STATUS_PASSED, "not ready with a medium");
+	drive_check_inquiry(lun, vendor_sent, product_sent, revision_sent);
+	drive_request_sense(lun, sense);
+	cb_len = bot_cb_read_capacity(cb);
+	zassert_ok(bot_command(lun, cb, cb_len, BOT_DIR_IN, capacity, sizeof(capacity), &res),
+		   "READ CAPACITY (10): no valid status");
+	zassert_equal(res.status, BOT_STATUS_PASSED, "READ CAPACITY (10): status %u", res.status);
+	cb_len = bot_cb_read_format_capacities(cb, sizeof(capacities));
+	zassert_ok(bot_command(lun, cb, cb_len, BOT_DIR_IN, capacities, sizeof(capacities), &res),
+		   "READ FORMAT CAPACITIES: no valid status");
+	zassert_equal(res.status, BOT_STATUS_PASSED, "READ FORMAT CAPACITIES: status %u",
+		      res.status);
+	data_heard(0, 0, "commands without a data function");
+	data_log_check("CCCCC", "commands without a data function");
+
+	/*
+	 * Neither does a READ (10) that the class refuses, beyond the disk's end
+	 * or without a medium, nor a WRITE (10) refused without a medium.
+	 */
+	cb_len = bot_cb_read(cb, RAM_DISK_SECTOR_COUNT, 1U);
+	zassert_ok(bot_command(lun, cb, cb_len, BOT_DIR_IN, drive_data, RAM_DISK_SECTOR_SIZE, &res),
+		   "READ (10) beyond the end: no valid status");
+	zassert_equal(res.status, BOT_STATUS_FAILED, "READ (10) beyond the end: status %u",
+		      res.status);
+	zassert_equal(res.moved, 0U, "READ (10) beyond the end: %zu bytes", res.moved);
+	ram_disk_set_status(DISK_STATUS_NOMEDIA);
+	drive_check_no_medium(lun, BOT_DIR_IN);
+	drive_check_no_medium(lun, BOT_DIR_OUT);
+	ram_disk_set_status(DISK_STATUS_OK);
+	data_heard(0, 0, "refused READ (10) and WRITE (10)");
+	data_log_check("CCC", "refused READ (10) and WRITE (10)");
+
+	/*
+	 * The device's own calls of the disk do not pass through the class: no
+	 * call. The sector goes through drive_data, as the test's stack is small.
+	 */
+	zassert_equal(disk_access_status(CONFIG_PNP_USB_DEVICE_DISK), DISK_STATUS_OK);
+	zassert_ok(disk_access_ioctl(CONFIG_PNP_USB_DEVICE_DISK, DISK_IOCTL_GET_SECTOR_COUNT,
+				     &sectors));
+	zassert_ok(disk_access_read(CONFIG_PNP_USB_DEVICE_DISK, drive_data, 0U, 1U));
+	zassert_ok(disk_access_write(CONFIG_PNP_USB_DEVICE_DISK, drive_data, 0U, 1U));
+	zassert_ok(disk_access_ioctl(CONFIG_PNP_USB_DEVICE_DISK, DISK_IOCTL_CTRL_SYNC, NULL));
+	data_heard(0, 0, "the device's calls");
+	data_log_check("rws", "the device's calls");
+
+	pnp_usb_device_storage_data_listener(NULL);
+	device_down();
+}
+
+ZTEST(usb_device, test_20_data_listener)
+{
+	struct bot_lun *lun;
+
+	Z_TEST_SKIP_IFDEF(CONFIG_TEST_USB_DEVICE_SECOND_LUN);
+
+	ram_disk_fill(0x65U);
+	lun = storage_drive_up();
+	data_watch(data_listener_a);
+
+	drive_read(lun);
+	data_heard(1, 0, "the first data listener");
+	data_log_check("CrA", "the first data listener");
+
+	/* A second listener replaces the first. */
+	pnp_usb_device_storage_data_listener(data_listener_b);
+	drive_read(lun);
+	data_heard(1, 1, "after the replacement");
+	data_log_check("CrB", "after the replacement");
+
+	/* Removed, no listener hears the data, which still moves. */
+	pnp_usb_device_storage_data_listener(NULL);
+	memset(drive_data, 0, sizeof(drive_data));
+	drive_read(lun);
+	zassert_mem_equal(drive_data, ram_disk_data(), sizeof(drive_data));
+	data_heard(1, 1, "without a data listener");
+	data_log_check("Cr", "without a data listener");
+
+	/* A listener set again hears the data after it. */
+	pnp_usb_device_storage_data_listener(data_listener_a);
+	drive_read(lun);
+	data_heard(2, 1, "the first data listener again");
+	data_log_check("CrA", "the first data listener again");
+
+	pnp_usb_device_storage_data_listener(NULL);
+	device_down();
+}
+
 #endif /* CONFIG_PNP_USB_DEVICE_DRIVE */
 
 /* The host controller is on before any connect: before uhc_init() it drops the connect event. */
@@ -1933,10 +2456,15 @@ static void usb_device_after(void *fixture)
 #if defined(CONFIG_PNP_USB_DEVICE_DRIVE)
 	/*
 	 * A case that failed may have left a storage listener set, or the disk
-	 * without its medium. Only an image with the drive builds either.
+	 * without its medium, large, failing or watched. Only an image with the
+	 * drive builds any of them.
 	 */
 	pnp_usb_device_storage_listener(NULL);
+	pnp_usb_device_storage_data_listener(NULL);
 	ram_disk_set_status(DISK_STATUS_OK);
+	ram_disk_set_large(false);
+	ram_disk_set_failing(false);
+	ram_disk_set_observer(NULL);
 #endif
 }
 

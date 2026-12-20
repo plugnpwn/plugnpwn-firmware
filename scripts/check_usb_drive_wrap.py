@@ -1,31 +1,34 @@
 # Copyright (c) 2026 Anastasios Kaltakis
 # SPDX-License-Identifier: Apache-2.0
 
-"""Check that the mass storage class calls its SCSI layer through the drive's wrap.
+"""Check that the mass storage class calls its SCSI layer through the drive's wraps.
 
-The USB device library, lib/usb_device, takes over one function of the mass
+The USB device library, lib/usb_device, takes over three functions of the mass
 storage class at link time in every image with the drive: scsi_cmd(), to which
-the class hands each command block of the host. The linker's option
---wrap=scsi_cmd sends every call of scsi_cmd() from another object to
-__wrap_scsi_cmd(), which the library defines and which calls the original as
-__real_scsi_cmd(). The linker resolves a call from inside the object that
-defines the original without the wrap, so a call that a new Zephyr base moves
-into that object still links, and passes the library by without a sign. The
-link options of the library can show only that the wrap is in the image. The
-script reads the code of built images and checks, in every image that holds
-the class's thread, usbd_msc_thread():
+the class hands each command block of the host, and scsi_read_data() and
+scsi_write_data(), through which it moves each piece of the data of a read or
+a write. The linker's option --wrap=<name> sends every call of <name> from
+another object to __wrap_<name>(), which the library defines and which calls
+the original as __real_<name>(). The linker resolves a call from inside the
+object that defines the original without the wrap, so a call that a new
+Zephyr base moves into that object still links, and passes the library by
+without a sign. The link options of the library can show only that the wraps
+are in the image. The script reads the code of built images and checks, in
+every image that holds the class's thread, usbd_msc_thread(), for each of the
+three functions:
 
-1. A function of usbd_msc.c branches to __wrap_scsi_cmd().
-2. No function of usbd_msc.c branches to scsi_cmd().
+1. A function of usbd_msc.c branches to its wrap.
+2. No function of usbd_msc.c branches to the function itself.
 
-The class makes the call in a static function, which the compiler may inline
-into another of the same file, so the script reads every symbol in code whose
-source file is usbd_msc.c: the one that nm -l prints for it from the debug
-information, which Zephyr always generates with GCC. A direct branch is a b,
-bl, blx, b<cond>, cbz or cbnz. A call through a pointer or through a veneer
-that the linker inserts is no direct branch, and the script does not see it.
-The drive needs the class, so an image without the class's thread holds no
-drive, and the script skips it.
+An image passes only when both hold for all three. The class makes each call
+in a static function, which the compiler may inline into another of the same
+file, so the script reads every symbol in code whose source file is
+usbd_msc.c: the one that nm -l prints for it from the debug information, which
+Zephyr always generates with GCC. A direct branch is a b, bl, blx, b<cond>,
+cbz or cbnz. A call through a pointer or through a veneer that the linker
+inserts is no direct branch, and the script does not see it. The drive needs
+the class, so an image without the class's thread holds no drive, and the
+script skips it.
 
 Usage::
 
@@ -63,8 +66,14 @@ from check_usb_early_wraps import (
 PROG = "check_usb_drive_wrap.py"
 CLASS_FILE = "usbd_msc.c"
 THREAD = "usbd_msc_thread"
-WRAPPED = "scsi_cmd"
-WRAP = "__wrap_" + WRAPPED
+# The wrapped functions of the class, each with what passes the library by when the class
+# calls it past its wrap.
+WRAPPED = {
+    "scsi_cmd": "the command blocks of the host pass",
+    "scsi_read_data": "the data that the host reads passes",
+    "scsi_write_data": "the data that the host writes passes",
+}
+WRAP = "__wrap_"
 
 
 @dataclasses.dataclass
@@ -73,7 +82,10 @@ class Drive:
 
     sources: list[str] = dataclasses.field(default_factory=list)  # paths of usbd_msc.c
     symbols: int = 0  # the symbols in code of usbd_msc.c
-    wrap_callers: list[str] = dataclasses.field(default_factory=list)
+    # The functions of usbd_msc.c that branch to the wrap of each wrapped function.
+    wrap_callers: dict[str, list[str]] = dataclasses.field(
+        default_factory=lambda: {wrapped: [] for wrapped in WRAPPED}
+    )
     failures: list[str] = dataclasses.field(default_factory=list)
 
 
@@ -88,7 +100,7 @@ def is_class_file(source: str | None) -> bool:
 
 
 def check_calls(symbols: Sequence[Symbol], branches: Sequence[Branch]) -> Drive:
-    """Conditions 1 and 2 for an image that holds the class's thread."""
+    """Conditions 1 and 2 for each wrapped function, in an image that holds the class's thread."""
     drive = Drive()
     functions = [symbol for symbol in symbols if symbol.kind in CODE]
     own = {
@@ -105,27 +117,31 @@ def check_calls(symbols: Sequence[Symbol], branches: Sequence[Branch]) -> Drive:
         )
         return drive
 
+    # The wrapped function that each name stands for: the function itself, or its wrap.
+    wrapped_by_name = {wrapped: wrapped for wrapped in WRAPPED}
+    wrapped_by_name.update({WRAP + wrapped: wrapped for wrapped in WRAPPED})
     targets = {
-        symbol.address: symbol.name for symbol in functions if symbol.name in (WRAPPED, WRAP)
+        symbol.address: symbol.name for symbol in functions if symbol.name in wrapped_by_name
     }
     for branch in branches:
         source = own.get((branch.caller_address, branch.caller))
         name = targets.get(branch.target)
         if source is None or name is None:
             continue
-        if name == WRAP:
-            drive.wrap_callers.append(branch.caller)
+        wrapped = wrapped_by_name[name]
+        if name != wrapped:
+            drive.wrap_callers[wrapped].append(branch.caller)
         else:
             drive.failures.append(
-                f"condition 2: {branch.caller} in {source} branches to {WRAPPED} past {WRAP} "
-                f"({branch.where})"
+                f"condition 2: {branch.caller} in {source} branches to {wrapped} past "
+                f"{WRAP}{wrapped} ({branch.where})"
             )
-    if not drive.wrap_callers:
-        drive.failures.insert(
-            0,
-            f"condition 1: no function of {CLASS_FILE} branches to {WRAP}, so the command "
-            "blocks of the host pass the library by",
-        )
+    drive.failures[:0] = [
+        f"condition 1: no function of {CLASS_FILE} branches to {WRAP}{wrapped}, so {passes} "
+        "the library by"
+        for wrapped, passes in WRAPPED.items()
+        if not drive.wrap_callers[wrapped]
+    ]
     return drive
 
 
@@ -133,11 +149,11 @@ def describe(drive: Drive) -> str:
     """Return what the script found out about the class's calls, for the verdict line."""
     if not drive.sources:
         return f"no code of {CLASS_FILE}"
-    callers = ", ".join(sorted(set(drive.wrap_callers))) or "nothing"
-    return (
-        f"{_count(drive.symbols, 'symbol')} in code of {', '.join(drive.sources)}; "
-        f"{WRAP} from {callers}"
+    calls = "; ".join(
+        f"{WRAP}{wrapped} from {', '.join(sorted(set(callers))) or 'nothing'}"
+        for wrapped, callers in drive.wrap_callers.items()
     )
+    return f"{_count(drive.symbols, 'symbol')} in code of {', '.join(drive.sources)}; {calls}"
 
 
 def check_image(elf: Path) -> Drive | None:
@@ -160,7 +176,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog=PROG,
         description="Check that the mass storage class calls its SCSI layer through the "
-        "drive's wrap.",
+        "drive's wraps.",
         allow_abbrev=False,
     )
     parser.add_argument("images", nargs="*", metavar="ELF", help="zephyr.elf of a build")

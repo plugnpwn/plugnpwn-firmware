@@ -132,10 +132,11 @@ product ids and strings that are set at each presentation. Each presentation sta
 device stack afresh, and a removal takes the device off the bus. The drive is the mass
 storage class's one logical unit, on a disk that the image names. The library counts the
 commands that the host sends to the drive, the reads and writes among them, and the time
-of the latest, and tells a listener of each command; the device's own calls of the disk
-do not count, and the application does not read the counts yet. It has run only in
-emulation, in QEMU on Zephyr's virtual USB controllers. It builds for the device's board,
-with the drive as well, but has not run there.
+of the latest, tells a listener of each command, and tells a second listener of each piece
+of data that a read or write moves; the device's own calls of the disk do not count, and
+the application does not read the counts yet. It has run only in emulation, in QEMU on
+Zephyr's virtual USB controllers. It builds for the device's board, with the drive as
+well, but has not run there.
 
 A library under `lib/usb_early/` connects the device to the USB host before the USB device
 stack is initialised. Until then it completes the host's Set Address itself, and any other

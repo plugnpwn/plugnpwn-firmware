@@ -357,6 +357,38 @@ void pnp_usb_device_storage_stats(struct pnp_usb_device_storage_stats *stats);
  */
 void pnp_usb_device_storage_listener(void (*cb)(bool read_write));
 
+/**
+ * @brief Set the function that hears of each piece of a read or write of the host.
+ *
+ * The mass storage class hands the data of a READ (10) or a WRITE (10) to its
+ * SCSI layer in pieces of at most one buffer of the class,
+ * CONFIG_USBD_MSC_SCSI_BUFFER_SIZE bytes. For a read the layer reads each
+ * piece from the disk, and the class then sends it to the host; for a write
+ * the class hands on each piece once the host has sent it, and the layer
+ * writes it to the disk and synchronises the disk after the last. A piece
+ * belongs to a command block that pnp_usb_device_storage_stats() has counted
+ * already, and changes nothing there.
+ *
+ * There is one listener; a second call replaces it, and NULL removes it. It is
+ * called once for each piece, one that the disk failed included, once the SCSI
+ * layer is done with it. It comes then so that the disk's part of the piece is
+ * over when the listener hears of it: after the call for the last piece of a
+ * command, the disk has no more work for that command, the synchronisation of
+ * a write included. It runs in the mass storage class's thread, usbd_msc,
+ * which goes on with the command only once the listener returns: the listener
+ * must not block, and must not call pnp_usb_device_present() or
+ * pnp_usb_device_remove(). It may call pnp_usb_device_storage_stats().
+ *
+ * A piece that the class hands on after this function has returned reaches
+ * @p cb. The listener that @p cb replaces may still be called, even after the
+ * return, for a piece that the class handed on before.
+ *
+ * Available with CONFIG_PNP_USB_DEVICE_DRIVE.
+ *
+ * @param cb The listener, or NULL.
+ */
+void pnp_usb_device_storage_data_listener(void (*cb)(void));
+
 /** @} */
 
 #ifdef __cplusplus

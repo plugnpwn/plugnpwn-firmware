@@ -11,17 +11,19 @@ They need no toolchain. fixtures/usb_drive_wrap/app holds what the nm and the
 objdump of the Zephyr SDK printed for the application's image, built for
 plugnpwn/rp2350a/m33_0, with the source paths moved under /workdir and the
 path of the image left out: nm.txt keeps the lines of nm -l --defined-only for
-the symbols in code of usbd_msc.c, scsi_cmd and its wrap; disassembly.txt keeps
-the lines of objdump -d --no-show-raw-insn that start those symbols of
-usbd_msc.c, their branches to scsi_cmd and to its wrap, and the wrap whole,
-under the headers of their sections. Each file starts with two lines, its
-copyright and its licence, before the output of the tool; the script skips
-them as it skips every line that it does not parse. The tests check that
-image, copies of it changed by hand to break one rule each, and the script
-itself, which they run with stand-ins for nm and objdump that print the
-fixture, the same stand-ins as the tests of check_usb_early_wraps.py.
+the symbols in code of usbd_msc.c, the three wrapped functions and their
+wraps; disassembly.txt keeps the lines of objdump -d --no-show-raw-insn that
+start those symbols of usbd_msc.c, their branches to the wrapped functions and
+to their wraps, and the wraps whole, under the headers of their sections. Each
+file starts with two lines, its copyright and its licence, before the output
+of the tool; the script skips them as it skips every line that it does not
+parse. The tests check that image, copies of it changed by hand to break each
+rule for each function in turn or to move a call, and the script itself, which
+they run with stand-ins for nm and objdump that print the fixture, the same
+stand-ins as the tests of check_usb_early_wraps.py.
 """
 
+import dataclasses
 import os
 import shutil
 import subprocess
@@ -39,12 +41,92 @@ from test_check_usb_early_wraps import OUTPUTS, STAND_IN, changed
 SCRIPT = Path(__file__).resolve().with_name("check_usb_drive_wrap.py")
 FIXTURE = SCRIPT.parent / "fixtures" / "usb_drive_wrap" / "app"
 CLASS = "/workdir/zephyr/subsys/usb/device_next/class/usbd_msc.c"
-SOUND = f"23 symbols in code of {CLASS}; __wrap_scsi_cmd from usbd_msc_thread"
-CALL = "10003a9a:\tbl\t10006e58 <__wrap_scsi_cmd>"
-NO_WRAP = (
-    "condition 1: no function of usbd_msc.c branches to __wrap_scsi_cmd, so the command "
-    "blocks of the host pass the library by"
+OTHER = "/workdir/zephyr/subsys/usb/device_next/class/other.c:1"
+THREAD = f"10003f18 t usbd_msc_thread\t{CLASS}:718"
+# A function of usbd_msc.c in the fixture that branches to no wrapped function and no wrap.
+QUEUE_WRITE = "1000df92 <msc_queue_write>:"
+
+
+@dataclasses.dataclass(frozen=True)
+class Wrapped:
+    """A wrapped function in the image of the fixture, and the call of its wrap there."""
+
+    name: str
+    address: str  # of the function itself
+    wrap: str  # the address of its wrap
+    caller: str  # the function of usbd_msc.c that calls the wrap
+    call: str  # the address of that call
+    passes: str  # what passes the library by when the class calls past the wrap
+
+    @property
+    def line(self) -> str:
+        """Return the line of disassembly.txt with the call of the wrap."""
+        return f"{self.call}:\tbl\t{self.wrap} <__wrap_{self.name}>"
+
+    @property
+    def bypass(self) -> str:
+        """Return that line with the call past the wrap, to the function itself."""
+        return f"{self.call}:\tbl\t{self.address} <{self.name}>"
+
+    @property
+    def no_wrap(self) -> str:
+        """Return the failure of condition 1 for the function."""
+        return (
+            f"condition 1: no function of usbd_msc.c branches to __wrap_{self.name}, so "
+            f"{self.passes} the library by"
+        )
+
+    def past_wrap(self, caller: str, where: str) -> str:
+        """Return the failure of condition 2 for a branch of caller to the function."""
+        return (
+            f"condition 2: {caller} in {CLASS} branches to {self.name} past "
+            f"__wrap_{self.name} ({where})"
+        )
+
+    @property
+    def bypassed(self) -> str:
+        """Return the failure of condition 2 for the call past the wrap of bypass."""
+        return self.past_wrap(
+            self.caller, f"{int(self.call, 16):#x}: bl {self.address} <{self.name}>"
+        )
+
+
+CMD = Wrapped(
+    name="scsi_cmd",
+    address="100043dc",
+    wrap="100074e8",
+    caller="usbd_msc_thread",
+    call="10004002",
+    passes="the command blocks of the host pass",
 )
+READ = Wrapped(
+    name="scsi_read_data",
+    address="1000e17c",
+    wrap="10011d0a",
+    caller="msc_process_read",
+    call="1000df82",
+    passes="the data that the host reads passes",
+)
+WRITE = Wrapped(
+    name="scsi_write_data",
+    address="1000e19c",
+    wrap="10011d1a",
+    caller="usbd_msc_thread",
+    call="1000414c",
+    passes="the data that the host writes passes",
+)
+ALL = (CMD, READ, WRITE)
+
+
+def verdict(**callers: str) -> str:
+    """Return the verdict on the image of the fixture, with the callers of some wraps changed."""
+    calls = "; ".join(
+        f"__wrap_{wrapped.name} from {callers.get(wrapped.name, wrapped.caller)}" for wrapped in ALL
+    )
+    return f"23 symbols in code of {CLASS}; {calls}"
+
+
+SOUND = verdict()
 
 
 def read_fixture(file: str) -> str:
@@ -70,6 +152,11 @@ def checked(symbols: str | None = None, code: str | None = None) -> Drive:
     return drive
 
 
+def in_queue_write(code: str, branch: str) -> str:
+    """Return code with a branch added to msc_queue_write, at 0x1000dfa0."""
+    return changed(code, QUEUE_WRITE, f"{QUEUE_WRITE}\n1000dfa0:\t{branch}")
+
+
 class FixtureTest(unittest.TestCase):
     """The checks on the image of the fixture and on changed copies of it."""
 
@@ -79,74 +166,90 @@ class FixtureTest(unittest.TestCase):
         self.assertEqual(check_usb_drive_wrap.describe(drive), SOUND)
 
     def test_class_past_the_wrap(self) -> None:
-        code = changed(read_fixture("disassembly.txt"), CALL, "10003a9a:\tbl\t10003e74 <scsi_cmd>")
-        self.assertEqual(
-            checked(code=code).failures,
-            [
-                NO_WRAP,
-                f"condition 2: usbd_msc_thread in {CLASS} branches to scsi_cmd past "
-                "__wrap_scsi_cmd (0x10003a9a: bl 10003e74 <scsi_cmd>)",
-            ],
-        )
+        # Both conditions fail for the function, and for no other.
+        for wrapped in ALL:
+            with self.subTest(wrapped.name):
+                code = changed(read_fixture("disassembly.txt"), wrapped.line, wrapped.bypass)
+                drive = checked(code=code)
+                self.assertEqual(drive.failures, [wrapped.no_wrap, wrapped.bypassed])
+                self.assertEqual(
+                    check_usb_drive_wrap.describe(drive), verdict(**{wrapped.name: "nothing"})
+                )
 
     def test_branch_kinds(self) -> None:
-        # A branch past the wrap counts beside one through it.
-        for mnemonic, operands in (
-            ("b.w", "10003e74 <scsi_cmd>"),
-            ("bne.n", "10003e74 <scsi_cmd>"),
-            ("cbz", "r0, 10003e74 <scsi_cmd>"),
-            ("blx", "10003e74 <scsi_cmd>"),
-        ):
-            with self.subTest(mnemonic):
-                code = changed(
-                    read_fixture("disassembly.txt"),
-                    "1000d724 <msc_process_read>:",
-                    f"1000d724 <msc_process_read>:\n1000d740:\t{mnemonic}\t{operands}",
-                )
-                self.assertEqual(
-                    checked(code=code).failures,
-                    [
-                        f"condition 2: msc_process_read in {CLASS} branches to scsi_cmd past "
-                        f"__wrap_scsi_cmd (0x1000d740: {mnemonic} {operands})"
-                    ],
-                )
+        # A branch past the wrap fails condition 2 alone, beside the call through the wrap.
+        for wrapped in ALL:
+            target = f"{wrapped.address} <{wrapped.name}>"
+            for mnemonic, operands in (
+                ("b.w", target),
+                ("bne.n", target),
+                ("cbz", f"r0, {target}"),
+                ("blx", target),
+            ):
+                with self.subTest(wrapped=wrapped.name, mnemonic=mnemonic):
+                    code = in_queue_write(
+                        read_fixture("disassembly.txt"), f"{mnemonic}\t{operands}"
+                    )
+                    where = f"0x1000dfa0: {mnemonic} {operands}"
+                    self.assertEqual(
+                        checked(code=code).failures,
+                        [wrapped.past_wrap("msc_queue_write", where)],
+                    )
 
     def test_call_inlined_elsewhere(self) -> None:
         # The call may move into another function of the class's file.
-        code = changed(read_fixture("disassembly.txt"), CALL, "")
-        code = changed(
-            code,
-            "1000d724 <msc_process_read>:",
-            "1000d724 <msc_process_read>:\n1000d740:\tbl\t10006e58 <__wrap_scsi_cmd>",
-        )
-        drive = checked(code=code)
-        self.assertEqual(drive.failures, [])
-        self.assertEqual(
-            check_usb_drive_wrap.describe(drive),
-            f"23 symbols in code of {CLASS}; __wrap_scsi_cmd from msc_process_read",
-        )
+        for wrapped in ALL:
+            with self.subTest(wrapped.name):
+                code = changed(read_fixture("disassembly.txt"), wrapped.line, "")
+                code = in_queue_write(code, f"bl\t{wrapped.wrap} <__wrap_{wrapped.name}>")
+                drive = checked(code=code)
+                self.assertEqual(drive.failures, [])
+                self.assertEqual(
+                    check_usb_drive_wrap.describe(drive),
+                    verdict(**{wrapped.name: "msc_queue_write"}),
+                )
 
     def test_no_call(self) -> None:
-        code = changed(read_fixture("disassembly.txt"), CALL, "")
-        drive = checked(code=code)
-        self.assertEqual(drive.failures, [NO_WRAP])
-        self.assertEqual(
-            check_usb_drive_wrap.describe(drive),
-            f"23 symbols in code of {CLASS}; __wrap_scsi_cmd from nothing",
-        )
+        # Without a call of the wrap, condition 1 fails alone.
+        for wrapped in ALL:
+            with self.subTest(wrapped.name):
+                code = changed(read_fixture("disassembly.txt"), wrapped.line, "")
+                drive = checked(code=code)
+                self.assertEqual(drive.failures, [wrapped.no_wrap])
+                self.assertEqual(
+                    check_usb_drive_wrap.describe(drive), verdict(**{wrapped.name: "nothing"})
+                )
+
+    def test_no_call_of_any_wrap(self) -> None:
+        code = read_fixture("disassembly.txt")
+        for wrapped in ALL:
+            code = changed(code, wrapped.line, "")
+        self.assertEqual(checked(code=code).failures, [wrapped.no_wrap for wrapped in ALL])
 
     def test_wrap_reached_from_another_file(self) -> None:
         # Only a call from the class's file counts.
-        symbols = changed(
-            read_fixture("nm.txt"),
-            f"100039b0 t usbd_msc_thread\t{CLASS}:718",
-            "100039b0 t usbd_msc_thread\t/workdir/zephyr/subsys/usb/device_next/class/other.c:1",
-        )
-        self.assertEqual(checked(symbols=symbols).failures, [NO_WRAP])
+        for caller, symbol, line in (
+            ("usbd_msc_thread", "10003f18 t usbd_msc_thread", 718),
+            ("msc_process_read", "1000df38 t msc_process_read", 421),
+        ):
+            with self.subTest(caller):
+                symbols = changed(
+                    read_fixture("nm.txt"), f"{symbol}\t{CLASS}:{line}", f"{symbol}\t{OTHER}"
+                )
+                self.assertEqual(
+                    checked(symbols=symbols).failures,
+                    [wrapped.no_wrap for wrapped in ALL if wrapped.caller == caller],
+                )
 
     def test_wrap_calling_the_original(self) -> None:
-        # The wrap itself branches to scsi_cmd, from another file: that is its job.
-        self.assertIn("10006ecc:\tb.w\t10003e74 <scsi_cmd>", read_fixture("disassembly.txt"))
+        # Each wrap branches to its function, from another file: that is its job.
+        lines = read_fixture("disassembly.txt").splitlines()
+        for line in (
+            "1000755c:\tb.w\t100043dc <scsi_cmd>",
+            "10011d0c:\tbl\t1000e17c <scsi_read_data>",
+            "10011d1c:\tbl\t1000e19c <scsi_write_data>",
+        ):
+            self.assertIn(line, lines)
         self.assertEqual(checked().failures, [])
 
     def test_no_debug_information(self) -> None:
@@ -164,7 +267,7 @@ class FixtureTest(unittest.TestCase):
         self.assertEqual(check_usb_drive_wrap.describe(drive), "no code of usbd_msc.c")
 
     def test_image_without_the_class(self) -> None:
-        symbols = changed(read_fixture("nm.txt"), f"100039b0 t usbd_msc_thread\t{CLASS}:718", "")
+        symbols = changed(read_fixture("nm.txt"), THREAD, "")
         self.assertIsNone(analyse(symbols, read_fixture("disassembly.txt")))
 
     def test_thread_named_as_data(self) -> None:
@@ -216,9 +319,7 @@ class CommandTest(unittest.TestCase):
 
     def without_class(self) -> Path:
         """Return a copy of the fixture whose image holds no class's thread."""
-        return self.copy(
-            "fixture-without-class", "nm.txt", f"100039b0 t usbd_msc_thread\t{CLASS}:718", ""
-        )
+        return self.copy("fixture-without-class", "nm.txt", THREAD, "")
 
     def run_script(self, *images: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -239,20 +340,22 @@ class CommandTest(unittest.TestCase):
         elf = self.image("sound")
         self.assertRun([elf], 0, f"PASS {elf}: {SOUND}", "1 image checked")
 
-    def test_failing_image(self) -> None:
+    def test_failing_images(self) -> None:
+        # An image fails when the class calls any one of the three functions past its wrap.
         sound = self.image("sound")
-        fixture = self.copy("bypass", "disassembly.txt", CALL, "10003a9a:\tbl\t10003e74 <scsi_cmd>")
-        bypass = self.image("bypass-build", fixture)
-        self.assertRun(
-            [sound, bypass],
-            1,
-            f"PASS {sound}: {SOUND}",
-            f"FAIL {bypass}: 23 symbols in code of {CLASS}; __wrap_scsi_cmd from nothing",
-            f"  {NO_WRAP}",
-            f"  condition 2: usbd_msc_thread in {CLASS} branches to scsi_cmd past "
-            "__wrap_scsi_cmd (0x10003a9a: bl 10003e74 <scsi_cmd>)",
-            "1 of 2 images failed",
-        )
+        images = [sound]
+        lines = [f"PASS {sound}: {SOUND}"]
+        for wrapped in ALL:
+            name = f"bypass-{wrapped.name}"
+            fixture = self.copy(name, "disassembly.txt", wrapped.line, wrapped.bypass)
+            bypass = self.image(f"{name}-build", fixture)
+            images.append(bypass)
+            lines += [
+                f"FAIL {bypass}: {verdict(**{wrapped.name: 'nothing'})}",
+                f"  {wrapped.no_wrap}",
+                f"  {wrapped.bypassed}",
+            ]
+        self.assertRun(images, 1, *lines, "3 of 4 images failed")
 
     def test_image_without_the_class(self) -> None:
         elf = self.image("skipped", self.without_class())

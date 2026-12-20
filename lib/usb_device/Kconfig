@@ -36,9 +36,10 @@ config PNP_USB_DEVICE_DRIVE
 	  is withdrawn first.
 
 	  The library counts the command blocks that the host sends to the
-	  drive: it intercepts the class's scsi_cmd() at link time. With
-	  link-time optimisation the class's call may be resolved without the
-	  interception.
+	  drive, and hears of each piece of data that a READ (10) or WRITE (10)
+	  moves: it intercepts the class's scsi_cmd(), scsi_read_data() and
+	  scsi_write_data() at link time. With link-time optimisation the
+	  class's calls may be resolved without the interception.
 
 config PNP_USB_DEVICE_DISK
 	string "Disk of the drive function"

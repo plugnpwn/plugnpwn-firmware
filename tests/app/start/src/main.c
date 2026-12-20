@@ -205,6 +205,9 @@ BUILD_ASSERT(((SLOW_INIT_MS / DRIVE_LOOK_MS) + 2) <= LEND_RECORDS,
 /* A call that the host has seen act is recorded within this long. */
 #define CALL_RECORD_MS 1000
 
+/* $_HOST_CONFIGURATION_REQUEST_COUNT. */
+#define ID_REQUEST_COUNT 0x429FU
+
 /* The reserved variables of the persona: $_CURRENT_VID, _PID and _ATTACKMODE. */
 #define ID_CURRENT_VID        0x429BU
 #define ID_CURRENT_PID        0x429CU
@@ -524,6 +527,86 @@ static const uint8_t image_injecting_off[] = {
 /* RESTART_PAYLOAD, as vector v1/device-storage-payload writes it. */
 static const uint8_t image_restart[] = {
 	0xea, 0xf1,
+};
+
+/*
+ * STRING a
+ * VAR $K = ( $_HOST_CONFIGURATION_REQUEST_COUNT + 29 )
+ * INJECT_VAR $K
+ * $_HOST_CONFIGURATION_REQUEST_COUNT = FALSE
+ * ATTACKMODE HID VID_1209 PID_0001
+ * $K = ( $_HOST_CONFIGURATION_REQUEST_COUNT + 29 )
+ * INJECT_VAR $K
+ * $_HOST_CONFIGURATION_REQUEST_COUNT = 65534
+ * STRING b
+ *
+ * The reserved variable by its id, 0x429F, the rest as in image_hid_storage
+ * and image_statement_red. Usage 29 is the key z and usage 30 the key 1, so
+ * a key shows the count that the payload reads.
+ */
+static const uint8_t image_request_count[] = {
+	/* The pool: $K, the constant, the two ids as written, then the count to write. */
+	0xe8, 0xe8, 0x00, 0x00, 0x1d, 0x00, 0x12, 0x09, 0x00, 0x01, 0xfe, 0xff, 0xe8, 0xe8,
+	0x04, 0x00,
+	0xe8, 0x01, 0x00, 0x01, 0x9f, 0x42, 0x00, 0x02, 0xe8, 0x02,
+	0xe9, 0xe9, 0x00, 0x01,
+	0xe8, 0x01, 0x9f, 0x42, 0x67, 0x42, 0x00, 0x00,
+	0xf1, 0xf1, 0xf5, 0xf5, 0x00, 0x03, 0xf6, 0xf6, 0x00, 0x04, 0xf1, 0xf1,
+	0xe8, 0x01, 0x00, 0x01, 0x9f, 0x42, 0x00, 0x02, 0xe8, 0x02,
+	0xe9, 0xe9, 0x00, 0x01,
+	0xe8, 0x01, 0x9f, 0x42, 0x00, 0x05, 0x00, 0x00,
+	0x05, 0x00,
+};
+
+/*
+ * STRING a
+ * VAR $K = ( $_HOST_CONFIGURATION_REQUEST_COUNT + 29 )
+ * INJECT_VAR $K
+ * $_HOST_CONFIGURATION_REQUEST_COUNT = ( $_HOST_CONFIGURATION_REQUEST_COUNT + 2 )
+ * RESTART_PAYLOAD
+ *
+ * As image_request_count, RESTART_PAYLOAD as in image_restart.
+ */
+static const uint8_t image_request_restart[] = {
+	/* The pool: $K, then the constants. */
+	0xe8, 0xe8, 0x00, 0x00, 0x1d, 0x00, 0x02, 0x00, 0xe8, 0xe8,
+	0x04, 0x00,
+	0xe8, 0x01, 0x00, 0x01, 0x9f, 0x42, 0x00, 0x02, 0xe8, 0x02,
+	0xe9, 0xe9, 0x00, 0x01,
+	0xe8, 0x01, 0x9f, 0x42, 0x9f, 0x42, 0x00, 0x03, 0xe8, 0x02,
+	0xea, 0xf1,
+};
+
+/*
+ * STRING a
+ * $_HOST_CONFIGURATION_REQUEST_COUNT = 7
+ * ATTACKMODE HID VID_1209 PID_0001
+ *
+ * As image_request_count and image_statement_red.
+ */
+static const uint8_t image_request_arming[] = {
+	/* The pool: the two ids as written, then the count to write. */
+	0xe8, 0xe8, 0x12, 0x09, 0x00, 0x01, 0x07, 0x00, 0xe8, 0xe8,
+	0x04, 0x00,
+	0xe8, 0x01, 0x9f, 0x42, 0x00, 0x03, 0x00, 0x00,
+	0xf1, 0xf1, 0xf5, 0xf5, 0x00, 0x01, 0xf6, 0xf6, 0x00, 0x02, 0xf1, 0xf1,
+};
+
+static const uint8_t reports_a1[][REPORT_SIZE] = {
+	{0x00, 0x00, 0x04}, {0x00},
+	{0x00, 0x00, 0x1e}, {0x00},
+};
+static const uint8_t reports_1b[][REPORT_SIZE] = {
+	{0x00, 0x00, 0x1e}, {0x00},
+	{0x00, 0x00, 0x05}, {0x00},
+};
+static const uint8_t reports_a4[][REPORT_SIZE] = {
+	{0x00, 0x00, 0x04}, {0x00},
+	{0x00, 0x00, 0x21}, {0x00},
+};
+static const uint8_t reports_a8[][REPORT_SIZE] = {
+	{0x00, 0x00, 0x04}, {0x00},
+	{0x00, 0x00, 0x25}, {0x00},
 };
 
 /*
@@ -4747,6 +4830,102 @@ ZTEST(start, test_slot_restart)
 	host_attach(&desc);
 	check_desc(TEST_VID, TEST_PID + 1U, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
 	check_running();
+}
+
+/* $_HOST_CONFIGURATION_REQUEST_COUNT, as the port answers it now. */
+static uint16_t request_count_read(void)
+{
+	uint16_t value;
+
+	zassert_true(start_port.reserved_get(NULL, ID_REQUEST_COUNT, &value),
+		     "the port does not answer the request count");
+
+	return value;
+}
+
+/*
+ * The host's request count. The payload reads the requests for the
+ * configuration descriptor since the boot: one, at the default keyboard's
+ * configuration. A write of 0 and a new presentation read that presentation's
+ * one request. After a write of 65534, two more requests of the host read
+ * 65535, the largest value of the variable.
+ */
+ZTEST(start, test_request_count)
+{
+	uint16_t value;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_REQUEST_COUNT);
+
+	disk_prepare_volume(true, image_request_count, sizeof(image_request_count));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a1, ARRAY_SIZE(reports_a1));
+
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the default keyboard did not leave");
+	host_attach(&desc);
+	check_desc(TEST_VID, TEST_PID, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+	host_configure();
+	check_typed(reports_1b, ARRAY_SIZE(reports_1b));
+
+	value = request_count_read();
+	zassert_equal(value, 65534U, "count %u after the write", value);
+	host_request_config();
+	value = request_count_read();
+	zassert_equal(value, UINT16_MAX, "count %u after one request", value);
+	host_request_config();
+	value = request_count_read();
+	zassert_equal(value, UINT16_MAX, "count %u after two requests", value);
+	check_complete(0U, 1U);
+}
+
+/*
+ * The count goes on across restarts of the payload: each run types the count
+ * that it reads, then writes the count with 2 added. Between two runs the host
+ * requests the configuration descriptor, once, then twice.
+ */
+ZTEST(start, test_request_restart)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_REQUEST_RESTART);
+
+	disk_prepare_volume(true, image_request_restart, sizeof(image_request_restart));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	/* The default keyboard's configuration made the first request. */
+	check_identity_default();
+	check_typed(reports_a1, ARRAY_SIZE(reports_a1));
+	/* 1 and 2 written, and one request. */
+	host_request_config();
+	check_typed(reports_a4, ARRAY_SIZE(reports_a4));
+	/* 4 and 2 written, and two requests. */
+	host_request_config();
+	host_request_config();
+	check_typed(reports_a8, ARRAY_SIZE(reports_a8));
+	check_running();
+}
+
+/*
+ * The count goes on across the arming's presentation: a write of 7, then a
+ * statement whose keyboard no host configures. The host configures the armed
+ * device's drive once, and the port answers 8.
+ */
+ZTEST(start, test_request_arming)
+{
+	uint16_t value;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_REQUEST_ARMING);
+
+	disk_prepare_volume(true, image_request_arming, sizeof(image_request_arming));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)check_statement_no_host();
+	value = request_count_read();
+	zassert_equal(value, 8U, "count %u after the arming's configuration", value);
 }
 
 /* Any start but a power-on arms the device, and the payload is not read. */

@@ -166,6 +166,12 @@ void host_check_strings(const struct usb_device_descriptor *desc, const char *ma
 void host_configure(void);
 
 /*
+ * Requests the configuration descriptor once, and nothing else: the reply is
+ * dropped, and the configuration that host_configure() read stays.
+ */
+void host_request_config(void);
+
+/*
  * The uptime of the first configuration that the host set, or -1: the time at
  * which the keyboard joined it, or for the drive alone, which reports no join,
  * the time at which the host sent the request.

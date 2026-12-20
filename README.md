@@ -35,6 +35,9 @@ the default ids and strings, with the card lent to the host whenever it can be. 
 application recognises a restart during a write to the card by a record that it keeps in
 RAM, and so only where the RAM keeps its content through that restart: elsewhere such a
 start is a power-on like any other, and the payload runs. The status LED shows each stage.
+A payload reads how many requests for the configuration descriptor the host has made since
+the device started, and can set that count, which then goes on from the value set, up to
+65535.
 It uses the libraries below. It has run only in emulation, in QEMU on
 Zephyr's virtual USB controllers against a disk in RAM. It builds for the device's board but
 has not run there. Later steps add the use of the button and the payload features that the
@@ -129,7 +132,7 @@ A library under `lib/usb_early/` connects the device to the USB host before the 
 stack is initialised. Until then it completes the host's Set Address itself, and any other
 request stays unanswered until the stack takes the controller over and answers it. It also
 counts the host's requests for the configuration descriptor since the device started,
-through every bus reset and presentation; the application does not read the count yet. It
+through every bus reset and presentation; the application reads the count for the payload. It
 has run only in emulation, in QEMU on Zephyr's virtual USB controllers. It builds for the
 device's board but has not run there.
 

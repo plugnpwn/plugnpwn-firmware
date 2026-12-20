@@ -608,6 +608,12 @@ void host_configure(void)
 	}
 }
 
+void host_request_config(void)
+{
+	zassert_ok(host_get_descriptor(USB_DESC_CONFIGURATION, 0U, 0U, NULL, 0U, NULL),
+		   "the request for the configuration descriptor failed");
+}
+
 int64_t host_first_config_ms(void)
 {
 	return first_config_ms;

@@ -219,6 +219,15 @@ config TEST_START_RESTORE_IDLE
 config TEST_START_SLOT_RESTART
 	bool "The slot across a restart of the payload"
 
+config TEST_START_REQUEST_COUNT
+	bool "The host's request count, written and read"
+
+config TEST_START_REQUEST_RESTART
+	bool "The request count across restarts of the payload"
+
+config TEST_START_REQUEST_ARMING
+	bool "The request count across the arming's presentation"
+
 config TEST_START_CAUSE_OTHER
 	bool "A start of the cause OTHER: the device arms"
 

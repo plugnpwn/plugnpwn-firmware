@@ -226,6 +226,15 @@ tests:
   app.start.slot_restart:
     extra_configs:
       - CONFIG_TEST_START_SLOT_RESTART=y
+  app.start.request_count:
+    extra_configs:
+      - CONFIG_TEST_START_REQUEST_COUNT=y
+  app.start.request_restart:
+    extra_configs:
+      - CONFIG_TEST_START_REQUEST_RESTART=y
+  app.start.request_arming:
+    extra_configs:
+      - CONFIG_TEST_START_REQUEST_ARMING=y
   app.start.cause_other:
     extra_configs:
       - CONFIG_TEST_START_CAUSE_OTHER=y

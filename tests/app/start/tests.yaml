@@ -305,6 +305,9 @@ tests:
     extra_configs:
       - CONFIG_TEST_START_WRITE_ENTRY_RESET=y
       - CONFIG_PNP_START_DRIVE_LEND_FIRST=n
+  app.start.write_entry_reset_keyboard:
+    extra_configs:
+      - CONFIG_TEST_START_WRITE_ENTRY_RESET_KEYBOARD=y
   app.start.write_restore_keyboard:
     extra_configs:
       - CONFIG_TEST_START_WRITE_RESTORE_KEYBOARD=y

@@ -294,6 +294,9 @@ config TEST_START_WRITE_SUSPEND_AT_ONCE
 config TEST_START_WRITE_ENTRY_RESET
 	bool "A hide pending, a removal past the hold-off, and a reset during it"
 
+config TEST_START_WRITE_ENTRY_RESET_KEYBOARD
+	bool "The same at the entry of the keyboard alone"
+
 config TEST_START_WRITE_RESTORE_KEYBOARD
 	bool "A restore at once under the keyboard alone"
 

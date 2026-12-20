@@ -1112,6 +1112,18 @@ static const uint8_t image_off_hide_keyboard[] = {
 
 /*
  * ATTACKMODE OFF
+ * HIDE_PAYLOAD
+ * ATTACKMODE HID
+ * STRING a
+ *
+ * The statements as in image_off_hide_keyboard.
+ */
+static const uint8_t image_off_hide_keyboard_a[] = {
+	0xf0, 0xf0, 0xf0, 0xf0, 0xf8, 0xe9, 0xf1, 0xf1, 0xf1, 0xf1, 0x04, 0x00,
+};
+
+/*
+ * ATTACKMODE OFF
  * $A = 5
  * RESTORE_PAYLOAD
  * $A = 6
@@ -5605,6 +5617,79 @@ ZTEST(start, test_write_entry_reset)
 	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
 	zassert_true(lend.called_ms >= card.returned_ms, "lent before the removal returned");
 	check_reset_presented(lend.returned_ms);
+	check_no_file();
+	check_marked();
+	check_complete(1U, 1U);
+}
+
+/*
+ * Work pending at the entry of the keyboard alone, with a card slow enough
+ * that the write outlasts the hold-off: a leading OFF, a hide, then the
+ * keyboard. The look that first finds the keyboard configured removes the
+ * file. The host resets the bus during the removal, and does not configure the
+ * keyboard again. The wait for the host does not end on what that look found:
+ * no report is submitted, and a time-out from the look after the removal,
+ * which found the configuration gone, presents the keyboard again. The set has
+ * no drive, so nothing is lent. The host then configures the keyboard, and the
+ * text arrives.
+ */
+ZTEST(start, test_write_entry_reset_keyboard)
+{
+	struct host_call removal;
+	struct host_call card;
+	int64_t reset;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_ENTRY_RESET_KEYBOARD);
+
+	disk_prepare_volume(true, image_off_hide_keyboard_a, sizeof(image_off_hide_keyboard_a));
+	disk_set_init(0, 0, true);
+	/* The start's read is the card's first initialisation, the removal its second. */
+	disk_set_init_at(2U, 0, PAST_HOLD_INIT_MS);
+	flow_start_kept();
+
+	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
+		      "the kept request did not come back cancelled");
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
+	host_attach(&desc);
+	check_desc_default();
+	zassert_equal(disk_writes(), 0U, "%u writes before the configuration", disk_writes());
+	host_configure();
+
+	/* The removal runs once the card's initialisation for it has begun. */
+	zassert_true(WAIT_FOR(disk_inits() >= 2U, 1000 * USEC_PER_MSEC, k_msleep(1)),
+		     "the file was not removed");
+	reset = k_uptime_get();
+	host_reset();
+
+	zassert_true(WAIT_FOR(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U) >= 1U,
+			      (PAST_HOLD_INIT_MS + 1000) * USEC_PER_MSEC, k_msleep(1)),
+		     "the removal did not return");
+	calls_get(HOST_CALL_CARD_REMOVE, &card, 1U);
+	check_card_call(&card, PNP_CARD_OK);
+	TC_PRINT("first configuration at %lld ms, reset at %lld ms\n", host_first_config_ms(),
+		 reset);
+	zassert_true(card.called_ms <= reset, "removed after the reset");
+	zassert_true(card.returned_ms > (host_first_config_ms() + HOLD_OFF_MS),
+		     "the removal returned within the hold-off");
+
+	zassert_ok(host_wait_removed(K_TIMEOUT_ABS_MS(card.returned_ms +
+						      CONFIG_PNP_START_ENUM_TIMEOUT_MS + 1000)),
+		   "the keyboard was not presented again");
+	zassert_equal(host_submit_count(), 0U, "a report was submitted");
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	TC_PRINT("the removal of the file returned at %lld ms, the time-out at %lld ms\n",
+		 card.returned_ms, removal.called_ms);
+	zassert_between_inclusive(removal.called_ms - card.returned_ms,
+				  CONFIG_PNP_START_ENUM_TIMEOUT_MS,
+				  CONFIG_PNP_START_ENUM_TIMEOUT_MS + LATE_MS,
+				  "the time-out came %lld ms after the removal of the file",
+				  removal.called_ms - card.returned_ms);
+	zassert_equal(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U), 1U,
+		      "the file was removed again");
+	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 0U, "the card was lent");
+
+	check_reconnected(true);
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
 	check_no_file();
 	check_marked();
 	check_complete(1U, 1U);

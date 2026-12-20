@@ -107,6 +107,8 @@ struct host_call {
 	/* At the call: the set presented, and whether the drive was lent. */
 	uint32_t functions;
 	bool lent;
+	/* At the call: the host's storage countdown ran, with time left. */
+	bool active;
 	/* The thread that made the call. */
 	enum host_caller caller;
 };
@@ -166,6 +168,12 @@ void host_check_strings(const struct usb_device_descriptor *desc, const char *ma
 void host_configure(void);
 
 /*
+ * Requests the configuration descriptor once, and nothing else: the reply is
+ * dropped, and the configuration that host_configure() read stays.
+ */
+void host_request_config(void);
+
+/*
  * The uptime of the first configuration that the host set, or -1: the time at
  * which the keyboard joined it, or for the drive alone, which reports no join,
  * the time at which the host sent the request.
@@ -174,6 +182,14 @@ int64_t host_first_config_ms(void);
 
 /* The uptime at which the host sent its latest SET_CONFIGURATION. */
 int64_t host_config_ms(void);
+
+/*
+ * The uptime of the flow's first look once the host had sent its latest
+ * SET_CONFIGURATION, or -1 while none has come. The configuration's message
+ * wakes the flow, so the look that finds the set configured comes at once
+ * after this one, when this one came too early to find it.
+ */
+int64_t host_configured_look_ms(void);
 
 /*
  * The interfaces of the configuration that host_configure() read: copies up to
@@ -247,6 +263,13 @@ void host_drive_lun(struct bot_lun *lun);
  * the commands that passed.
  */
 uint32_t host_drive_read_on(struct bot_lun *lun);
+
+/*
+ * The uptime at which the host sent its latest command block to the drive, and
+ * at which the status that ended a command came last, or -1 before the first.
+ */
+int64_t host_drive_sent_ms(void);
+int64_t host_drive_done_ms(void);
 
 /*
  * Copies up to @p max of the calls of @p kind that the flow's thread and the

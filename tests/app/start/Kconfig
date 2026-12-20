@@ -219,6 +219,15 @@ config TEST_START_RESTORE_IDLE
 config TEST_START_SLOT_RESTART
 	bool "The slot across a restart of the payload"
 
+config TEST_START_REQUEST_COUNT
+	bool "The host's request count, written and read"
+
+config TEST_START_REQUEST_RESTART
+	bool "The request count across restarts of the payload"
+
+config TEST_START_REQUEST_ARMING
+	bool "The request count across the arming's presentation"
+
 config TEST_START_CAUSE_OTHER
 	bool "A start of the cause OTHER: the device arms"
 
@@ -294,6 +303,9 @@ config TEST_START_WRITE_SUSPEND_AT_ONCE
 config TEST_START_WRITE_ENTRY_RESET
 	bool "A hide pending, a removal past the hold-off, and a reset during it"
 
+config TEST_START_WRITE_ENTRY_RESET_KEYBOARD
+	bool "The same at the entry of the keyboard alone"
+
 config TEST_START_WRITE_RESTORE_KEYBOARD
 	bool "A restore at once under the keyboard alone"
 
@@ -335,6 +347,42 @@ config TEST_START_WRITE_ARM_PERSONA
 
 config TEST_START_WRITE_ARM_DRIVE
 	bool "Arming from the drive alone with a hide pending"
+
+config TEST_START_STORAGE_COMMAND
+	bool "The storage countdown from the configuration and a command without data"
+
+config TEST_START_STORAGE_READ
+	bool "The transfer blink of the host's reads"
+
+config TEST_START_STORAGE_TIMEOUT
+	bool "A storage time-out that the payload writes"
+
+config TEST_START_STORAGE_ZERO
+	bool "A storage time-out of 0, written with and without a countdown"
+
+config TEST_START_STORAGE_PERSONAS
+	bool "The storage countdown across the personas"
+
+config TEST_START_STORAGE_LATCHED
+	bool "The storage categories under a latched error"
+
+config TEST_START_STORAGE_FLAGS
+	bool "The storage categories under the payload's LED flags"
+
+config TEST_START_STORAGE_SUSPEND
+	bool "The storage countdown while the bus is suspended"
+
+config TEST_START_STORAGE_OWN_CALLS
+	bool "The storage countdown through the flow's own card calls"
+
+config TEST_START_STORAGE_LEAVE
+	bool "The storage countdown at a leave after the host's reads"
+
+config TEST_START_STORAGE_LEAVE_READING
+	bool "The storage categories at a leave under a host that reads"
+
+config TEST_START_STORAGE_ARMED
+	bool "The storage categories of an armed device"
 
 endchoice
 

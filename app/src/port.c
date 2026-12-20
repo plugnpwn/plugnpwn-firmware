@@ -12,12 +12,18 @@
  * than taken. Without the keyboard a report is dropped at once. An
  * attack mode statement presents its persona. The LED commands and
  * flags go to the status LED, and the current persona answers
- * the reserved variables that describe it.
+ * the reserved variables that describe it. The storage state answers the
+ * storage time-out with the time left and the storage activity, and takes a
+ * write of the time-out.
  *
  * A save and a restore of the attack mode go to the slot that keeps one.
  *
  * A hide and a restore of the payload's file go to the card writer, which
  * writes at once when it may and keeps the request otherwise.
+ *
+ * The host's request count reads as the value the payload wrote last, plus the
+ * host's requests for the configuration descriptor since, and stops at the
+ * largest value of the variable.
  */
 
 #include <errno.h>
@@ -29,12 +35,16 @@
 #include <zephyr/sys/byteorder.h>
 #include <zephyr/sys/util.h>
 
+#include <plugnpwn/usb_early.h>
 #include <plugnpwn/usb_keyboard.h>
 #include <plugnpwn/vm.h>
 
 #include "start_priv.h"
 
 LOG_MODULE_DECLARE(app, CONFIG_APP_LOG_LEVEL);
+
+/* $_HOST_CONFIGURATION_REQUEST_COUNT. */
+#define RESERVED_REQUEST_COUNT 0x429FU
 
 /* The reserved variables that describe the identity: $_CURRENT_VID, _PID and _ATTACKMODE. */
 #define RESERVED_CURRENT_VID        0x429BU
@@ -45,6 +55,10 @@ LOG_MODULE_DECLARE(app, CONFIG_APP_LOG_LEVEL);
 #define RESERVED_LOCK_FIRST 0x4290U
 #define RESERVED_LOCK_LAST  0x4296U
 
+/* $_STORAGE_ACTIVITY_TIMEOUT and $_STORAGE_ACTIVE. */
+#define RESERVED_STORAGE_TIMEOUT 0x4298U
+#define RESERVED_STORAGE_ACTIVE  0x42A4U
+
 BUILD_ASSERT(PNP_VM_REPORT_SIZE == PNP_USB_KEYBOARD_REPORT_SIZE,
 	     "the machine's reports must be the keyboard's");
 
@@ -52,6 +66,13 @@ static const uint8_t empty_report[PNP_VM_REPORT_SIZE];
 
 /* The last report submitted let every key go; so does the state before the first. */
 static bool last_empty = true;
+
+/*
+ * The request count as the payload wrote it last, and the library's count at
+ * that write. Both stay 0 until the first write: the count starts at the boot.
+ */
+static uint16_t request_written;
+static uint32_t request_base;
 
 static bool report_is_empty(const uint8_t report[PNP_VM_REPORT_SIZE])
 {
@@ -161,6 +182,22 @@ static void port_attackmode(void *ctx, const struct pnp_vm_attackmode *mode)
 	start_present(&id, START_WAIT_STATEMENT);
 }
 
+/*
+ * The value the payload wrote last, plus the host's requests for the
+ * configuration descriptor since, up to the variable's largest value.
+ */
+static uint16_t request_count(void)
+{
+	/* In 32 bits, the difference stays right across a wrap of the library's count. */
+	const uint32_t since = pnp_usb_early_request_count() - request_base;
+
+	if (since >= (uint32_t)(UINT16_MAX - request_written)) {
+		return UINT16_MAX;
+	}
+
+	return (uint16_t)(request_written + since);
+}
+
 static bool port_reserved_get(void *ctx, uint16_t id, uint16_t *value)
 {
 	uint16_t vid;
@@ -171,6 +208,9 @@ static bool port_reserved_get(void *ctx, uint16_t id, uint16_t *value)
 	ARG_UNUSED(ctx);
 
 	switch (id) {
+	case RESERVED_REQUEST_COUNT:
+		*value = request_count();
+		return true;
 	case RESERVED_CURRENT_ATTACKMODE:
 		*value = (uint16_t)mode;
 		return true;
@@ -180,6 +220,13 @@ static bool port_reserved_get(void *ctx, uint16_t id, uint16_t *value)
 		return true;
 	case RESERVED_CURRENT_PID:
 		*value = BSWAP_16(pid);
+		return true;
+	case RESERVED_STORAGE_TIMEOUT:
+		/* The time left, which the countdown moves between two reads. */
+		*value = start_storage_left();
+		return true;
+	case RESERVED_STORAGE_ACTIVE:
+		*value = start_storage_active() ? 1U : 0U;
 		return true;
 	default:
 		break;
@@ -191,7 +238,7 @@ static bool port_reserved_get(void *ctx, uint16_t id, uint16_t *value)
 		return true;
 	}
 
-	/* The machine's own value: the LED flags and the host's request count among them. */
+	/* The machine's own value: the LED flags among them. */
 	return false;
 }
 
@@ -199,7 +246,18 @@ static void port_reserved_set(void *ctx, uint16_t id, uint16_t value)
 {
 	ARG_UNUSED(ctx);
 
+	if (id == RESERVED_REQUEST_COUNT) {
+		/* The count goes on from the value written. */
+		request_written = value;
+		request_base = pnp_usb_early_request_count();
+	}
+
 	start_led_flag(id, value);
+
+	if (id == RESERVED_STORAGE_TIMEOUT) {
+		/* Also a write of the value that the variable holds. */
+		start_storage_timeout(value);
+	}
 }
 
 /* Returns once the persona has changed, if it does: the step does nothing after the call. */

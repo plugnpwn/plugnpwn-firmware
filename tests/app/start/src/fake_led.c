@@ -18,8 +18,19 @@
 /* Enough for the longest case: a change every 100 ms for 40 seconds. */
 #define EVENT_MAX 400U
 
+/*
+ * A change as the record keeps it: the uptime in 32 bits, which no case
+ * outlasts, and the colour and the state in a byte each. The image of a case
+ * fills nearly all the RAM of the test's target.
+ */
+struct record {
+	uint32_t ms;
+	uint8_t colour;
+	bool on;
+};
+
 static struct k_spinlock lock;
-static struct fake_led_event events[EVENT_MAX];
+static struct record events[EVENT_MAX];
 static size_t event_count;
 static uint32_t overflows;
 static uint32_t violations;
@@ -45,8 +56,8 @@ static void fake_set(void *ctx, enum pnp_status_led_colour colour, bool on)
 	}
 
 	if (event_count < EVENT_MAX) {
-		events[event_count].ms = now;
-		events[event_count].colour = colour;
+		events[event_count].ms = (uint32_t)now;
+		events[event_count].colour = (uint8_t)colour;
 		events[event_count].on = on;
 		event_count++;
 	} else {
@@ -91,7 +102,11 @@ size_t fake_led_events(int64_t from_ms, struct fake_led_event *out, size_t max)
 
 	for (size_t i = 0U; (i < event_count) && (n < max); i++) {
 		if (events[i].ms >= from_ms) {
-			out[n] = events[i];
+			out[n] = (struct fake_led_event){
+				.ms = events[i].ms,
+				.colour = (enum pnp_status_led_colour)events[i].colour,
+				.on = events[i].on,
+			};
 			n++;
 		}
 	}
@@ -118,7 +133,7 @@ void fake_led_state_at(int64_t ms, bool *red, bool *green)
 	*red = false;
 	*green = false;
 	for (size_t i = 0U; (i < event_count) && (events[i].ms <= ms); i++) {
-		if (events[i].colour == PNP_STATUS_LED_RED) {
+		if (events[i].colour == (uint8_t)PNP_STATUS_LED_RED) {
 			*red = events[i].on;
 		} else {
 			*green = events[i].on;
@@ -134,7 +149,8 @@ int64_t fake_led_first_on(enum pnp_status_led_colour colour, int64_t from_ms)
 	int64_t ms = -1;
 
 	for (size_t i = 0U; i < event_count; i++) {
-		if ((events[i].ms >= from_ms) && (events[i].colour == colour) && events[i].on) {
+		if ((events[i].ms >= from_ms) && (events[i].colour == (uint8_t)colour) &&
+		    events[i].on) {
 			ms = events[i].ms;
 			break;
 		}

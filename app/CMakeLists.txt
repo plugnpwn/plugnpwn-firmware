@@ -18,6 +18,7 @@ target_sources(app PRIVATE
   src/main.c
   src/port.c
   src/start.c
+  src/storage.c
 )
 
 # The code below locates the git index file for this repository and adds it as a dependency for

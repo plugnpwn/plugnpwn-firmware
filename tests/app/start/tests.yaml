@@ -226,6 +226,15 @@ tests:
   app.start.slot_restart:
     extra_configs:
       - CONFIG_TEST_START_SLOT_RESTART=y
+  app.start.request_count:
+    extra_configs:
+      - CONFIG_TEST_START_REQUEST_COUNT=y
+  app.start.request_restart:
+    extra_configs:
+      - CONFIG_TEST_START_REQUEST_RESTART=y
+  app.start.request_arming:
+    extra_configs:
+      - CONFIG_TEST_START_REQUEST_ARMING=y
   app.start.cause_other:
     extra_configs:
       - CONFIG_TEST_START_CAUSE_OTHER=y
@@ -305,6 +314,9 @@ tests:
     extra_configs:
       - CONFIG_TEST_START_WRITE_ENTRY_RESET=y
       - CONFIG_PNP_START_DRIVE_LEND_FIRST=n
+  app.start.write_entry_reset_keyboard:
+    extra_configs:
+      - CONFIG_TEST_START_WRITE_ENTRY_RESET_KEYBOARD=y
   app.start.write_restore_keyboard:
     extra_configs:
       - CONFIG_TEST_START_WRITE_RESTORE_KEYBOARD=y
@@ -347,3 +359,40 @@ tests:
   app.start.write_arm_drive:
     extra_configs:
       - CONFIG_TEST_START_WRITE_ARM_DRIVE=y
+  app.start.storage_command:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_COMMAND=y
+  app.start.storage_read:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_READ=y
+  app.start.storage_timeout:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_TIMEOUT=y
+  app.start.storage_zero:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_ZERO=y
+  app.start.storage_personas:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_PERSONAS=y
+  app.start.storage_latched:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_LATCHED=y
+  app.start.storage_flags:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_FLAGS=y
+  app.start.storage_suspend:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_SUSPEND=y
+  app.start.storage_own_calls:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_OWN_CALLS=y
+      - CONFIG_PNP_START_DRIVE_LEND_FIRST=n
+  app.start.storage_leave:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_LEAVE=y
+  app.start.storage_leave_reading:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_LEAVE_READING=y
+  app.start.storage_armed:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_ARMED=y

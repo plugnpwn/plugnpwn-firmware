@@ -205,10 +205,25 @@ BUILD_ASSERT(((SLOW_INIT_MS / DRIVE_LOOK_MS) + 2) <= LEND_RECORDS,
 /* A call that the host has seen act is recorded within this long. */
 #define CALL_RECORD_MS 1000
 
+/* $_HOST_CONFIGURATION_REQUEST_COUNT. */
+#define ID_REQUEST_COUNT 0x429FU
+
 /* The reserved variables of the persona: $_CURRENT_VID, _PID and _ATTACKMODE. */
 #define ID_CURRENT_VID        0x429BU
 #define ID_CURRENT_PID        0x429CU
 #define ID_CURRENT_ATTACKMODE 0x42A0U
+
+/* $_STORAGE_ACTIVITY_TIMEOUT and $_STORAGE_ACTIVE. */
+#define ID_STORAGE_TIMEOUT 0x4298U
+#define ID_STORAGE_ACTIVE  0x42A4U
+
+/*
+ * While a set with the drive is configured, the host's storage countdown runs
+ * from the storage time-out, 1000 ms at the start, and the transfer blink
+ * lasts this long after each read or write of the host.
+ */
+#define STORAGE_TIMEOUT_MS 1000
+#define STORAGE_TAIL_MS    200
 
 #define REPORT_SIZE 8U
 
@@ -524,6 +539,86 @@ static const uint8_t image_injecting_off[] = {
 /* RESTART_PAYLOAD, as vector v1/device-storage-payload writes it. */
 static const uint8_t image_restart[] = {
 	0xea, 0xf1,
+};
+
+/*
+ * STRING a
+ * VAR $K = ( $_HOST_CONFIGURATION_REQUEST_COUNT + 29 )
+ * INJECT_VAR $K
+ * $_HOST_CONFIGURATION_REQUEST_COUNT = FALSE
+ * ATTACKMODE HID VID_1209 PID_0001
+ * $K = ( $_HOST_CONFIGURATION_REQUEST_COUNT + 29 )
+ * INJECT_VAR $K
+ * $_HOST_CONFIGURATION_REQUEST_COUNT = 65534
+ * STRING b
+ *
+ * The reserved variable by its id, 0x429F, the rest as in image_hid_storage
+ * and image_statement_red. Usage 29 is the key z and usage 30 the key 1, so
+ * a key shows the count that the payload reads.
+ */
+static const uint8_t image_request_count[] = {
+	/* The pool: $K, the constant, the two ids as written, then the count to write. */
+	0xe8, 0xe8, 0x00, 0x00, 0x1d, 0x00, 0x12, 0x09, 0x00, 0x01, 0xfe, 0xff, 0xe8, 0xe8,
+	0x04, 0x00,
+	0xe8, 0x01, 0x00, 0x01, 0x9f, 0x42, 0x00, 0x02, 0xe8, 0x02,
+	0xe9, 0xe9, 0x00, 0x01,
+	0xe8, 0x01, 0x9f, 0x42, 0x67, 0x42, 0x00, 0x00,
+	0xf1, 0xf1, 0xf5, 0xf5, 0x00, 0x03, 0xf6, 0xf6, 0x00, 0x04, 0xf1, 0xf1,
+	0xe8, 0x01, 0x00, 0x01, 0x9f, 0x42, 0x00, 0x02, 0xe8, 0x02,
+	0xe9, 0xe9, 0x00, 0x01,
+	0xe8, 0x01, 0x9f, 0x42, 0x00, 0x05, 0x00, 0x00,
+	0x05, 0x00,
+};
+
+/*
+ * STRING a
+ * VAR $K = ( $_HOST_CONFIGURATION_REQUEST_COUNT + 29 )
+ * INJECT_VAR $K
+ * $_HOST_CONFIGURATION_REQUEST_COUNT = ( $_HOST_CONFIGURATION_REQUEST_COUNT + 2 )
+ * RESTART_PAYLOAD
+ *
+ * As image_request_count, RESTART_PAYLOAD as in image_restart.
+ */
+static const uint8_t image_request_restart[] = {
+	/* The pool: $K, then the constants. */
+	0xe8, 0xe8, 0x00, 0x00, 0x1d, 0x00, 0x02, 0x00, 0xe8, 0xe8,
+	0x04, 0x00,
+	0xe8, 0x01, 0x00, 0x01, 0x9f, 0x42, 0x00, 0x02, 0xe8, 0x02,
+	0xe9, 0xe9, 0x00, 0x01,
+	0xe8, 0x01, 0x9f, 0x42, 0x9f, 0x42, 0x00, 0x03, 0xe8, 0x02,
+	0xea, 0xf1,
+};
+
+/*
+ * STRING a
+ * $_HOST_CONFIGURATION_REQUEST_COUNT = 7
+ * ATTACKMODE HID VID_1209 PID_0001
+ *
+ * As image_request_count and image_statement_red.
+ */
+static const uint8_t image_request_arming[] = {
+	/* The pool: the two ids as written, then the count to write. */
+	0xe8, 0xe8, 0x12, 0x09, 0x00, 0x01, 0x07, 0x00, 0xe8, 0xe8,
+	0x04, 0x00,
+	0xe8, 0x01, 0x9f, 0x42, 0x00, 0x03, 0x00, 0x00,
+	0xf1, 0xf1, 0xf5, 0xf5, 0x00, 0x01, 0xf6, 0xf6, 0x00, 0x02, 0xf1, 0xf1,
+};
+
+static const uint8_t reports_a1[][REPORT_SIZE] = {
+	{0x00, 0x00, 0x04}, {0x00},
+	{0x00, 0x00, 0x1e}, {0x00},
+};
+static const uint8_t reports_1b[][REPORT_SIZE] = {
+	{0x00, 0x00, 0x1e}, {0x00},
+	{0x00, 0x00, 0x05}, {0x00},
+};
+static const uint8_t reports_a4[][REPORT_SIZE] = {
+	{0x00, 0x00, 0x04}, {0x00},
+	{0x00, 0x00, 0x21}, {0x00},
+};
+static const uint8_t reports_a8[][REPORT_SIZE] = {
+	{0x00, 0x00, 0x04}, {0x00},
+	{0x00, 0x00, 0x25}, {0x00},
 };
 
 /*
@@ -1112,6 +1207,18 @@ static const uint8_t image_off_hide_keyboard[] = {
 
 /*
  * ATTACKMODE OFF
+ * HIDE_PAYLOAD
+ * ATTACKMODE HID
+ * STRING a
+ *
+ * The statements as in image_off_hide_keyboard.
+ */
+static const uint8_t image_off_hide_keyboard_a[] = {
+	0xf0, 0xf0, 0xf0, 0xf0, 0xf8, 0xe9, 0xf1, 0xf1, 0xf1, 0xf1, 0x04, 0x00,
+};
+
+/*
+ * ATTACKMODE OFF
  * $A = 5
  * RESTORE_PAYLOAD
  * $A = 6
@@ -1127,6 +1234,244 @@ static const uint8_t no_room_code[] = {
 	0xf9, 0xe9,
 	0xe8, 0x01, 0x00, 0x01, 0x00, 0x03, 0x00, 0x00,
 	0xf1, 0xf1, 0xf1, 0xf1,
+};
+
+/*
+ * ATTACKMODE STORAGE
+ * LED_R
+ *
+ * The statement as vector first/mode-storage writes it, LED_R as in
+ * image_red_strokes: the payload's red shows where no category does, and no
+ * idle green comes after the end.
+ */
+static const uint8_t image_storage_red[] = {
+	0xf2, 0xf2, 0xf2, 0xf2, 0xec, 0xed,
+};
+
+/*
+ * ATTACKMODE STORAGE
+ * $_LED_SHOW_STORAGE_ACTIVITY = FALSE
+ *
+ * The write as in image_injecting_off: the variable by its word, 0x4285. The
+ * idle green shows after the end.
+ */
+static const uint8_t image_storage_activity_off[] = {
+	0xf2, 0xf2, 0xf2, 0xf2,
+	0xe8, 0x01, 0x85, 0x42, 0x67, 0x42, 0x00, 0x00,
+};
+
+/*
+ * ATTACKMODE STORAGE
+ * LED_R
+ * $_STORAGE_ACTIVITY_TIMEOUT = 3000
+ *
+ * As image_storage_red, the write as in image_request_count: the variable by
+ * its word, 0x4298.
+ */
+static const uint8_t image_storage_timeout[] = {
+	/* The pool: the time-out to write. */
+	0xe8, 0xe8, 0xb8, 0x0b, 0xe8, 0xe8,
+	0xf2, 0xf2, 0xf2, 0xf2,
+	0xec, 0xed,
+	0xe8, 0x01, 0x98, 0x42, 0x00, 0x01, 0x00, 0x00,
+};
+
+/* The time-out of image_storage_timeout. */
+#define TIMEOUT_WRITTEN_MS 3000
+
+/*
+ * VAR $D = 1000
+ * ATTACKMODE HID
+ * LED_R
+ * $_STORAGE_ACTIVITY_TIMEOUT = FALSE
+ * DELAY $D
+ * STRING a
+ * ATTACKMODE STORAGE
+ * DELAY $D
+ * $_STORAGE_ACTIVITY_TIMEOUT = 2000
+ * DELAY $D
+ * $_STORAGE_ACTIVITY_TIMEOUT = FALSE
+ *
+ * The delays as in image_storage_long_delay, the writes as in
+ * image_storage_timeout and image_request_count.
+ */
+static const uint8_t image_storage_zero[] = {
+	/* The pool: $D, then the time-out to write. */
+	0xe8, 0xe8, 0xe8, 0x03, 0xd0, 0x07, 0xe8, 0xe8,
+	0xf1, 0xf1, 0xf1, 0xf1,
+	0xec, 0xed,
+	0xe8, 0x01, 0x98, 0x42, 0x67, 0x42, 0x00, 0x00,
+	0xe7, 0xe9, 0x00, 0x01,
+	0x04, 0x00,
+	0xf2, 0xf2, 0xf2, 0xf2,
+	0xe7, 0xe9, 0x00, 0x01,
+	0xe8, 0x01, 0x98, 0x42, 0x00, 0x02, 0x00, 0x00,
+	0xe7, 0xe9, 0x00, 0x01,
+	0xe8, 0x01, 0x98, 0x42, 0x67, 0x42, 0x00, 0x00,
+};
+
+/* The delays and the time-out written of image_storage_zero. */
+#define ZERO_DELAY_MS   1000
+#define ZERO_WRITTEN_MS 2000
+
+/*
+ * VAR $D = 1000
+ * ATTACKMODE STORAGE
+ * $_STORAGE_ACTIVITY_TIMEOUT = 3000
+ * DELAY $D
+ * ATTACKMODE HID
+ * VAR $A = $_STORAGE_ACTIVITY_TIMEOUT
+ * VAR $K = ( $_STORAGE_ACTIVE + 29 )
+ * INJECT_VAR $K
+ * DELAY 500
+ * $K = ( $A - $_STORAGE_ACTIVITY_TIMEOUT )
+ * $K = ( $K + 29 )
+ * INJECT_VAR $K
+ * ATTACKMODE OFF
+ * DELAY $D
+ * ATTACKMODE HID STORAGE
+ * $K = ( $_STORAGE_ACTIVE + 29 )
+ * INJECT_VAR $K
+ *
+ * The statements, the reserved variables and the delays as in
+ * image_storage_registers, image_storage_timeout and image_storage_zero, the
+ * short delay as in image_delay. Usage 29 is the key z and usage 30 the key
+ * 1: under the keyboard alone the payload reads no storage activity and a
+ * time-out that stays, the keys z and z, and under the set of both the
+ * activity, the key 1.
+ */
+static const uint8_t image_storage_personas[] = {
+	/* The pool: $D, $A, $K, then the constants. */
+	0xe8, 0xe8, 0xe8, 0x03, 0x00, 0x00, 0x00, 0x00, 0xb8, 0x0b, 0x1d, 0x00, 0xe8, 0xe8,
+	0xf2, 0xf2, 0xf2, 0xf2,
+	0xe8, 0x01, 0x98, 0x42, 0x00, 0x04, 0x00, 0x00,
+	0xe7, 0xe9, 0x00, 0x01,
+	0xf1, 0xf1, 0xf1, 0xf1,
+	0xe8, 0x01, 0x00, 0x02, 0x98, 0x42, 0x00, 0x00,
+	0xe8, 0x01, 0x00, 0x03, 0xa4, 0x42, 0x00, 0x05, 0xe8, 0x02,
+	0xe9, 0xe9, 0x00, 0x03,
+	0x00, 0xff, 0x00, 0xf5,
+	0xe8, 0x01, 0x00, 0x03, 0x00, 0x02, 0x98, 0x42, 0xe8, 0x03,
+	0xe8, 0x01, 0x00, 0x03, 0x00, 0x03, 0x00, 0x05, 0xe8, 0x02,
+	0xe9, 0xe9, 0x00, 0x03,
+	0xf0, 0xf0, 0xf0, 0xf0,
+	0xe7, 0xe9, 0x00, 0x01,
+	0xf3, 0xf3, 0xf3, 0xf3,
+	0xe8, 0x01, 0x00, 0x03, 0xa4, 0x42, 0x00, 0x05, 0xe8, 0x02,
+	0xe9, 0xe9, 0x00, 0x03,
+};
+
+static const uint8_t reports_zz[][REPORT_SIZE] = {
+	{0x00, 0x00, 0x1d}, {0x00},
+	{0x00, 0x00, 0x1d}, {0x00},
+};
+
+/* The time-out and the long delay of image_storage_personas. */
+#define PERSONAS_TIMEOUT_MS 3000
+#define PERSONAS_DELAY_MS   1000
+
+/*
+ * VAR $D = 2500
+ * ATTACKMODE STORAGE
+ * LED_OFF
+ * $_STORAGE_ACTIVITY_TIMEOUT = 1000
+ * $_LED_SHOW_STORAGE_ACTIVITY = TRUE
+ * DELAY $D
+ * $_LED_SHOW_STORAGE_ACTIVITY = FALSE
+ * $_STORAGE_LEDS_ENABLED = TRUE
+ * DELAY $D
+ * $_STORAGE_LEDS_ENABLED = FALSE
+ * DELAY $D
+ *
+ * LED_OFF as in image_off_a, the writes as in image_storage_timeout and
+ * image_injecting_off, TRUE by its word, 0x4268, and the delays as in
+ * image_storage_zero.
+ */
+static const uint8_t image_storage_flags[] = {
+	/* The pool: $D, then the time-out to write. */
+	0xe8, 0xe8, 0xc4, 0x09, 0xe8, 0x03, 0xe8, 0xe8,
+	0xf2, 0xf2, 0xf2, 0xf2,
+	0xea, 0xed,
+	0xe8, 0x01, 0x98, 0x42, 0x00, 0x02, 0x00, 0x00,
+	0xe8, 0x01, 0x85, 0x42, 0x68, 0x42, 0x00, 0x00,
+	0xe7, 0xe9, 0x00, 0x01,
+	0xe8, 0x01, 0x85, 0x42, 0x67, 0x42, 0x00, 0x00,
+	0xe8, 0x01, 0x87, 0x42, 0x68, 0x42, 0x00, 0x00,
+	0xe7, 0xe9, 0x00, 0x01,
+	0xe8, 0x01, 0x87, 0x42, 0x67, 0x42, 0x00, 0x00,
+	0xe7, 0xe9, 0x00, 0x01,
+};
+
+/* The delay of image_storage_flags: each LED flag holds its value this long. */
+#define FLAGS_PHASE_MS 2500
+
+/*
+ * VAR $T = 10000
+ * ATTACKMODE STORAGE
+ * $_STORAGE_ACTIVITY_TIMEOUT = $T
+ * HIDE_PAYLOAD
+ *
+ * The write as in image_storage_timeout, the hide as in image_storage_hide.
+ */
+static const uint8_t image_storage_own_calls[] = {
+	/* The pool: $T. */
+	0xe8, 0xe8, 0x10, 0x27, 0xe8, 0xe8,
+	0xf2, 0xf2, 0xf2, 0xf2,
+	0xe8, 0x01, 0x98, 0x42, 0x00, 0x01, 0x00, 0x00,
+	0xf8, 0xe9,
+};
+
+/* The time-out of image_storage_own_calls: longer than the way to the hide's removal. */
+#define OWN_CALLS_TIMEOUT_MS 10000
+
+/*
+ * VAR $D = 1500
+ * ATTACKMODE STORAGE
+ * LED_R
+ * DELAY $D
+ * ATTACKMODE OFF
+ *
+ * As image_storage_red, the delay as in image_storage_zero, then OFF as in
+ * image_storage_off.
+ */
+static const uint8_t image_storage_leave[] = {
+	/* The pool: $D. */
+	0xe8, 0xe8, 0xdc, 0x05, 0xe8, 0xe8,
+	0xf2, 0xf2, 0xf2, 0xf2,
+	0xec, 0xed,
+	0xe7, 0xe9, 0x00, 0x01,
+	0xf0, 0xf0, 0xf0, 0xf0,
+};
+
+/* The delay of image_storage_leave. */
+#define LEAVE_DELAY_MS 1500
+
+/*
+ * ATTACKMODE STORAGE
+ * LED_R
+ * ATTACKMODE OFF
+ *
+ * As image_storage_red, then OFF as in image_storage_off.
+ */
+static const uint8_t image_storage_red_off[] = {
+	0xf2, 0xf2, 0xf2, 0xf2, 0xec, 0xed, 0xf0, 0xf0, 0xf0, 0xf0,
+};
+
+/*
+ * LED_OFF
+ * $_LED_SHOW_STORAGE_ACTIVITY = FALSE
+ * $_STORAGE_LEDS_ENABLED = FALSE
+ * ATTACKMODE HID VID_1209 PID_0001
+ *
+ * As image_off_statement, the writes as in image_storage_flags.
+ */
+static const uint8_t image_storage_armed[] = {
+	/* The pool: the two ids as written. */
+	0xe8, 0xe8, 0x12, 0x09, 0x00, 0x01, 0xe8, 0xe8,
+	0xea, 0xed,
+	0xe8, 0x01, 0x85, 0x42, 0x67, 0x42, 0x00, 0x00,
+	0xe8, 0x01, 0x87, 0x42, 0x67, 0x42, 0x00, 0x00,
+	0xf1, 0xf1, 0xf5, 0xf5, 0x00, 0x01, 0xf6, 0xf6, 0x00, 0x02, 0xf1, 0xf1,
 };
 /* clang-format on */
 
@@ -1547,15 +1892,52 @@ static uint32_t writes_released(void)
 }
 
 /*
+ * The host's storage countdown under the set with the drive that the host
+ * configured last, as the host's records tell it: from the first look after
+ * the configuration, and again from each command of the host to the drive.
+ * With nothing latched and nothing above the storage categories open from
+ * @p from_ms on, the LED shows red, once the transfer blink of the last read
+ * has passed, until the time-out has passed since the configuration and since
+ * the last command were sent; then green, at the latest once it has passed
+ * since that look and since the last command's status. The red is checked
+ * here; returns the time from which the green holds.
+ */
+static int64_t check_storage_red(int64_t from_ms)
+{
+	const int64_t red_until = MAX(host_config_ms(), host_drive_sent_ms()) + STORAGE_TIMEOUT_MS;
+	int64_t green_from;
+	int64_t red_from;
+	int64_t look;
+
+	/* The look that found the configuration comes before the countdown can run out. */
+	k_sleep(K_TIMEOUT_ABS_MS(red_until));
+	look = host_configured_look_ms();
+	zassert_true(look >= 0, "no look after the configuration");
+	red_from =
+		MAX(MAX(from_ms, look + LATE_MS), host_drive_done_ms() + STORAGE_TAIL_MS + LATE_MS);
+	green_from = MAX(look, host_drive_done_ms()) + STORAGE_TIMEOUT_MS;
+	TC_PRINT("configured at %lld ms, looked at %lld ms, last command from %lld to %lld ms\n",
+		 host_config_ms(), look, host_drive_sent_ms(), host_drive_done_ms());
+	if (red_from < red_until) {
+		check_led_steady(PNP_STATUS_LED_RED, red_from, red_until);
+	}
+
+	return MAX(from_ms, green_from + LATE_MS);
+}
+
+/*
  * The payload ran to its end, and the LED holds @p colour once injecting's
- * tail has passed. The test then takes the set off the bus. The flow
- * disconnected the early connect @p early times and disabled the stack
- * @p disables times. Returns the uptime at which the test found the end.
+ * tail has passed, and under a set with the drive once the host's storage
+ * countdown has run out, with red before. The test then takes the set off the
+ * bus. The flow disconnected the early connect @p early times and disabled
+ * the stack @p disables times. Returns the uptime at which the test found the
+ * end.
  */
 static int64_t check_end(enum pnp_status_led_colour colour, uint32_t early, uint32_t disables)
 {
 	const int64_t end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, 5000);
 	const int64_t first = host_first_config_ms();
+	int64_t shown = end + LED_TAIL_MS + LATE_MS;
 
 	/* No step, and no return of a statement, within the hold-off. */
 	if ((pnp_usb_device_functions() & PNP_USB_FN_KEYBOARD) != 0U) {
@@ -1566,7 +1948,11 @@ static int64_t check_end(enum pnp_status_led_colour colour, uint32_t early, uint
 
 	zassert_true(end >= (first + HOLD_OFF_MS),
 		     "the payload ended %lld ms after the first configuration", end - first);
-	check_led_solid(colour, end + LED_TAIL_MS + LATE_MS);
+	if ((pnp_usb_device_functions() & PNP_USB_FN_DRIVE) != 0U) {
+		shown = check_storage_red(shown);
+	}
+
+	check_led_solid(colour, shown);
 	host_down();
 	check_disconnects(early, disables + 1U);
 	/* The start's read, the withdraw of every lend, and every card call on the file. */
@@ -1970,7 +2356,9 @@ static void check_drive_down(uint32_t early, uint32_t disables, uint32_t release
 /*
  * The armed device presented the drive alone at @p presented_ms, with nothing
  * latched. The host lets the enumeration category show, then configures the
- * drive, after which the LED shows idle.
+ * drive. The look that finds it configured makes no card call: the host's
+ * storage countdown shows from that look, red, then green once it has run
+ * out.
  */
 static void check_armed_idle(int64_t presented_ms)
 {
@@ -1983,7 +2371,7 @@ static void check_armed_idle(int64_t presented_ms)
 	/* The change of persona shows for its minimum time after the presentation, at most. */
 	check_led_blink(PNP_STATUS_LED_GREEN, presented_ms + LED_5HZ_MS + LATE_MS,
 			host_config_ms() - LED_REFRESH_MS, LED_2HZ_MS, 2U);
-	check_led_solid(PNP_STATUS_LED_GREEN, host_config_ms() + LATE_MS);
+	check_led_solid(PNP_STATUS_LED_GREEN, check_storage_red(host_config_ms() + LATE_MS));
 }
 
 /*
@@ -3657,7 +4045,7 @@ ZTEST(start, test_led_off_early_end)
  * LED_OFF, then a statement whose keyboard no host configures: the device
  * that the third time-out arms is not dark. Arming opens the LED's gates
  * again, the change of persona shows from the arming's removal on, and the
- * enumeration and idle categories after it.
+ * enumeration category and the host's storage countdown after it.
  */
 ZTEST(start, test_led_off_no_host)
 {
@@ -4737,6 +5125,102 @@ ZTEST(start, test_slot_restart)
 	check_running();
 }
 
+/* $_HOST_CONFIGURATION_REQUEST_COUNT, as the port answers it now. */
+static uint16_t request_count_read(void)
+{
+	uint16_t value;
+
+	zassert_true(start_port.reserved_get(NULL, ID_REQUEST_COUNT, &value),
+		     "the port does not answer the request count");
+
+	return value;
+}
+
+/*
+ * The host's request count. The payload reads the requests for the
+ * configuration descriptor since the boot: one, at the default keyboard's
+ * configuration. A write of 0 and a new presentation read that presentation's
+ * one request. After a write of 65534, two more requests of the host read
+ * 65535, the largest value of the variable.
+ */
+ZTEST(start, test_request_count)
+{
+	uint16_t value;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_REQUEST_COUNT);
+
+	disk_prepare_volume(true, image_request_count, sizeof(image_request_count));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a1, ARRAY_SIZE(reports_a1));
+
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the default keyboard did not leave");
+	host_attach(&desc);
+	check_desc(TEST_VID, TEST_PID, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+	host_configure();
+	check_typed(reports_1b, ARRAY_SIZE(reports_1b));
+
+	value = request_count_read();
+	zassert_equal(value, 65534U, "count %u after the write", value);
+	host_request_config();
+	value = request_count_read();
+	zassert_equal(value, UINT16_MAX, "count %u after one request", value);
+	host_request_config();
+	value = request_count_read();
+	zassert_equal(value, UINT16_MAX, "count %u after two requests", value);
+	check_complete(0U, 1U);
+}
+
+/*
+ * The count goes on across restarts of the payload: each run types the count
+ * that it reads, then writes the count with 2 added. Between two runs the host
+ * requests the configuration descriptor, once, then twice.
+ */
+ZTEST(start, test_request_restart)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_REQUEST_RESTART);
+
+	disk_prepare_volume(true, image_request_restart, sizeof(image_request_restart));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	/* The default keyboard's configuration made the first request. */
+	check_identity_default();
+	check_typed(reports_a1, ARRAY_SIZE(reports_a1));
+	/* 1 and 2 written, and one request. */
+	host_request_config();
+	check_typed(reports_a4, ARRAY_SIZE(reports_a4));
+	/* 4 and 2 written, and two requests. */
+	host_request_config();
+	host_request_config();
+	check_typed(reports_a8, ARRAY_SIZE(reports_a8));
+	check_running();
+}
+
+/*
+ * The count goes on across the arming's presentation: a write of 7, then a
+ * statement whose keyboard no host configures. The host configures the armed
+ * device's drive once, and the port answers 8.
+ */
+ZTEST(start, test_request_arming)
+{
+	uint16_t value;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_REQUEST_ARMING);
+
+	disk_prepare_volume(true, image_request_arming, sizeof(image_request_arming));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)check_statement_no_host();
+	value = request_count_read();
+	zassert_equal(value, 8U, "count %u after the arming's configuration", value);
+}
+
 /* Any start but a power-on arms the device, and the payload is not read. */
 ZTEST(start, test_cause_other)
 {
@@ -5611,6 +6095,79 @@ ZTEST(start, test_write_entry_reset)
 }
 
 /*
+ * Work pending at the entry of the keyboard alone, with a card slow enough
+ * that the write outlasts the hold-off: a leading OFF, a hide, then the
+ * keyboard. The look that first finds the keyboard configured removes the
+ * file. The host resets the bus during the removal, and does not configure the
+ * keyboard again. The wait for the host does not end on what that look found:
+ * no report is submitted, and a time-out from the look after the removal,
+ * which found the configuration gone, presents the keyboard again. The set has
+ * no drive, so nothing is lent. The host then configures the keyboard, and the
+ * text arrives.
+ */
+ZTEST(start, test_write_entry_reset_keyboard)
+{
+	struct host_call removal;
+	struct host_call card;
+	int64_t reset;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_ENTRY_RESET_KEYBOARD);
+
+	disk_prepare_volume(true, image_off_hide_keyboard_a, sizeof(image_off_hide_keyboard_a));
+	disk_set_init(0, 0, true);
+	/* The start's read is the card's first initialisation, the removal its second. */
+	disk_set_init_at(2U, 0, PAST_HOLD_INIT_MS);
+	flow_start_kept();
+
+	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
+		      "the kept request did not come back cancelled");
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
+	host_attach(&desc);
+	check_desc_default();
+	zassert_equal(disk_writes(), 0U, "%u writes before the configuration", disk_writes());
+	host_configure();
+
+	/* The removal runs once the card's initialisation for it has begun. */
+	zassert_true(WAIT_FOR(disk_inits() >= 2U, 1000 * USEC_PER_MSEC, k_msleep(1)),
+		     "the file was not removed");
+	reset = k_uptime_get();
+	host_reset();
+
+	zassert_true(WAIT_FOR(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U) >= 1U,
+			      (PAST_HOLD_INIT_MS + 1000) * USEC_PER_MSEC, k_msleep(1)),
+		     "the removal did not return");
+	calls_get(HOST_CALL_CARD_REMOVE, &card, 1U);
+	check_card_call(&card, PNP_CARD_OK);
+	TC_PRINT("first configuration at %lld ms, reset at %lld ms\n", host_first_config_ms(),
+		 reset);
+	zassert_true(card.called_ms <= reset, "removed after the reset");
+	zassert_true(card.returned_ms > (host_first_config_ms() + HOLD_OFF_MS),
+		     "the removal returned within the hold-off");
+
+	zassert_ok(host_wait_removed(K_TIMEOUT_ABS_MS(card.returned_ms +
+						      CONFIG_PNP_START_ENUM_TIMEOUT_MS + 1000)),
+		   "the keyboard was not presented again");
+	zassert_equal(host_submit_count(), 0U, "a report was submitted");
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	TC_PRINT("the removal of the file returned at %lld ms, the time-out at %lld ms\n",
+		 card.returned_ms, removal.called_ms);
+	zassert_between_inclusive(removal.called_ms - card.returned_ms,
+				  CONFIG_PNP_START_ENUM_TIMEOUT_MS,
+				  CONFIG_PNP_START_ENUM_TIMEOUT_MS + LATE_MS,
+				  "the time-out came %lld ms after the removal of the file",
+				  removal.called_ms - card.returned_ms);
+	zassert_equal(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U), 1U,
+		      "the file was removed again");
+	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 0U, "the card was lent");
+
+	check_reconnected(true);
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	check_no_file();
+	check_marked();
+	check_complete(1U, 1U);
+}
+
+/*
  * A restore at once under the keyboard alone, after a hide and a store: the
  * file holds the image with the register's new value, written before the
  * text after the restore.
@@ -6303,6 +6860,838 @@ ZTEST(start, test_write_arm_drive)
 	zassert_equal(host_wait_removed(K_MSEC(QUIET_MS)), -EAGAIN, "the drive left the bus");
 	check_armed_write();
 	check_drive_down(1U, 2U, 1U);
+}
+
+/* TEST UNIT READY, a command without data. Returns its status. */
+static uint8_t storage_test_unit_ready(void)
+{
+	uint8_t cb[BOT_CB_MAX];
+	const size_t len = bot_cb_test_unit_ready(cb);
+
+	return drive_command(cb, len, NULL, 0U);
+}
+
+/* One read of the host: READ (10) of the first block. Returns its status. */
+static uint8_t storage_read(void)
+{
+	uint8_t block[DISK_SECTOR_SIZE];
+	uint8_t cb[BOT_CB_MAX];
+	const size_t len = bot_cb_read(cb, 0U, 1U);
+
+	return drive_command(cb, len, block, sizeof(block));
+}
+
+/* $_STORAGE_ACTIVE, as the port answers the payload now. */
+static bool storage_active(void)
+{
+	uint16_t value = UINT16_MAX;
+
+	zassert_true(start_port.reserved_get(NULL, ID_STORAGE_ACTIVE, &value));
+	zassert_true(value <= 1U, "$_STORAGE_ACTIVE %u", value);
+
+	return value == 1U;
+}
+
+/* $_STORAGE_ACTIVITY_TIMEOUT, as the port answers the payload now: the time left. */
+static uint16_t storage_left(void)
+{
+	uint16_t value = 0U;
+
+	zassert_true(start_port.reserved_get(NULL, ID_STORAGE_TIMEOUT, &value));
+
+	return value;
+}
+
+/*
+ * The time left of a countdown that started from @p reload_ms at an event
+ * between @p event_from_ms and @p event_to_ms, with no event since: the port
+ * answers the time-out less the time since then, which the uptimes around its
+ * answer bound. Returns the time left.
+ */
+static uint16_t check_left(int64_t reload_ms, int64_t event_from_ms, int64_t event_to_ms)
+{
+	const int64_t before = k_uptime_get();
+	const uint16_t left = storage_left();
+	const int64_t after = k_uptime_get();
+	const int64_t min = CLAMP(reload_ms - (after - event_from_ms), 0, reload_ms);
+	const int64_t max = CLAMP(reload_ms - (before - MIN(event_to_ms, before)), 0, reload_ms);
+
+	TC_PRINT("%u ms left at %lld ms, of %lld ms from an event from %lld to %lld ms\n", left,
+		 before, reload_ms, event_from_ms, event_to_ms);
+	zassert_between_inclusive(left, min, max, "%u ms left, not %lld to %lld ms", left, min,
+				  max);
+
+	return left;
+}
+
+/*
+ * Waits until the record holds two looks of the flow from @p from_ms on: the
+ * first of them has then run to its end, with the call of the storage state
+ * that comes after its record. Returns the uptime at which the test found the
+ * second.
+ */
+static int64_t looks_wait(int64_t from_ms)
+{
+	int64_t gap;
+
+	zassert_true(WAIT_FOR(host_looks(from_ms, k_uptime_get(), &gap) >= 2U,
+			      ((2 * DRIVE_LOOK_MS) + LATE_MS) * USEC_PER_MSEC, k_msleep(1)),
+		     "no two looks from %lld ms on", from_ms);
+
+	return k_uptime_get();
+}
+
+/*
+ * The transfer blink of a read that went from @p sent_ms to @p done_ms, over a
+ * layer that is not red: red at once, and green half a blink period later.
+ */
+static void check_transfer_blink(int64_t sent_ms, int64_t done_ms)
+{
+	int64_t green = -1;
+	int64_t red;
+
+	k_sleep(K_TIMEOUT_ABS_MS(done_ms + STORAGE_TAIL_MS));
+	red = fake_led_first_on(PNP_STATUS_LED_RED, sent_ms);
+	if (red >= 0) {
+		green = fake_led_first_on(PNP_STATUS_LED_GREEN, red);
+	}
+
+	TC_PRINT("read from %lld to %lld ms: red at %lld ms, green at %lld ms\n", sent_ms, done_ms,
+		 red, green);
+	zassert_between_inclusive(red, sent_ms, done_ms + LATE_MS, "red at %lld ms", red);
+	zassert_within(green - red, LED_5HZ_MS / 2, LED_REFRESH_MS, "green %lld ms after red",
+		       green - red);
+}
+
+/*
+ * The drive alone with the payload's red, and a host that sends one command
+ * without data. The look that finds the set configured starts the host's
+ * storage countdown from the time-out at the start, and the payload reads the
+ * activity and the time left. With no event of the host the countdown runs
+ * out: the payload reads no activity, and green shows over the payload's red.
+ * TEST UNIT READY starts the countdown again: red without the transfer blink
+ * until it has run out, then green again.
+ */
+ZTEST(start, test_storage_command)
+{
+	int64_t configured;
+	int64_t seen;
+	int64_t sent;
+	int64_t done;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_COMMAND);
+
+	disk_prepare_volume(true, image_storage_red, sizeof(image_storage_red));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	configured = k_uptime_get();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	check_first_lend();
+	host_drive_lun(&lun);
+
+	seen = looks_wait(configured);
+	zassert_true(storage_active(), "no storage activity after the configuration");
+	(void)check_left(STORAGE_TIMEOUT_MS, host_configured_look_ms(), seen);
+
+	/* The countdown runs out by the time-out after the look, and the hold-off with it. */
+	check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	k_sleep(K_TIMEOUT_ABS_MS(seen + STORAGE_TIMEOUT_MS + LATE_MS + QUIET_MS));
+	zassert_false(storage_active(), "storage activity after the countdown ran out");
+	zassert_equal(storage_left(), 0U, "time left after the countdown ran out");
+	check_led_steady(PNP_STATUS_LED_GREEN, seen + STORAGE_TIMEOUT_MS + LATE_MS, k_uptime_get());
+
+	zassert_equal(storage_test_unit_ready(), BOT_STATUS_PASSED, "TEST UNIT READY failed");
+	sent = host_drive_sent_ms();
+	done = host_drive_done_ms();
+	zassert_true(storage_active(), "no storage activity after the command");
+	(void)check_left(STORAGE_TIMEOUT_MS, sent, done);
+	k_sleep(K_TIMEOUT_ABS_MS(sent + STORAGE_TIMEOUT_MS));
+	check_led_steady(PNP_STATUS_LED_RED, done + LATE_MS, sent + STORAGE_TIMEOUT_MS);
+	check_led_solid(PNP_STATUS_LED_GREEN, done + STORAGE_TIMEOUT_MS + LATE_MS);
+	zassert_false(storage_active(), "storage activity after the countdown ran out");
+	check_drive_down(0U, 0U, 1U);
+}
+
+/*
+ * The drive alone, with the activity's categories hidden by their flag, under
+ * the idle green. A read starts the countdown again from the time-out, and
+ * the transfer blink shows over the green. Under reads that follow each other
+ * the blink runs on at its period, and it ends 200 ms after the last read.
+ */
+ZTEST(start, test_storage_read)
+{
+	struct fake_led_event events[32];
+	int64_t last_on = -1;
+	int64_t first;
+	int64_t sent;
+	int64_t done;
+	int64_t end;
+	size_t on = 0U;
+	size_t n;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_READ);
+
+	disk_prepare_volume(true, image_storage_activity_off, sizeof(image_storage_activity_off));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	check_first_lend();
+	host_drive_lun(&lun);
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	k_sleep(K_TIMEOUT_ABS_MS(end + QUIET_MS));
+	check_led_steady(PNP_STATUS_LED_GREEN, end + LATE_MS, k_uptime_get());
+
+	zassert_equal(storage_read(), BOT_STATUS_PASSED, "the read failed");
+	sent = host_drive_sent_ms();
+	done = host_drive_done_ms();
+	(void)check_left(STORAGE_TIMEOUT_MS, sent, done);
+	check_transfer_blink(sent, done);
+
+	/* Reads one after the other for three tails of the blink, once the first blink is over. */
+	k_sleep(K_TIMEOUT_ABS_MS(done + QUIET_MS));
+	first = k_uptime_get();
+	while (k_uptime_get() < (first + (3 * STORAGE_TAIL_MS))) {
+		zassert_equal(storage_read(), BOT_STATUS_PASSED, "the read failed");
+		k_msleep(STORAGE_TAIL_MS / 4);
+	}
+
+	sent = host_drive_sent_ms();
+	done = host_drive_done_ms();
+	check_led_solid(PNP_STATUS_LED_GREEN, done + STORAGE_TAIL_MS + LATE_MS);
+	n = fake_led_events(first, events, ARRAY_SIZE(events));
+	for (size_t i = 0U; i < n; i++) {
+		if ((events[i].colour != PNP_STATUS_LED_RED) || !events[i].on) {
+			continue;
+		}
+
+		if (last_on >= 0) {
+			zassert_within(events[i].ms - last_on, LED_5HZ_MS, LED_REFRESH_MS,
+				       "red on after %lld ms", events[i].ms - last_on);
+		}
+
+		last_on = events[i].ms;
+		on++;
+	}
+
+	TC_PRINT("reads from %lld to %lld ms: red on %zu times, last at %lld ms, last change at "
+		 "%lld ms\n",
+		 first, done, on, last_on, (n > 0U) ? events[n - 1U].ms : -1);
+	zassert_true(on >= ((done - first) / LED_5HZ_MS), "red turned on %zu times", on);
+	/* The last half of the blink began at least half a period after the last read. */
+	zassert_true((n > 0U) && (events[n - 1U].ms >= (sent + (STORAGE_TAIL_MS / 2))),
+		     "the blink ended before %lld ms", sent + (STORAGE_TAIL_MS / 2));
+	check_drive_down(0U, 0U, 1U);
+}
+
+/*
+ * The payload writes a storage time-out of 3000 ms once the hold-off has
+ * passed: the countdown starts again from it, and the payload reads the time
+ * left, which the countdown moves between two reads. Red shows until the
+ * time-out has passed, with no event of the host. TEST UNIT READY starts the
+ * countdown again from the time-out written.
+ */
+ZTEST(start, test_storage_timeout)
+{
+	int64_t written;
+	int64_t sent;
+	int64_t done;
+	int64_t end;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_TIMEOUT);
+
+	disk_prepare_volume(true, image_storage_timeout, sizeof(image_storage_timeout));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	check_first_lend();
+	host_drive_lun(&lun);
+
+	/* The write comes after the hold-off, and before the end. */
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	written = host_config_ms() + HOLD_OFF_MS;
+	zassert_true(storage_active(), "no storage activity after the write");
+	(void)check_left(TIMEOUT_WRITTEN_MS, written, end);
+	k_msleep(QUIET_MS);
+	(void)check_left(TIMEOUT_WRITTEN_MS, written, end);
+	k_sleep(K_TIMEOUT_ABS_MS(written + TIMEOUT_WRITTEN_MS));
+	check_led_steady(PNP_STATUS_LED_RED, end + LATE_MS, written + TIMEOUT_WRITTEN_MS);
+	k_sleep(K_TIMEOUT_ABS_MS(end + TIMEOUT_WRITTEN_MS + LATE_MS));
+	zassert_false(storage_active(), "storage activity after the countdown ran out");
+	zassert_equal(storage_left(), 0U, "time left after the countdown ran out");
+
+	zassert_equal(storage_test_unit_ready(), BOT_STATUS_PASSED, "TEST UNIT READY failed");
+	sent = host_drive_sent_ms();
+	done = host_drive_done_ms();
+	(void)check_left(TIMEOUT_WRITTEN_MS, sent, done);
+	k_sleep(K_TIMEOUT_ABS_MS(sent + TIMEOUT_WRITTEN_MS));
+	check_led_steady(PNP_STATUS_LED_RED, done + LATE_MS, sent + TIMEOUT_WRITTEN_MS);
+	check_led_solid(PNP_STATUS_LED_GREEN, done + TIMEOUT_WRITTEN_MS + LATE_MS);
+	check_drive_down(0U, 0U, 1U);
+}
+
+/*
+ * A storage time-out of 0. Written under the keyboard alone, where nothing
+ * counts down, it opens no category: the payload's red stays until the
+ * stroke. The drive alone then counts down from 0, and its inactive category
+ * shows from the look that finds it configured, through the delay. A time-out
+ * of 2000 ms written then shows red, and 0 written while the countdown runs
+ * shows green at once. The host's commands find no time left after that.
+ */
+ZTEST(start, test_storage_zero)
+{
+	int64_t from;
+	int64_t joined;
+	int64_t green;
+	int64_t red;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_ZERO);
+
+	disk_prepare_volume(true, image_storage_zero, sizeof(image_storage_zero));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	zassert_false(storage_active(), "storage activity under the keyboard alone");
+	zassert_equal(storage_left(), 0U, "time left after a write of 0");
+	/* LED_R at the hold-off's end, the write of 0 and its delay: red until the stroke. */
+	check_led_steady(PNP_STATUS_LED_RED, joined + HOLD_OFF_MS + LATE_MS,
+			 host_first_submit_ms(joined) - LED_REFRESH_MS);
+
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the keyboard did not leave");
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+	zassert_true(WAIT_FOR(host_configured_look_ms() >= 0, LATE_MS * USEC_PER_MSEC, k_msleep(1)),
+		     "no look after the configuration");
+
+	/* Green once the change of persona has shown its minimum time, until the write. */
+	from = MAX(host_configured_look_ms(), host_connect_ms() + LED_5HZ_MS) + LATE_MS;
+	k_sleep(K_TIMEOUT_ABS_MS(from));
+	zassert_false(storage_active(), "storage activity with a time-out of 0");
+	zassert_true(WAIT_FOR(fake_led_first_on(PNP_STATUS_LED_RED, from) >= 0,
+			      (ZERO_DELAY_MS + 1000) * USEC_PER_MSEC, k_msleep(1)),
+		     "no red after the delay");
+	red = fake_led_first_on(PNP_STATUS_LED_RED, from);
+	TC_PRINT("looked at %lld ms, red at %lld ms\n", host_configured_look_ms(), red);
+	zassert_true(red >= (host_configured_look_ms() + ZERO_DELAY_MS), "red at %lld ms", red);
+	check_led_steady(PNP_STATUS_LED_GREEN, from, red);
+	zassert_true(storage_active(), "no storage activity after the write of 2000 ms");
+	(void)check_left(ZERO_WRITTEN_MS, red - LED_REFRESH_MS, red);
+
+	zassert_true(WAIT_FOR(fake_led_first_on(PNP_STATUS_LED_GREEN, red) >= 0,
+			      (ZERO_DELAY_MS + 1000) * USEC_PER_MSEC, k_msleep(1)),
+		     "no green after the delay");
+	green = fake_led_first_on(PNP_STATUS_LED_GREEN, red);
+	TC_PRINT("green again at %lld ms\n", green);
+	zassert_between_inclusive(green - red, ZERO_DELAY_MS - LED_REFRESH_MS,
+				  ZERO_DELAY_MS + LATE_MS, "green %lld ms after red", green - red);
+	check_led_steady(PNP_STATUS_LED_RED, red, green);
+
+	k_sleep(K_TIMEOUT_ABS_MS(green + LATE_MS));
+	for (int i = 0; i < 2; i++) {
+		zassert_equal(storage_test_unit_ready(), BOT_STATUS_PASSED,
+			      "TEST UNIT READY failed");
+		zassert_false(storage_active(), "storage activity after a command");
+		zassert_equal(storage_left(), 0U, "time left after a command");
+	}
+
+	check_led_solid(PNP_STATUS_LED_GREEN, green + LATE_MS);
+	check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, 0);
+	check_drive_down(0U, 1U, 1U);
+}
+
+/*
+ * The countdown across the personas. Under the drive alone the payload writes
+ * a time-out of 3000 ms and lets 1000 ms pass, with the host silent, before
+ * it presents the keyboard alone: the leave ends the countdown with the time
+ * left then. That time stays under the keyboard alone, where the payload
+ * reads no activity and no red shows, and under OFF, where only the payload's
+ * processing blink shows. The set of both then counts down from the time-out
+ * again, from the look that finds it configured: the payload reads the
+ * activity.
+ */
+ZTEST(start, test_storage_personas)
+{
+	const struct host_report *reports;
+	struct host_call removals[2];
+	int64_t written;
+	int64_t from;
+	int64_t red;
+	uint16_t kept;
+	uint16_t left;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_PERSONAS);
+
+	disk_prepare_volume(true, image_storage_personas, sizeof(image_storage_personas));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	check_first_lend();
+	written = host_config_ms() + HOLD_OFF_MS;
+
+	/* The write is the last event: the delay passes between it and the leave. */
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the drive did not leave");
+	calls_get(HOST_CALL_REMOVE, removals, 1U);
+	kept = storage_left();
+	TC_PRINT("written after %lld ms, removed at %lld ms: %u ms kept\n", written,
+		 removals[0].called_ms, kept);
+	zassert_between_inclusive(kept, PERSONAS_TIMEOUT_MS - (removals[0].called_ms - written),
+				  PERSONAS_TIMEOUT_MS - PERSONAS_DELAY_MS, "%u ms kept", kept);
+	zassert_false(storage_active(), "storage activity once the drive had left");
+
+	host_attach(&desc);
+	check_desc_default();
+	/* Once the change of persona has shown its minimum time from before the presentation. */
+	from = host_connect_ms() + LED_5HZ_MS + LATE_MS;
+	host_configure();
+	check_interfaces(classes_keyboard, ARRAY_SIZE(classes_keyboard));
+	check_typed(reports_zz, ARRAY_SIZE(reports_zz));
+	zassert_equal(storage_left(), kept, "the time left moved under the keyboard alone");
+	/* Injecting and processing blink green; OFF comes only after the second stroke. */
+	(void)host_reports(&reports);
+	red = fake_led_first_on(PNP_STATUS_LED_RED, from);
+	zassert_true((red < 0) || (red >= reports[2].ms), "red at %lld ms under the keyboard alone",
+		     red);
+
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the keyboard did not leave");
+	calls_get(HOST_CALL_REMOVE, removals, 2U);
+	zassert_false(storage_active(), "storage activity under OFF");
+	zassert_equal(storage_left(), kept, "the time left moved under OFF");
+	/* Once injecting's tail has passed, within the delay under OFF. */
+	k_sleep(K_TIMEOUT_ABS_MS(removals[1].returned_ms + PERSONAS_DELAY_MS));
+	check_led_blink(PNP_STATUS_LED_GREEN, removals[1].returned_ms + LED_TAIL_MS + LATE_MS,
+			removals[1].returned_ms + PERSONAS_DELAY_MS, LED_4HZ_MS, 2U);
+
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_typed(reports_1, ARRAY_SIZE(reports_1));
+	left = check_left(PERSONAS_TIMEOUT_MS, host_configured_look_ms(), k_uptime_get());
+	zassert_true(left > kept, "%u ms left, %u ms kept", left, kept);
+	check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	check_drive_down(0U, 2U, 1U);
+}
+
+/*
+ * A payload whose pool never closes: the device arms with the invalid
+ * indication latched, and the host configures the drive. The host's commands
+ * still start the countdown, and a read opens the transfer blink, but none of
+ * the three storage categories shows: the LED blinks red at 2 Hz, dark in
+ * between, through the countdown, the read and the countdown's end, and
+ * green never lights.
+ */
+ZTEST(start, test_storage_latched)
+{
+	struct host_call lend;
+	int64_t presented;
+	size_t periods;
+	int64_t sent;
+	int64_t done;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_LATCHED);
+
+	disk_prepare_volume(true, image_statement, UNCLOSED_LEN);
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	presented = check_error(PNP_START_ERROR_INVALID, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	(void)looks_wait(k_uptime_get());
+	zassert_true(storage_active(), "no storage activity after the configuration");
+
+	zassert_equal(storage_read(), BOT_STATUS_PASSED, "the read failed");
+	sent = host_drive_sent_ms();
+	done = host_drive_done_ms();
+	zassert_true(storage_active(), "no storage activity after the read");
+	(void)check_left(STORAGE_TIMEOUT_MS, sent, done);
+	k_sleep(K_TIMEOUT_ABS_MS(done + STORAGE_TIMEOUT_MS + LATE_MS));
+	zassert_false(storage_active(), "storage activity after the countdown ran out");
+	k_msleep(QUIET_MS);
+	periods = (size_t)((k_uptime_get() - presented) / LED_2HZ_MS);
+	check_led_red_blink(presented + LATE_MS, INT64_MAX, LED_2HZ_MS, periods - 1U);
+	zassert_equal(fake_led_violations(), 0U, "both halves were lit");
+	zassert_equal(fake_led_overflows(), 0U, "the record of the LED is full");
+	check_drive_down(0U, 0U, 1U);
+}
+
+/*
+ * The drive alone after LED_OFF. The payload shows the activity's categories
+ * again with their flag, then hides them and shows the transfer blink with
+ * its flag, then hides the blink too, each for FLAGS_PHASE_MS. A read in each
+ * phase shows what the flags let through: red without the blink, and green
+ * once the countdown has run out; the blink until its tail has passed since
+ * the read, and dark after it; and nothing.
+ */
+ZTEST(start, test_storage_flags)
+{
+	struct fake_led_event events[8];
+	struct fake_led_event event;
+	int64_t shown;
+	int64_t phase;
+	int64_t sent;
+	int64_t done;
+	size_t n;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_FLAGS);
+
+	disk_prepare_volume(true, image_storage_flags, sizeof(image_storage_flags));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	check_first_lend();
+	host_drive_lun(&lun);
+
+	/* The countdown from the write of the time-out, shown by the flag after LED_OFF. */
+	phase = host_config_ms() + HOLD_OFF_MS - LATE_MS;
+	zassert_true(WAIT_FOR(fake_led_first_on(PNP_STATUS_LED_RED, phase) >= 0,
+			      (HOLD_OFF_MS + 1000) * USEC_PER_MSEC, k_msleep(1)),
+		     "no red after the hold-off");
+	shown = fake_led_first_on(PNP_STATUS_LED_RED, phase);
+	k_sleep(K_TIMEOUT_ABS_MS(shown + QUIET_MS));
+	zassert_equal(storage_read(), BOT_STATUS_PASSED, "the read failed");
+	sent = host_drive_sent_ms();
+	done = host_drive_done_ms();
+	k_sleep(K_TIMEOUT_ABS_MS(shown + FLAGS_PHASE_MS - LED_REFRESH_MS));
+	TC_PRINT("red at %lld ms, read from %lld to %lld ms\n", shown, sent, done);
+	check_led_steady(PNP_STATUS_LED_RED, shown, sent + STORAGE_TIMEOUT_MS);
+	check_led_steady(PNP_STATUS_LED_GREEN, done + STORAGE_TIMEOUT_MS + LATE_MS,
+			 shown + FLAGS_PHASE_MS - LED_REFRESH_MS);
+
+	/* The activity hidden: the green goes dark, and only the blink of a read shows. */
+	k_sleep(K_TIMEOUT_ABS_MS(shown + FLAGS_PHASE_MS + LATE_MS));
+	zassert_equal(fake_led_events(shown + FLAGS_PHASE_MS - LED_REFRESH_MS, &event, 1U), 1U,
+		      "no change at the second phase");
+	zassert_true((event.colour == PNP_STATUS_LED_GREEN) && !event.on,
+		     "the %s half turned %s at %lld ms",
+		     (event.colour == PNP_STATUS_LED_RED) ? "red" : "green",
+		     event.on ? "on" : "off", event.ms);
+	phase = event.ms;
+	k_sleep(K_TIMEOUT_ABS_MS(phase + QUIET_MS));
+	zassert_equal(storage_read(), BOT_STATUS_PASSED, "the read failed");
+	sent = host_drive_sent_ms();
+	done = host_drive_done_ms();
+	check_led_steady(PNP_STATUS_LED_OFF, phase, sent);
+	check_transfer_blink(sent, done);
+	k_sleep(K_TIMEOUT_ABS_MS(phase + FLAGS_PHASE_MS - LED_REFRESH_MS));
+	check_led_steady(PNP_STATUS_LED_OFF, done + STORAGE_TAIL_MS + LATE_MS,
+			 phase + FLAGS_PHASE_MS - LED_REFRESH_MS);
+	/* The blink's last change, to dark, comes once the tail has passed since the read. */
+	n = fake_led_events(sent, events, ARRAY_SIZE(events));
+	TC_PRINT("read from %lld to %lld ms: %zu changes, the last at %lld ms\n", sent, done, n,
+		 (n > 0U) ? events[n - 1U].ms : -1);
+	zassert_true((n > 0U) && (n < ARRAY_SIZE(events)), "%zu changes after the read", n);
+	zassert_true(events[n - 1U].ms >= (sent + STORAGE_TAIL_MS),
+		     "the blink ended at %lld ms, before %lld ms", events[n - 1U].ms,
+		     sent + STORAGE_TAIL_MS);
+
+	/* The blink hidden too: a read shows nothing, nor does the end of its countdown. */
+	k_sleep(K_TIMEOUT_ABS_MS(phase + FLAGS_PHASE_MS + LATE_MS + LED_5HZ_MS));
+	zassert_equal(storage_read(), BOT_STATUS_PASSED, "the read failed");
+	k_sleep(K_TIMEOUT_ABS_MS(host_drive_done_ms() + STORAGE_TIMEOUT_MS + LATE_MS));
+	check_led_steady(PNP_STATUS_LED_OFF, done + STORAGE_TAIL_MS + LATE_MS, k_uptime_get());
+	check_drive_down(0U, 0U, 1U);
+}
+
+/*
+ * The bus suspended after a command. The set stays configured, so the
+ * countdown runs on and runs out while the bus is suspended: green shows over
+ * the payload's red. The first command after the resume shows red again.
+ */
+ZTEST(start, test_storage_suspend)
+{
+	int64_t sent;
+	int64_t done;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_SUSPEND);
+
+	disk_prepare_volume(true, image_storage_red, sizeof(image_storage_red));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	check_first_lend();
+	host_drive_lun(&lun);
+	check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+
+	zassert_equal(storage_test_unit_ready(), BOT_STATUS_PASSED, "TEST UNIT READY failed");
+	sent = host_drive_sent_ms();
+	done = host_drive_done_ms();
+	host_suspend();
+	TC_PRINT("command from %lld to %lld ms, suspended at %lld ms\n", sent, done,
+		 k_uptime_get());
+	k_sleep(K_TIMEOUT_ABS_MS(done + STORAGE_TIMEOUT_MS + LATE_MS));
+	zassert_true(pnp_usb_device_configured(), "the drive left the configuration");
+	zassert_false(storage_active(), "storage activity after the countdown ran out");
+	zassert_equal(storage_left(), 0U, "time left after the countdown ran out");
+	k_msleep(QUIET_MS);
+	check_led_steady(PNP_STATUS_LED_RED, done + LATE_MS, sent + STORAGE_TIMEOUT_MS);
+	check_led_steady(PNP_STATUS_LED_GREEN, done + STORAGE_TIMEOUT_MS + LATE_MS, k_uptime_get());
+
+	host_resume();
+	zassert_equal(storage_test_unit_ready(), BOT_STATUS_PASSED, "TEST UNIT READY failed");
+	sent = host_drive_sent_ms();
+	done = host_drive_done_ms();
+	zassert_true(storage_active(), "no storage activity after the command");
+	k_sleep(K_TIMEOUT_ABS_MS(sent + STORAGE_TIMEOUT_MS));
+	check_led_steady(PNP_STATUS_LED_RED, done + LATE_MS, sent + STORAGE_TIMEOUT_MS);
+	check_led_solid(PNP_STATUS_LED_GREEN, done + STORAGE_TIMEOUT_MS + LATE_MS);
+	check_drive_down(0U, 0U, 1U);
+}
+
+/*
+ * The flow's own card calls are no activity of the host. After the start's
+ * read and before the configuration nothing counts down, and the time-out at
+ * the start is left. The look that finds the drive configured starts the
+ * countdown before it lends the card, and the countdown runs on through the
+ * lend, which takes long. The payload writes a long time-out; a hide then
+ * withdraws the drive after a pause of the host and removes the file, and the
+ * leave after them ends the countdown with the time left since the write.
+ * Once the drive is configured again, without the hold-off, the lend at the
+ * look that starts the countdown leaves the red of its time left steady.
+ */
+ZTEST(start, test_storage_own_calls)
+{
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call quiet;
+	struct host_call lend;
+	struct host_call card;
+	int64_t written;
+	uint16_t kept;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_OWN_CALLS);
+
+	disk_prepare_volume(true, image_storage_own_calls, sizeof(image_storage_own_calls));
+	disk_set_init(0, 0, true);
+	disk_set_init_at(LEND_INIT, 0, SLOW_LEND_MS);
+	flow_start_kept();
+
+	zassert_ok(host_kept_result(&desc, K_SECONDS(1)), "the kept request was not answered");
+	check_desc_default();
+	zassert_false(storage_active(), "storage activity before the configuration");
+	zassert_equal(storage_left(), STORAGE_TIMEOUT_MS, "%u ms left before the configuration",
+		      storage_left());
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+
+	lend_wait(1U, SLOW_LEND_MS + 1000, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
+	zassert_true((lend.returned_ms - lend.called_ms) >= SLOW_LEND_MS, "the lend took %lld ms",
+		     lend.returned_ms - lend.called_ms);
+	(void)check_left(STORAGE_TIMEOUT_MS, host_configured_look_ms(), lend.called_ms);
+
+	/* The write after the hold-off is the last event before the leave. */
+	written = host_config_ms() + HOLD_OFF_MS;
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the drive did not leave");
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_CARD_REMOVE, &card, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	check_leave(&quiet, &withdraw, &removal);
+	check_card_call(&card, PNP_CARD_OK);
+	zassert_true((card.called_ms >= withdraw.returned_ms) &&
+			     (removal.called_ms >= card.returned_ms),
+		     "the file was not removed between the withdraw and the removal");
+	kept = storage_left();
+	TC_PRINT("written after %lld ms, pause from %lld ms, file removed at %lld ms, removal at "
+		 "%lld ms: %u ms kept\n",
+		 written, quiet.called_ms, card.returned_ms, removal.called_ms, kept);
+	zassert_between_inclusive(kept, OWN_CALLS_TIMEOUT_MS - (removal.called_ms - written),
+				  OWN_CALLS_TIMEOUT_MS - (card.returned_ms - quiet.called_ms),
+				  "%u ms kept", kept);
+	zassert_false(storage_active(), "storage activity once the drive had left");
+	k_msleep(QUIET_MS);
+	zassert_equal(storage_left(), kept, "the time left moved once the drive had left");
+
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	lend_wait(2U, 1000, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	(void)check_left(OWN_CALLS_TIMEOUT_MS, host_configured_look_ms(), lend.called_ms);
+	k_sleep(K_TIMEOUT_ABS_MS(lend.returned_ms + QUIET_MS));
+	check_led_steady(PNP_STATUS_LED_RED, host_configured_look_ms() + LATE_MS, k_uptime_get());
+	check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	check_drive_down(0U, 1U, 1U);
+}
+
+/*
+ * OFF out of the drive alone, after a host that read and then fell silent:
+ * the leave ends the countdown before the removal, with the time left then,
+ * which the host's last command and the removal bound, and which stays. From
+ * the removal on the payload's red shows, without the green of a countdown
+ * run out.
+ */
+ZTEST(start, test_storage_leave)
+{
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call quiet;
+	int64_t from;
+	int64_t sent;
+	int64_t done;
+	uint16_t kept;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_LEAVE);
+
+	disk_prepare_volume(true, image_storage_leave, sizeof(image_storage_leave));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	check_first_lend();
+	host_drive_lun(&lun);
+
+	/* Reads for two thirds of the delay, which starts once the hold-off has passed. */
+	from = host_config_ms() + HOLD_OFF_MS;
+	k_sleep(K_TIMEOUT_ABS_MS(from));
+	while (k_uptime_get() < (from + ((2 * LEAVE_DELAY_MS) / 3))) {
+		zassert_equal(storage_read(), BOT_STATUS_PASSED, "the read failed");
+		k_msleep(STORAGE_TAIL_MS / 4);
+	}
+
+	sent = host_drive_sent_ms();
+	done = host_drive_done_ms();
+	zassert_ok(host_wait_removed(K_SECONDS(2)), "the drive did not leave");
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	check_leave(&quiet, &withdraw, &removal);
+	kept = storage_left();
+	TC_PRINT("last command from %lld to %lld ms, withdrawn at %lld ms, removal at %lld ms: %u "
+		 "ms kept\n",
+		 sent, done, withdraw.returned_ms, removal.called_ms, kept);
+	zassert_false(removal.active, "storage activity at the removal");
+	zassert_true(kept > 0U, "the countdown ran out before the leave");
+	zassert_between_inclusive(kept, STORAGE_TIMEOUT_MS - (removal.called_ms - sent),
+				  STORAGE_TIMEOUT_MS - (withdraw.returned_ms - done), "%u ms kept",
+				  kept);
+	zassert_false(storage_active(), "storage activity once the drive had left");
+
+	/* Once the change of persona, open from the pause on, has shown its minimum time. */
+	check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	check_led_solid(PNP_STATUS_LED_RED,
+			MAX(removal.returned_ms, quiet.called_ms + LED_5HZ_MS) + LATE_MS);
+	zassert_equal(storage_left(), kept, "the time left moved once the drive had left");
+	check_disconnects(0U, 1U);
+	zassert_equal(disk_deinits(), 1U + lends_taken(), "%u DEINITs", disk_deinits());
+}
+
+/*
+ * OFF out of the drive alone, under a host that reads it up to the removal:
+ * the leave ends the countdown and closes the storage categories before the
+ * removal, though the host's commands run on until then. From the removal's
+ * call on the green half stays dark, so neither the transfer blink nor the
+ * green of a countdown run out shows: the change of persona, which ranks
+ * above them, blinks red until the leave's end, and then the payload's red
+ * holds. The time left stays.
+ */
+ZTEST(start, test_storage_leave_reading)
+{
+	struct host_call removal;
+	uint32_t reads;
+	uint16_t kept;
+	int64_t lit;
+	bool red;
+	bool green;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_LEAVE_READING);
+
+	disk_prepare_volume(true, image_storage_red_off, sizeof(image_storage_red_off));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	check_first_lend();
+	host_drive_lun(&lun);
+
+	reads = host_drive_read_on(&lun);
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the drive did not leave");
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	kept = storage_left();
+	TC_PRINT("%u reads until %lld ms, removal from %lld to %lld ms: %u ms kept\n", reads,
+		 host_drive_done_ms(), removal.called_ms, removal.returned_ms, kept);
+	zassert_true(reads > 0U, "no read passed");
+	zassert_false(removal.active, "storage activity at the removal");
+	zassert_true(kept > 0U, "the countdown ran out under the reads");
+	zassert_false(storage_active(), "storage activity once the drive had left");
+
+	check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	check_led_solid(PNP_STATUS_LED_RED, removal.returned_ms + LATE_MS);
+	/* Read last: the record now holds the whole time since the removal's call. */
+	fake_led_state_at(removal.called_ms + LED_REFRESH_MS, &red, &green);
+	zassert_false(green, "green at %lld ms", removal.called_ms + LED_REFRESH_MS);
+	lit = fake_led_first_on(PNP_STATUS_LED_GREEN, removal.called_ms + LED_REFRESH_MS);
+	zassert_equal(lit, -1, "green at %lld ms, the removal called at %lld ms", lit,
+		      removal.called_ms);
+	zassert_equal(storage_left(), kept, "the time left moved once the drive had left");
+	check_disconnects(0U, 1U);
+	zassert_equal(disk_deinits(), 1U + lends_taken(), "%u DEINITs", disk_deinits());
+}
+
+/*
+ * LED_OFF and both storage flags cleared, then a statement whose keyboard no
+ * host configures: the third time-out arms the device, and arming opens the
+ * gates again. The enumeration blink shows until the host configures the
+ * armed drive, then the host's storage countdown, without idle green, and the
+ * transfer blink at a read.
+ */
+ZTEST(start, test_storage_armed)
+{
+	struct host_call lend;
+	int64_t sent;
+	int64_t done;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_ARMED);
+
+	disk_prepare_volume(true, image_storage_armed, sizeof(image_storage_armed));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the default keyboard did not leave");
+	for (int i = 0; i < 3; i++) {
+		check_presented_again(TEST_VID, TEST_PID, false);
+		check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
+	}
+
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	host_attach(&desc);
+	check_desc_default();
+	zassert_true(lend_latest(&lend), "no lend");
+	check_lend_first(&lend, host_removed_ms());
+	check_armed_idle(host_connect_ms());
+
+	zassert_equal(storage_read(), BOT_STATUS_PASSED, "the read failed");
+	sent = host_drive_sent_ms();
+	done = host_drive_done_ms();
+	check_transfer_blink(sent, done);
+	k_sleep(K_TIMEOUT_ABS_MS(sent + STORAGE_TIMEOUT_MS));
+	check_led_steady(PNP_STATUS_LED_RED, done + STORAGE_TAIL_MS + LATE_MS,
+			 sent + STORAGE_TIMEOUT_MS);
+	check_led_solid(PNP_STATUS_LED_GREEN, done + STORAGE_TIMEOUT_MS + LATE_MS);
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+	check_drive_down(0U, 4U, 1U);
 }
 
 static void *start_setup(void)

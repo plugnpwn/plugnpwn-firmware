@@ -42,4 +42,80 @@ config BRINGUP_USB_DEVICE_LED
 	  while suspended. Without it the LED stays off in every state, for a
 	  current measurement without the LED.
 
+choice BRINGUP_USB_DEVICE_SUSPEND
+	prompt "What the image does while the bus is suspended"
+	default BRINGUP_USB_DEVICE_SUSPEND_IDLE
+	help
+	  The values other than idle are a bench tool for the current of
+	  low-power states: at every suspend they put the SoC into one state,
+	  or into several in turn, and bring it back when the bus or a timer
+	  ends the state, with one line on the console before and after each
+	  state.
+
+config BRINGUP_USB_DEVICE_SUSPEND_IDLE
+	bool "idle: no clock changes"
+	help
+	  The CPU waits for the next interrupt and no clock changes. The build
+	  holds nothing of the other values.
+
+config BRINGUP_USB_DEVICE_SUSPEND_XOSC
+	bool "xosc: the system clock from the crystal"
+	depends on SOC_SERIES_RP2350 && ARM
+	help
+	  At every suspend the system and peripheral clocks move to the
+	  12 MHz crystal and the system PLL is powered down; the USB PLL and
+	  its clocks run on. The state lasts until the host resumes or resets
+	  the bus.
+
+config BRINGUP_USB_DEVICE_SUSPEND_GATED
+	bool "gated: xosc, and a deep sleep with most clocks gated"
+	depends on SOC_SERIES_RP2350 && ARM
+	help
+	  As xosc, and while the processor sleeps only the clocks of the USB
+	  controller and of the timer run. The state lasts until the host
+	  resumes or resets the bus.
+
+config BRINGUP_USB_DEVICE_SUSPEND_DORMANT
+	bool "dormant: the PLLs down, the ring and crystal oscillators stopped"
+	depends on SOC_SERIES_RP2350 && ARM
+	help
+	  At every suspend every clock of the clock tree stops: both PLLs are
+	  powered down, the ring oscillator is switched off and the crystal
+	  oscillator stops, until a USB line leaves its idle level. The
+	  low-power oscillator cannot be switched off and runs on. If the
+	  lines cannot wake the chip, the board stays silent until its supply
+	  is cycled.
+
+config BRINGUP_USB_DEVICE_SUSPEND_STEPS
+	bool "steps: idle, xosc and gated for the hold time each, then dormant"
+	depends on SOC_SERIES_RP2350 && ARM
+	help
+	  At every suspend the four states in turn, which give four plateaus
+	  in one trace of a current meter. A bus event ends the steps in the
+	  state that it interrupts.
+
+endchoice
+
+config BRINGUP_USB_DEVICE_SUSPEND_PROBE
+	bool
+	default y if BRINGUP_USB_DEVICE_SUSPEND_XOSC
+	default y if BRINGUP_USB_DEVICE_SUSPEND_GATED
+	default y if BRINGUP_USB_DEVICE_SUSPEND_DORMANT
+	default y if BRINGUP_USB_DEVICE_SUSPEND_STEPS
+	select COUNTER
+	help
+	  The code of the low-power states, on with every value of the choice
+	  but idle. The SoC's first timer holds the states of the steps and
+	  stamps the lines.
+
+config BRINGUP_USB_DEVICE_SUSPEND_HOLD_MS
+	int "Hold time of each step, in milliseconds"
+	default 8000
+	range 1000 60000
+	depends on BRINGUP_USB_DEVICE_SUSPEND_STEPS
+	help
+	  How long the steps hold idle, xosc and gated each. An alarm of the
+	  SoC's first timer ends each hold: the kernel's time runs slow in
+	  xosc and stands still in gated.
+
 source "Kconfig.zephyr"

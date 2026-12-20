@@ -16,6 +16,40 @@ tests:
     integration_platforms:
       - plugnpwn/rp2350a/m33_0
       - rpi_pico2/rp2350a/m33_0
+  bringup.usb_device.suspend_steps:
+    # The steps compile the code of every low-power state; a state needs a board.
+    # A Kconfig warning fails the build: a value that cannot be selected would
+    # otherwise build the idle default.
+    build_only: true
+    extra_args:
+      - KCONFIG_WARNING_AS_ERROR=y
+    extra_configs:
+      - CONFIG_BRINGUP_USB_DEVICE_SUSPEND_STEPS=y
+    tags:
+      - bringup
+    platform_allow:
+      - plugnpwn/rp2350a/m33_0
+      - rpi_pico2/rp2350a/m33_0
+    integration_platforms:
+      - plugnpwn/rp2350a/m33_0
+      - rpi_pico2/rp2350a/m33_0
+  bringup.usb_device.suspend_dormant:
+    # One value alone builds what the steps do not: the hold without the steps
+    # and the path of a single value. A Kconfig warning fails the build: a value
+    # that cannot be selected would otherwise build the idle default.
+    build_only: true
+    extra_args:
+      - KCONFIG_WARNING_AS_ERROR=y
+    extra_configs:
+      - CONFIG_BRINGUP_USB_DEVICE_SUSPEND_DORMANT=y
+    tags:
+      - bringup
+    platform_allow:
+      - plugnpwn/rp2350a/m33_0
+      - rpi_pico2/rp2350a/m33_0
+    integration_platforms:
+      - plugnpwn/rp2350a/m33_0
+      - rpi_pico2/rp2350a/m33_0
   bringup.usb_device.virtual:
     # The virtual controller pair of the board files: registration and enable,
     # no enumeration.

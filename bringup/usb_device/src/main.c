@@ -31,6 +31,8 @@
 #include <hardware/structs/usb.h>
 #endif
 
+#include "probe.h"
+
 /* APP_BUILD_VERSION is a bare token: the line prints it as text. */
 #define BUILD_TEXT STRINGIFY(APP_BUILD_VERSION)
 
@@ -117,8 +119,9 @@ static const struct pwm_dt_spec green = PWM_DT_SPEC_GET_OR(GREEN_NODE, {0});
 static bool led_usable;
 
 /*
- * Runs in the stack's message context, not in the thread that prints: it only
- * stores the message, and never waits.
+ * Runs in the stack's message context, not in the thread that prints: it
+ * stores the message, wakes the suspend probe where the build has it, and
+ * never waits.
  */
 static void msg_cb(struct usbd_context *const ctx, const struct usbd_msg *const msg)
 {
@@ -133,6 +136,10 @@ static void msg_cb(struct usbd_context *const ctx, const struct usbd_msg *const 
 
 	if (k_msgq_put(&usb_events, &event, K_NO_WAIT) != 0) {
 		(void)atomic_inc(&dropped);
+	}
+
+	if (IS_ENABLED(CONFIG_BRINGUP_USB_DEVICE_SUSPEND_PROBE)) {
+		probe_wake();
 	}
 }
 
@@ -202,8 +209,9 @@ static void ctrl_regs_read(struct ctrl_regs *regs)
 
 /*
  * Enables the device unless the set-up failed, then prints the first line and,
- * on CONFIG_SOC_SERIES_RP2350, the controller's registers. Called once.
- * Returns the result of usbd_enable(), or -ECANCELED when it was not called.
+ * on CONFIG_SOC_SERIES_RP2350, the controller's registers, and starts the
+ * suspend probe where the build has it. Called once. Returns the result of
+ * usbd_enable(), or -ECANCELED when it was not called.
  */
 static int enable_and_report(int init_err)
 {
@@ -241,6 +249,10 @@ static int enable_and_report(int init_err)
 		printk("usb_device: sie_ctrl=0x%08x usb_pwr=0x%08x usb_muxing=0x%08x"
 		       " main_ctrl=0x%08x\n",
 		       regs.sie_ctrl, regs.usb_pwr, regs.usb_muxing, regs.main_ctrl);
+	}
+
+	if (IS_ENABLED(CONFIG_BRINGUP_USB_DEVICE_SUSPEND_PROBE)) {
+		probe_start();
 	}
 
 	return enable_err;
@@ -454,6 +466,11 @@ int main(void)
 		       atomic_get(&dropped));
 
 		led_show(state, error);
+
+		if (IS_ENABLED(CONFIG_BRINGUP_USB_DEVICE_SUSPEND_PROBE) &&
+		    (state == DEV_STATE_SUSPENDED)) {
+			probe_run(&usb_events);
+		}
 	}
 
 	return 0;

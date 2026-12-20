@@ -7,6 +7,8 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(usb_device)
 
 target_sources(app PRIVATE src/main.c)
+# The suspend probe: the default build holds none of it.
+target_sources_ifdef(CONFIG_BRINGUP_USB_DEVICE_SUSPEND_PROBE app PRIVATE src/probe.c)
 
 # The first line names the commit that was built ("git describe" in this
 # directory). The version header is generated again when the repository's

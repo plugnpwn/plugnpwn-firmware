@@ -246,6 +246,15 @@ config TEST_START_CAUSE_NO_CARD
 config TEST_START_CAUSE_CARD_FAILS
 	bool "A start that arms, and a card that does not initialise at the lend"
 
+config TEST_START_MARK_POWER
+	bool "A power-on that finds the record of a card write valid"
+
+config TEST_START_MARK_CAUSE
+	bool "A start of another cause that finds the record valid"
+
+config TEST_START_MARK_WORD
+	bool "A record of a card write with one word wrong"
+
 config TEST_START_CAUSE_LEND_LAST
 	bool "A start that arms, with the lend at the configuration"
 

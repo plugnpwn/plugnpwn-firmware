@@ -4504,6 +4504,62 @@ ZTEST(start, test_cause_card_fails)
 	check_cause_lend_fails(-EIO);
 }
 
+/* The record of a card write as the start finds it: the case writes it before the flow starts. */
+static void mark_plant(uint32_t word, uint32_t check)
+{
+	start_mark.word = word;
+	start_mark.check = check;
+}
+
+static bool mark_is_valid(void)
+{
+	return (start_mark.word == START_MARK_WORD) && (start_mark.check == ~START_MARK_WORD);
+}
+
+/*
+ * A power-on that finds the record of a card write valid follows a restart
+ * during a write: the start clears the record and goes on as a start of
+ * another cause does. The device arms with no error and reads nothing of the
+ * card.
+ */
+ZTEST(start, test_mark_power)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_MARK_POWER);
+
+	mark_plant(START_MARK_WORD, ~START_MARK_WORD);
+	check_cause(PNP_START_CAUSE_POWER);
+	zassert_false(mark_is_valid(), "the start left the record valid");
+}
+
+/* A start of another cause clears a valid record as well, and arms for its cause. */
+ZTEST(start, test_mark_cause)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_MARK_CAUSE);
+
+	mark_plant(START_MARK_WORD, ~START_MARK_WORD);
+	check_cause(PNP_START_CAUSE_WATCHDOG);
+	zassert_false(mark_is_valid(), "the start left the record valid");
+}
+
+/* A record with one word wrong is not valid: the payload runs, and the start leaves the record. */
+ZTEST(start, test_mark_word)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_MARK_WORD);
+
+	mark_plant(START_MARK_WORD, START_MARK_WORD);
+	disk_prepare_volume(true, image_hello, sizeof(image_hello));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_hello, ARRAY_SIZE(reports_hello));
+	check_complete(0U, 0U);
+	zassert_equal(start_mark.word, START_MARK_WORD, "the first word is 0x%08x",
+		      start_mark.word);
+	zassert_equal(start_mark.check, START_MARK_WORD, "the check word is 0x%08x",
+		      start_mark.check);
+}
+
 /*
  * With the lend at the configuration, a start that is not a power-on: the card
  * worker neither reads nor lends, so nothing delays the drive alone, which

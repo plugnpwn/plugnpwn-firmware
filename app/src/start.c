@@ -6,18 +6,20 @@
 /*
  * The start-up flow and the payload's runner. The device connects to the host
  * first and reads the cause of the start. Only a start after power-on reads
- * the card, under its deadline. A payload that loads is run step by step on
- * the caller's thread, after its first persona is presented: the default
- * keyboard, or the set that the payload's leading attack mode statement asks
- * for.
+ * the card, under its deadline, and only when it finds no valid record of a
+ * card write, which a restart during the write leaves. A payload that loads is
+ * run step by step on the caller's thread, after its first persona is
+ * presented: the default keyboard, or the set that the payload's leading
+ * attack mode statement asks for.
  *
  * The flow reports its state and latches the first error. Any other start
- * cause, an error of the start, a payload that ends before its first identity
- * and a host that never configures the set presented arm the device, in one
- * function: the payload never runs again, and the device presents the drive
- * alone with the default identity, with the card lent to the host whenever it
- * can be lent. A payload that ends early after an identity lets its keys go,
- * and the device stays. The LED latches a terminal indication for an error.
+ * cause, a power-on after a restart during a card write, an error of the
+ * start, a payload that ends before its first identity and a host that never
+ * configures the set presented arm the device, in one function: the payload
+ * never runs again, and the device presents the drive alone with the default
+ * identity, with the card lent to the host whenever it can be lent. A payload
+ * that ends early after an identity lets its keys go, and the device stays.
+ * The LED latches a terminal indication for an error.
  *
  * The runner waits on one event object, which the device stack's messages,
  * the keyboard's changes and the end of the card worker's lend post to, until
@@ -44,6 +46,7 @@
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/kernel.h>
+#include <zephyr/linker/section_tags.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
@@ -394,6 +397,38 @@ static void load(size_t len)
 	run();
 }
 
+/*
+ * The record of a card write. The start of the chip leaves its section as it
+ * finds it, so the record outlives a restart wherever the RAM keeps its
+ * content.
+ */
+__noinit struct start_mark start_mark;
+
+void start_mark_valid(void)
+{
+	start_mark.word = START_MARK_WORD;
+	start_mark.check = ~START_MARK_WORD;
+}
+
+void start_mark_clear(void)
+{
+	start_mark.word = 0U;
+	start_mark.check = 0U;
+}
+
+/* Whether the start found the record valid; a valid record is cleared. */
+static bool mark_take(void)
+{
+	if ((start_mark.word != START_MARK_WORD) || (start_mark.check != ~START_MARK_WORD)) {
+		return false;
+	}
+
+	start_mark_clear();
+	LOG_WRN("a restart came during a card write: the record is cleared");
+
+	return true;
+}
+
 /* The flow, up to the payload's end or the device's arming. */
 static void flow(pnp_start_led_output_t led_output)
 {
@@ -401,6 +436,7 @@ static void flow(pnp_start_led_output_t led_output)
 	struct pnp_card_result res;
 	enum pnp_start_cause cause;
 	int64_t read_start;
+	bool marked;
 	bool read;
 	int err;
 
@@ -427,15 +463,20 @@ static void flow(pnp_start_led_output_t led_output)
 	 * Only a start after power-on runs the payload: a reset by the watchdog,
 	 * a restart after a fault and every other start arm the device, without a
 	 * read of the card. Any cause but power-on counts, also one that the
-	 * supervisor names later.
+	 * supervisor names later. So does a power-on that finds the record of a
+	 * card write valid: the chip's records cannot tell a restart during the
+	 * write from a plug-in, and the payload would reach the same write again.
 	 */
 	cause = pnp_supervisor_start_cause();
 	LOG_INF("start cause %d", (int)cause);
-	read = (cause == PNP_START_CAUSE_POWER);
+	marked = mark_take();
+	read = (cause == PNP_START_CAUSE_POWER) && !marked;
 	read_start = start_card_begin(read);
 	if (!read) {
 		start_led_close(START_LED_BOOT);
-		arm(PNP_START_ERROR_NONE, "start cause");
+		arm(PNP_START_ERROR_NONE, (cause == PNP_START_CAUSE_POWER)
+						  ? "restart during a card write"
+						  : "start cause");
 		return;
 	}
 

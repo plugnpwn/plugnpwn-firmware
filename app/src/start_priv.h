@@ -143,4 +143,22 @@ void start_post_card(void);
 void start_wait(int64_t deadline_ms);
 void start_look(void);
 
+/*
+ * The record of a card write, in RAM that the start of the chip neither
+ * clears nor loads. It is valid while word holds START_MARK_WORD and check
+ * its complement, from directly before a card write until it has returned: a
+ * start that finds it valid follows a restart during a write.
+ */
+struct start_mark {
+	uint32_t word;
+	uint32_t check;
+};
+
+#define START_MARK_WORD 0x57524954U
+
+extern struct start_mark start_mark;
+
+void start_mark_valid(void);
+void start_mark_clear(void);
+
 #endif /* PLUGNPWN_APP_START_PRIV_H_ */

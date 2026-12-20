@@ -253,6 +253,15 @@ tests:
   app.start.cause_card_fails:
     extra_configs:
       - CONFIG_TEST_START_CAUSE_CARD_FAILS=y
+  app.start.mark_power:
+    extra_configs:
+      - CONFIG_TEST_START_MARK_POWER=y
+  app.start.mark_cause:
+    extra_configs:
+      - CONFIG_TEST_START_MARK_CAUSE=y
+  app.start.mark_word:
+    extra_configs:
+      - CONFIG_TEST_START_MARK_WORD=y
   app.start.cause_lend_last:
     extra_configs:
       - CONFIG_TEST_START_CAUSE_LEND_LAST=y

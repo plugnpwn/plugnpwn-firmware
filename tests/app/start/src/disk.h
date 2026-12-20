@@ -7,8 +7,9 @@
  * The test's disk "SD": absent, failing its initialisation, slow to
  * initialise, without a volume, or a FAT volume with or without the payload
  * file. One initialisation can end otherwise than the others: the card that
- * a lend finds missing, or slow. The disk counts its initialisations, its
- * releases and its reads.
+ * a lend finds missing, or slow; and one write can fail. The disk counts its
+ * initialisations, its releases, its reads and its writes, and for each write
+ * whether the flow's record of a card write was valid.
  */
 
 #ifndef TEST_APP_START_DISK_H_
@@ -67,5 +68,28 @@ int64_t disk_first_read_ms(void);
  * read's peak. Returns false before that DEINIT.
  */
 bool disk_deinit_stack(size_t *used, size_t *size);
+
+/* The @p nth write of sectors since the preparation, counted from 1, fails with @p err. */
+void disk_set_write_fail(uint32_t nth, int err);
+
+/*
+ * The writes of sectors that reached the disk since its last preparation,
+ * those during which the record of a card write was valid, and the uptimes at
+ * which the first and the latest came, or -1 before the first.
+ */
+uint32_t disk_writes(void);
+uint32_t disk_marked_writes(void);
+int64_t disk_first_write_ms(void);
+int64_t disk_last_write_ms(void);
+
+/*
+ * Reads /inject.bin from the sectors as they are, without the disk access
+ * layer: no count changes, and the read works while the drive is lent. Copies
+ * the file to @p buf, which holds @p size bytes, and its length to @p len.
+ *
+ * @retval 0 The file is there.
+ * @retval -ENOENT No such file.
+ */
+int disk_file_read(uint8_t *buf, size_t size, size_t *len);
 
 #endif /* TEST_APP_START_DISK_H_ */

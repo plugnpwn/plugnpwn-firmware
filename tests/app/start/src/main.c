@@ -41,6 +41,7 @@
 #include <zephyr/usb/usb_ch9.h>
 #include <zephyr/ztest.h>
 
+#include <plugnpwn/card.h>
 #include <plugnpwn/drive.h>
 #include <plugnpwn/status_led.h>
 #include <plugnpwn/supervisor.h>
@@ -1249,6 +1250,32 @@ static uint32_t lends_taken(void)
 }
 
 /*
+ * The card calls of the flow on the payload's file that released the disk:
+ * each that initialised it. The test's disk always holds a volume, so a call
+ * that ends with "no card" did not initialise the disk, and one that finds
+ * the card's token held did not reach it.
+ */
+static uint32_t writes_released(void)
+{
+	static const enum host_call_kind kinds[] = {HOST_CALL_CARD_WRITE, HOST_CALL_CARD_REMOVE};
+	struct host_call calls[4];
+	uint32_t released = 0U;
+
+	ARRAY_FOR_EACH(kinds, k) {
+		const size_t n = host_calls(kinds[k], calls, ARRAY_SIZE(calls));
+
+		zassert_true(n <= ARRAY_SIZE(calls), "%zu card calls of kind %d", n, (int)kinds[k]);
+		for (size_t i = 0U; i < n; i++) {
+			if ((calls[i].ret != PNP_CARD_BUSY) && (calls[i].ret != PNP_CARD_NO_CARD)) {
+				released++;
+			}
+		}
+	}
+
+	return released;
+}
+
+/*
  * The payload ran to its end, and the LED holds @p colour once injecting's
  * tail has passed. The test then takes the set off the bus. The flow
  * disconnected the early connect @p early times and disabled the stack
@@ -1271,8 +1298,9 @@ static int64_t check_end(enum pnp_status_led_colour colour, uint32_t early, uint
 	check_led_solid(colour, end + LED_TAIL_MS + LATE_MS);
 	host_down();
 	check_disconnects(early, disables + 1U);
-	/* The start's read, and the withdraw of every lend. */
-	zassert_equal(disk_deinits(), 1U + lends_taken(), "%u DEINITs", disk_deinits());
+	/* The start's read, the withdraw of every lend, and every card call on the file. */
+	zassert_equal(disk_deinits(), 1U + lends_taken() + writes_released(), "%u DEINITs",
+		      disk_deinits());
 
 	return end;
 }
@@ -1657,14 +1685,15 @@ static void check_first_lend(void)
 /*
  * The test takes the drive off the bus. The flow disconnected the early
  * connect @p early times and disabled the stack @p disables times before. The
- * disk went back @p released times at the start's read, and once at the
- * withdraw of each lend that took the card.
+ * disk went back @p released times at the start's read, once at the withdraw
+ * of each lend that took the card, and once at each card call on the file.
  */
 static void check_drive_down(uint32_t early, uint32_t disables, uint32_t released)
 {
 	host_down();
 	check_disconnects(early, disables + 1U);
-	zassert_equal(disk_deinits(), released + lends_taken(), "%u DEINITs", disk_deinits());
+	zassert_equal(disk_deinits(), released + lends_taken() + writes_released(), "%u DEINITs",
+		      disk_deinits());
 }
 
 /*

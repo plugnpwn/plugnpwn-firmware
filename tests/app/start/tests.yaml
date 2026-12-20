@@ -189,6 +189,10 @@ tests:
     extra_configs:
       - CONFIG_TEST_START_STORAGE_LEND_LAST=y
       - CONFIG_PNP_START_DRIVE_LEND_FIRST=n
+  app.start.lend_last_reset:
+    extra_configs:
+      - CONFIG_TEST_START_LEND_LAST_RESET=y
+      - CONFIG_PNP_START_DRIVE_LEND_FIRST=n
   app.start.storage_no_host:
     extra_configs:
       - CONFIG_TEST_START_STORAGE_NO_HOST=y

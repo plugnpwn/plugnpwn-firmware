@@ -183,6 +183,9 @@ config TEST_START_OFF_STORAGE
 config TEST_START_STORAGE_LEND_LAST
 	bool "The lend at the configuration, and a time-out after it"
 
+config TEST_START_LEND_LAST_RESET
+	bool "A lend at the configuration past the hold-off, and a reset during it"
+
 config TEST_START_STORAGE_NO_HOST
 	bool "The drive alone, and a host that never configures it"
 

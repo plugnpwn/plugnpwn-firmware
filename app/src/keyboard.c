@@ -42,14 +42,16 @@
  * category open while a set is presented and not configured, and through the
  * hold-off; once the device is armed, without the hold-off, and the idle
  * category while the drive is configured. It takes up the end of the worker's
- * lend, and in arming makes an owed lend.
+ * lend, and makes an owed lend, in every state. It notes whether it made a card
+ * call: what it found is then older than that call.
  *
  * Each presentation of the payload is followed by the wait for the host,
- * which ends when the set is configured and the hold-off has passed. While
- * the set is not configured, a time-out runs from the presentation, and again
- * from each look that finds a configuration gone; a suspend does not stop it.
- * The first two time-outs present the set again, the third requests arming.
- * Every configuration seen starts the count again.
+ * which ends when the set is configured and the hold-off has passed. The wait
+ * decides on no look that made a card call: it looks again first. While the
+ * set is not configured, a time-out runs from the presentation, and again from
+ * each look that finds a configuration gone; a suspend does not stop it. The
+ * first two time-outs present the set again, the third requests arming. Every
+ * configuration seen starts the count again.
  *
  * One slot keeps a persona that the payload saved, until the chip starts again.
  */
@@ -151,9 +153,9 @@ static int64_t enabled_ms;
 static bool takeover = true;
 
 /*
- * A lend is owed to the set presented last: in the wait for the host, at the
- * first look that finds the set configured; in arming, at the first look that
- * may lend.
+ * A lend is owed to the set presented last, and a look makes it: the first
+ * look that finds the set configured, or in arming the first look that may
+ * lend.
  */
 static bool lend_owed;
 
@@ -168,6 +170,8 @@ static struct {
 	int64_t join_ms;
 	/* The bus was suspended at the latest look. */
 	bool suspended;
+	/* The latest look made a card call: what it found is older than that call. */
+	bool card_call;
 	/* Changed by each look that sees a configuration, and by each that finds one gone. */
 	uint32_t seen;
 	uint32_t gone;
@@ -522,20 +526,10 @@ static bool identity_presented(const struct start_identity *id)
 	       pnp_usb_device_is_presented(mode_functions(id->mode), &uid);
 }
 
-/*
- * The look in arming: an owed lend, when no lend of the worker runs, at once
- * with CONFIG_PNP_START_DRIVE_LEND_FIRST and at a look that finds the drive
- * configured without it; then the LED, with no hold-off and with no category
- * while no set is presented.
- */
+/* The LED in arming: no hold-off, and no category while no set is presented. */
 static void armed_look(bool ready, bool *enumeration, bool *idle)
 {
 	const bool presented = pnp_usb_device_functions() != 0U;
-
-	if (lend_owed && !start_card_lending() &&
-	    (IS_ENABLED(CONFIG_PNP_START_DRIVE_LEND_FIRST) || ready)) {
-		drive_lend();
-	}
 
 	*enumeration = presented && !ready;
 	*idle = presented && ready;
@@ -591,6 +585,19 @@ void start_usb_look(void)
 	look.ready = ready;
 	/* Read in every set: only reports need it, and they need the keyboard. */
 	look.suspended = pnp_usb_keyboard_suspended();
+	look.card_call = false;
+
+	/*
+	 * The owed lend, when no lend of the worker runs: once the set is
+	 * configured, and in arming at once with CONFIG_PNP_START_DRIVE_LEND_FIRST,
+	 * where no time-out runs. The look's facts stay those of its start: the
+	 * next look finds what the bus did during the lend.
+	 */
+	if (lend_owed && !start_card_lending() &&
+	    (ready || (armed && IS_ENABLED(CONFIG_PNP_START_DRIVE_LEND_FIRST)))) {
+		drive_lend();
+		look.card_call = true;
+	}
 
 	if (armed) {
 		armed_look(ready, &enumeration, &idle);
@@ -638,7 +645,10 @@ bool start_keyboard_can_send(int64_t *deadline_ms)
 
 /*
  * The wait for the host after a presentation: until the set is configured and
- * the hold-off has passed, or until an end is requested.
+ * the hold-off has passed, or until an end is requested. Its looks make the
+ * owed lend. It decides on no look that made a card call, which can outlast
+ * the hold-off while the host takes the configuration back: it looks again
+ * first.
  */
 static void host_wait(enum start_wait kind)
 {
@@ -652,8 +662,15 @@ static void host_wait(enum start_wait kind)
 	gone = look.gone;
 
 	for (;;) {
-		const int64_t now = k_uptime_get();
+		int64_t now;
 		int64_t deadline;
+
+		if (look.card_call) {
+			start_look();
+			continue;
+		}
+
+		now = k_uptime_get();
 
 		if (start_requested()) {
 			return;
@@ -670,14 +687,6 @@ static void host_wait(enum start_wait kind)
 		}
 
 		if (look.ready) {
-			if (lend_owed) {
-				/* Once per presentation; the hold-off runs on meanwhile. */
-				lend_owed = false;
-				drive_lend();
-				start_look();
-				continue;
-			}
-
 			if (now >= look.hold_until) {
 				return;
 			}

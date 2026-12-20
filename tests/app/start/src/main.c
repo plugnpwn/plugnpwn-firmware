@@ -179,6 +179,12 @@ BUILD_ASSERT(ENUMERATION_SHOWN_MS < (CONFIG_PNP_START_ENUM_TIMEOUT_MS - LATE_MS)
 #define LEND_LAST_INIT_MS 300
 
 /*
+ * A card call of the look that first finds the set configured, which outlasts
+ * the hold-off: the card's initialisation at that call takes this long.
+ */
+#define PAST_HOLD_INIT_MS (HOLD_OFF_MS + 500)
+
+/*
  * A lend of the card worker that outlasts the way of image_storage_keyboard to
  * its second statement: the start's deadline, the hold-off and the delay.
  */
@@ -3796,6 +3802,88 @@ ZTEST(start, test_storage_lend_last)
 	zassert_true(lend.called_ms >= host_config_ms(), "lent before the configuration");
 	host_drive_lun(&lun);
 	check_medium();
+	check_complete(0U, 1U);
+}
+
+/*
+ * The set of both, with the lend at the configuration. The host reset the bus
+ * during a card call of the look that first found the set configured, a call
+ * that returned at @p returned_ms, after the hold-off, and did not configure
+ * the set again. The wait for the host did not end on what that look found:
+ * no report was submitted, and a time-out from the look after the call, which
+ * found the configuration gone, presented the set again after a pause of the
+ * host and the withdraw. The host then configures the set, which is lent
+ * again, and the text arrives.
+ */
+static void check_reset_presented(int64_t returned_ms)
+{
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call quiet;
+	struct host_call lend;
+
+	zassert_true(returned_ms > (host_first_config_ms() + HOLD_OFF_MS),
+		     "the card call returned %lld ms after the first configuration",
+		     returned_ms - host_first_config_ms());
+	zassert_ok(host_wait_removed(K_TIMEOUT_ABS_MS(
+			   returned_ms + CONFIG_PNP_START_ENUM_TIMEOUT_MS + DRIVE_QUIET_MS + 1000)),
+		   "the set was not presented again");
+	zassert_equal(host_submit_count(), 0U, "a report was submitted");
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	check_leave(&quiet, &withdraw, &removal);
+	TC_PRINT("the card call returned at %lld ms, the time-out at %lld ms\n", returned_ms,
+		 quiet.called_ms);
+	zassert_between_inclusive(quiet.called_ms - returned_ms, CONFIG_PNP_START_ENUM_TIMEOUT_MS,
+				  CONFIG_PNP_START_ENUM_TIMEOUT_MS + LATE_MS,
+				  "the time-out came %lld ms after the card call",
+				  quiet.called_ms - returned_ms);
+
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	lend_wait(2U, 1000, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_true(lend.called_ms >= host_config_ms(), "lent before the configuration");
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+}
+
+/*
+ * With the lend at the configuration and a card slow enough that the lend
+ * outlasts the hold-off: the host resets the bus while the lend runs, and
+ * does not configure the set again. The set is presented again.
+ */
+ZTEST(start, test_lend_last_reset)
+{
+	struct host_call lend;
+	int64_t reset;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LEND_LAST_RESET);
+
+	disk_prepare_volume(true, image_hid_storage_b, sizeof(image_hid_storage_b));
+	disk_set_init(0, 0, true);
+	disk_set_init_at(LEND_INIT, 0, PAST_HOLD_INIT_MS);
+	flow_start_kept();
+
+	zassert_ok(host_kept_result(&desc, K_SECONDS(1)), "the kept request was not answered");
+	check_desc_default();
+	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 0U, "lent before the configuration");
+	host_configure();
+
+	/* The lend runs once the card's initialisation for it has begun. */
+	zassert_true(WAIT_FOR(disk_inits() >= LEND_INIT, 1000 * USEC_PER_MSEC, k_msleep(1)),
+		     "the card was not lent");
+	reset = k_uptime_get();
+	host_reset();
+
+	lend_wait(1U, PAST_HOLD_INIT_MS + 1000, &lend);
+	TC_PRINT("first configuration at %lld ms, reset at %lld ms\n", host_first_config_ms(),
+		 reset);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
+	zassert_true(lend.called_ms <= reset, "lent after the reset");
+	check_reset_presented(lend.returned_ms);
 	check_complete(0U, 1U);
 }
 

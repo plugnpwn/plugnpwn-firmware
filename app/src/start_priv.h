@@ -7,22 +7,30 @@
  * What the files of the start-up flow share. start.c runs the flow and the
  * payload, arms the device, and keeps the event object on which the runner
  * waits. card_read.c runs the card worker, which reads the card under its
- * deadline and lends the card for the first presentation. keyboard.c presents
- * the personas, lends the card to the host, looks at the set presented and
- * waits for the host. port.c carries out the payload's effects, and led.c
- * keeps the status LED's categories.
+ * deadline and lends the card for the first presentation. card_write.c holds
+ * what the payload wants of its file on the card and writes it when a host
+ * has the device configured, the bus is not suspended and the firmware owns
+ * the card. keyboard.c presents the personas, lends the card to the host,
+ * looks at the set presented and waits for the host. port.c carries out the
+ * payload's effects, and led.c keeps the status LED's categories.
  */
 
 #ifndef PLUGNPWN_APP_START_PRIV_H_
 #define PLUGNPWN_APP_START_PRIV_H_
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include <plugnpwn/card.h>
 #include <plugnpwn/vm.h>
 
 #include "start.h"
+
+/* The card's disk, the mount point of its volume, and the payload's file on it. */
+#define CARD_DISK  "SD"
+#define CARD_MOUNT "/SD:"
+#define CARD_PATH  CARD_MOUNT "/inject.bin"
 
 /* led.c */
 
@@ -75,6 +83,17 @@ void start_card_lend_wait(void);
 bool start_card_lending(void);
 bool start_card_lend_result(int *err);
 
+/* card_write.c */
+
+void start_write_image(uint8_t *buf, size_t size, size_t len, size_t head);
+void start_write_hide(void);
+void start_write_restore(void);
+void start_write_keep(void);
+void start_write_drop(void);
+bool start_write_pending(void);
+bool start_write_allowed(void);
+bool start_write_flush(void);
+
 /* keyboard.c */
 
 /* The waits for the host, as the log names them. */
@@ -85,6 +104,8 @@ enum start_wait {
 	START_WAIT_STATEMENT,
 	/* The set of a restore of the saved attack mode. */
 	START_WAIT_RESTORE,
+	/* The same set again, for a statement on the payload's file under a lent drive. */
+	START_WAIT_WRITE,
 };
 
 /* A string of an identity, as the payload gave it. */
@@ -116,6 +137,7 @@ bool start_keyboard_presented(void);
 bool start_drive_alone(void);
 enum pnp_vm_mode start_persona(uint16_t *vid, uint16_t *pid);
 void start_usb_look(void);
+void start_usb_write(void);
 bool start_keyboard_can_send(int64_t *deadline_ms);
 
 /* port.c */
@@ -142,5 +164,23 @@ void start_latch(enum pnp_start_error err);
 void start_post_card(void);
 void start_wait(int64_t deadline_ms);
 void start_look(void);
+
+/*
+ * The record of a card write, in RAM that the start of the chip neither
+ * clears nor loads. It is valid while word holds START_MARK_WORD and check
+ * its complement, from directly before a card write until it has returned: a
+ * start that finds it valid follows a restart during a write.
+ */
+struct start_mark {
+	uint32_t word;
+	uint32_t check;
+};
+
+#define START_MARK_WORD 0x57524954U
+
+extern struct start_mark start_mark;
+
+void start_mark_valid(void);
+void start_mark_clear(void);
 
 #endif /* PLUGNPWN_APP_START_PRIV_H_ */

@@ -19,12 +19,12 @@
  *
  * The host reaches the drive over bulk pipes, with the Bulk-Only Transport of
  * bot.c. Further wraps record what the flow's thread does: each look, through
- * the one call of pnp_usb_keyboard_suspended() that every look makes, and
- * each lend, withdraw, wait for a pause of the host, presentation and removal
- * of a set. They record these calls of the card worker as well, with the
- * thread that made each, and the stack that the worker had used when its lend
- * returned. The wrap of pnp_usb_device_present() can also fail the flow's next
- * presentation.
+ * the one call of pnp_usb_keyboard_suspended() that every look makes, each
+ * lend, withdraw, wait for a pause of the host, presentation and removal of a
+ * set, and each write and removal of the payload's file on the card. They
+ * record these calls of the card worker as well, with the thread that made
+ * each, and the stack that the worker had used when its lend returned. The
+ * wrap of pnp_usb_device_present() can also fail the flow's next presentation.
  */
 
 #ifndef TEST_APP_START_HOST_H_
@@ -83,6 +83,10 @@ enum host_call_kind {
 	HOST_CALL_REMOVE,
 	/* pnp_usb_device_present(), also one that the wrap failed. */
 	HOST_CALL_PRESENT,
+	/* pnp_card_write(); what it returned is the status of its result. */
+	HOST_CALL_CARD_WRITE,
+	/* pnp_card_remove(), the same. */
+	HOST_CALL_CARD_REMOVE,
 	HOST_CALL_KINDS,
 };
 

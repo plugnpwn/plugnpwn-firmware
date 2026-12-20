@@ -25,6 +25,7 @@
 #include <zephyr/usb/usbd_msg.h>
 #include <zephyr/ztest.h>
 
+#include <plugnpwn/card.h>
 #include <plugnpwn/drive.h>
 #include <plugnpwn/usb_device.h>
 #include <plugnpwn/usb_early.h>
@@ -162,9 +163,13 @@ static bool worker_stack_known;
 static size_t worker_stack_used;
 static size_t worker_stack_size;
 
-/* The flow's looks and its and the worker's calls, under the lock: those threads write them. */
+/*
+ * The flow's looks and its and the worker's calls, under the lock: those threads write them.
+ * The uptime of a look takes 32 bits, which no case outlasts: the image of a case fills
+ * nearly all the RAM of the test's target.
+ */
 static struct k_spinlock record_lock;
-static int64_t looks[LOOK_MAX];
+static uint32_t looks[LOOK_MAX];
 static size_t look_count;
 static struct host_call calls[HOST_CALL_KINDS][CALL_MAX];
 static size_t call_counts[HOST_CALL_KINDS];
@@ -934,7 +939,7 @@ bool __wrap_pnp_usb_keyboard_suspended(void)
 
 	if (flow_calls()) {
 		key = k_spin_lock(&record_lock);
-		looks[look_count % LOOK_MAX] = k_uptime_get();
+		looks[look_count % LOOK_MAX] = (uint32_t)k_uptime_get();
 		look_count++;
 		k_spin_unlock(&record_lock, key);
 	}
@@ -1072,6 +1077,46 @@ int __wrap_pnp_usb_device_present(uint32_t functions, const struct pnp_usb_ident
 void host_fail_present(int err)
 {
 	(void)atomic_set(&present_failure, (atomic_val_t)err);
+}
+
+void __real_pnp_card_write(const char *disk, const char *mount_point, const char *path,
+			   const void *data, size_t len, enum pnp_card_write_mode mode,
+			   k_timeout_t timeout, struct pnp_card_result *res);
+
+void __wrap_pnp_card_write(const char *disk, const char *mount_point, const char *path,
+			   const void *data, size_t len, enum pnp_card_write_mode mode,
+			   k_timeout_t timeout, struct pnp_card_result *res)
+{
+	enum host_caller caller;
+	struct host_call call;
+
+	if (!caller_get(&caller)) {
+		__real_pnp_card_write(disk, mount_point, path, data, len, mode, timeout, res);
+		return;
+	}
+
+	call_begin(&call, caller);
+	__real_pnp_card_write(disk, mount_point, path, data, len, mode, timeout, res);
+	call_end(HOST_CALL_CARD_WRITE, &call, (int)res->status);
+}
+
+void __real_pnp_card_remove(const char *disk, const char *mount_point, const char *path,
+			    k_timeout_t timeout, struct pnp_card_result *res);
+
+void __wrap_pnp_card_remove(const char *disk, const char *mount_point, const char *path,
+			    k_timeout_t timeout, struct pnp_card_result *res)
+{
+	enum host_caller caller;
+	struct host_call call;
+
+	if (!caller_get(&caller)) {
+		__real_pnp_card_remove(disk, mount_point, path, timeout, res);
+		return;
+	}
+
+	call_begin(&call, caller);
+	__real_pnp_card_remove(disk, mount_point, path, timeout, res);
+	call_end(HOST_CALL_CARD_REMOVE, &call, (int)res->status);
 }
 
 /* Called by both wraps: stops the host and takes its transfer back. */

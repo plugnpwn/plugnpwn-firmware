@@ -9,6 +9,12 @@
  * tree formats with its defaults, but it keeps only the sectors that are not
  * all zeros: a few, once formatted and holding one small file. Each case
  * prepares the disk with the file system of the tree before the flow starts.
+ *
+ * At each write the disk reads the flow's record of a card write, and a case
+ * reads the payload's file back from the sectors as they are, without the
+ * disk access layer and its references to the disk: also while the drive is
+ * lent. The file system formats this size as FAT12, with the boot sector at
+ * sector 0, and writes short names only.
  */
 
 #include <errno.h>
@@ -29,6 +35,7 @@
 #include <ff.h>
 
 #include "disk.h"
+#include "start_priv.h"
 
 #define DISK_NAME    "SD"
 #define MOUNT_POINT  "/SD:"
@@ -38,6 +45,32 @@
 
 /* Sectors that are not all zeros, at most. */
 #define SLOT_COUNT 16U
+
+/* The fields of a FAT boot sector that locate the root directory and the data. */
+#define BPB_BYTES_PER_SECTOR    11U
+#define BPB_SECTORS_PER_CLUSTER 13U
+#define BPB_RESERVED_SECTORS    14U
+#define BPB_FATS                16U
+#define BPB_ROOT_ENTRIES        17U
+#define BPB_SECTORS_PER_FAT     22U
+
+/* A directory entry: its short name, attributes, first cluster and size. */
+#define DIR_ENTRY_SIZE     32U
+#define DIR_NAME_LEN       11U
+#define DIR_ATTR           11U
+#define DIR_FIRST_CLUSTER  26U
+#define DIR_FILE_SIZE      28U
+#define DIR_END            0x00U
+#define DIR_DELETED        0xE5U
+#define DIR_ATTR_LONG_NAME 0x0FU
+#define DIR_ATTR_NOT_FILE  0x18U
+
+/* /inject.bin as a short name: the base and the extension, each padded with spaces. */
+#define FILE_SHORT_NAME "INJECT  BIN"
+
+/* The first cluster of the data area, and the first FAT12 value that ends a chain. */
+#define CLUSTER_FIRST 2U
+#define FAT12_END     0xFF8U
 
 /* The name that the flow gives the card worker, which releases the disk at the end of its read. */
 #define WORKER_NAME "card"
@@ -69,6 +102,15 @@ static int64_t first_read_ms = -1;
 static bool deinit_stack_known;
 static size_t deinit_stack_used;
 static size_t deinit_stack_size;
+
+/* The write, counted from 1 since the preparation, that fails; 0 for none. */
+static uint32_t write_nth;
+static int write_nth_err;
+
+static atomic_t writes;
+static atomic_t marked_writes;
+static int64_t first_write_ms = -1;
+static int64_t last_write_ms = -1;
 
 static struct slot *slot_find(uint32_t sector)
 {
@@ -189,12 +231,28 @@ static int test_disk_read(struct disk_info *disk, uint8_t *buf, uint32_t sector,
 static int test_disk_write(struct disk_info *disk, const uint8_t *buf, uint32_t sector,
 			   uint32_t count)
 {
+	const int64_t now = k_uptime_get();
+	uint32_t nth;
 	int err;
 
 	ARG_UNUSED(disk);
 
 	if ((sector >= SECTOR_COUNT) || (count > (SECTOR_COUNT - sector))) {
 		return -EIO;
+	}
+
+	nth = (uint32_t)atomic_inc(&writes) + 1U;
+	if (nth == 1U) {
+		first_write_ms = now;
+	}
+
+	last_write_ms = now;
+	if ((start_mark.word == START_MARK_WORD) && (start_mark.check == ~START_MARK_WORD)) {
+		(void)atomic_inc(&marked_writes);
+	}
+
+	if (nth == write_nth) {
+		return write_nth_err;
 	}
 
 	for (uint32_t i = 0U; i < count; i++) {
@@ -282,6 +340,10 @@ static void counters_clear(void)
 	(void)atomic_set(&reads, 0);
 	first_read_ms = -1;
 	deinit_stack_known = false;
+	(void)atomic_set(&writes, 0);
+	(void)atomic_set(&marked_writes, 0);
+	first_write_ms = -1;
+	last_write_ms = -1;
 }
 
 void disk_prepare_empty(void)
@@ -372,4 +434,119 @@ bool disk_deinit_stack(size_t *used, size_t *size)
 	*size = deinit_stack_size;
 
 	return deinit_stack_known;
+}
+
+void disk_set_write_fail(uint32_t nth, int err)
+{
+	write_nth = nth;
+	write_nth_err = err;
+}
+
+uint32_t disk_writes(void)
+{
+	return (uint32_t)atomic_get(&writes);
+}
+
+uint32_t disk_marked_writes(void)
+{
+	return (uint32_t)atomic_get(&marked_writes);
+}
+
+int64_t disk_first_write_ms(void)
+{
+	return first_write_ms;
+}
+
+int64_t disk_last_write_ms(void)
+{
+	return last_write_ms;
+}
+
+/* The byte @p offset bytes into the disk from the start of @p sector, as the sectors hold it. */
+static uint8_t disk_byte(uint32_t sector, uint32_t offset)
+{
+	const struct slot *slot = slot_find(sector + (offset / SECTOR_SIZE));
+
+	return (slot != NULL) ? slot->data[offset % SECTOR_SIZE] : 0U;
+}
+
+static uint16_t disk_le16(uint32_t sector, uint32_t offset)
+{
+	return (uint16_t)disk_byte(sector, offset) |
+	       (uint16_t)((uint16_t)disk_byte(sector, offset + 1U) << 8);
+}
+
+static uint32_t disk_le32(uint32_t sector, uint32_t offset)
+{
+	return (uint32_t)disk_le16(sector, offset) |
+	       ((uint32_t)disk_le16(sector, offset + 2U) << 16);
+}
+
+/* The cluster after @p cluster in the FAT12 table that starts at @p fat. */
+static uint32_t fat12_next(uint32_t fat, uint32_t cluster)
+{
+	const uint16_t pair = disk_le16(fat, cluster + (cluster / 2U));
+
+	return ((cluster % 2U) == 0U) ? (pair & 0x0FFFU) : (uint32_t)(pair >> 4);
+}
+
+int disk_file_read(uint8_t *buf, size_t size, size_t *len)
+{
+	const uint32_t per_cluster = disk_byte(0U, BPB_SECTORS_PER_CLUSTER);
+	const uint32_t fat = disk_le16(0U, BPB_RESERVED_SECTORS);
+	const uint32_t root = fat + (disk_byte(0U, BPB_FATS) * disk_le16(0U, BPB_SECTORS_PER_FAT));
+	const uint32_t entries = disk_le16(0U, BPB_ROOT_ENTRIES);
+	const uint32_t data = root + DIV_ROUND_UP(entries * DIR_ENTRY_SIZE, SECTOR_SIZE);
+
+	zassert_equal(disk_le16(0U, BPB_BYTES_PER_SECTOR), SECTOR_SIZE, "no boot sector at 0");
+	zassert_true(per_cluster > 0U, "no cluster size");
+
+	for (uint32_t i = 0U; i < entries; i++) {
+		const uint32_t at = i * DIR_ENTRY_SIZE;
+		const uint8_t attr = disk_byte(root, at + DIR_ATTR);
+		char name[DIR_NAME_LEN];
+		uint32_t cluster;
+		uint32_t file_size;
+		uint32_t copied = 0U;
+
+		if (disk_byte(root, at) == DIR_END) {
+			break;
+		}
+
+		if ((disk_byte(root, at) == DIR_DELETED) || (attr == DIR_ATTR_LONG_NAME) ||
+		    ((attr & DIR_ATTR_NOT_FILE) != 0U)) {
+			continue;
+		}
+
+		for (uint32_t k = 0U; k < DIR_NAME_LEN; k++) {
+			name[k] = (char)disk_byte(root, at + k);
+		}
+
+		if (memcmp(name, FILE_SHORT_NAME, DIR_NAME_LEN) != 0) {
+			continue;
+		}
+
+		file_size = disk_le32(root, at + DIR_FILE_SIZE);
+		cluster = disk_le16(root, at + DIR_FIRST_CLUSTER);
+		zassert_true(file_size <= size, "a file of %u bytes", file_size);
+		while (copied < file_size) {
+			const uint32_t n = MIN(per_cluster * SECTOR_SIZE, file_size - copied);
+			const uint32_t first = data + ((cluster - CLUSTER_FIRST) * per_cluster);
+
+			zassert_true((cluster >= CLUSTER_FIRST) && (cluster < FAT12_END),
+				     "the file's chain ends at %u of %u bytes", copied, file_size);
+			for (uint32_t b = 0U; b < n; b++) {
+				buf[copied + b] = disk_byte(first, b);
+			}
+
+			copied += n;
+			cluster = fat12_next(fat, cluster);
+		}
+
+		*len = file_size;
+
+		return 0;
+	}
+
+	return -ENOENT;
 }

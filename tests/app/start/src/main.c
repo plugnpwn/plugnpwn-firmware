@@ -41,6 +41,7 @@
 #include <zephyr/usb/usb_ch9.h>
 #include <zephyr/ztest.h>
 
+#include <plugnpwn/card.h>
 #include <plugnpwn/drive.h>
 #include <plugnpwn/status_led.h>
 #include <plugnpwn/supervisor.h>
@@ -177,6 +178,12 @@ BUILD_ASSERT(ENUMERATION_SHOWN_MS < (CONFIG_PNP_START_ENUM_TIMEOUT_MS - LATE_MS)
 
 /* A lend at the configuration that takes long, and ends well inside the hold-off. */
 #define LEND_LAST_INIT_MS 300
+
+/*
+ * A card call of the look that first finds the set configured, which outlasts
+ * the hold-off: the card's initialisation at that call takes this long.
+ */
+#define PAST_HOLD_INIT_MS (HOLD_OFF_MS + 500)
 
 /*
  * A lend of the card worker that outlasts the way of image_storage_keyboard to
@@ -850,6 +857,277 @@ static const uint8_t image_slot_restart[] = {
 	0xea, 0xe9,
 	0xea, 0xf1,
 };
+
+/*
+ * STRING a
+ * HIDE_PAYLOAD
+ * STRING b
+ * HIDE_PAYLOAD
+ * STRING c
+ *
+ * The statement as vector v1/device-storage-payload writes it.
+ */
+static const uint8_t image_hide_keyboard[] = {
+	0x04, 0x00, 0xf8, 0xe9, 0x05, 0x00, 0xf8, 0xe9, 0x06, 0x00,
+};
+
+static const uint8_t reports_abc[][REPORT_SIZE] = {
+	{0x00, 0x00, 0x04}, {0x00},
+	{0x00, 0x00, 0x05}, {0x00},
+	{0x00, 0x00, 0x06}, {0x00},
+};
+
+/*
+ * ATTACKMODE OFF
+ * HIDE_PAYLOAD
+ * ATTACKMODE STORAGE
+ *
+ * The statements as vectors first/mode-off, v1/device-storage-payload and
+ * first/mode-storage write them.
+ */
+static const uint8_t image_off_hide_storage[] = {
+	0xf0, 0xf0, 0xf0, 0xf0, 0xf8, 0xe9, 0xf2, 0xf2, 0xf2, 0xf2,
+};
+
+/*
+ * STRING a
+ * DELAY 500
+ * HIDE_PAYLOAD
+ *
+ * The delay as in image_delay, the statement as in image_hide_keyboard.
+ */
+static const uint8_t image_delay_hide[] = {
+	0x04, 0x00, 0x00, 0xff, 0x00, 0xf5, 0xf8, 0xe9,
+};
+
+/*
+ * ATTACKMODE OFF
+ * HIDE_PAYLOAD
+ * ATTACKMODE HID STORAGE
+ *
+ * The statements as in image_off_hide_storage and image_hid_storage_b.
+ */
+static const uint8_t image_off_hide_both[] = {
+	0xf0, 0xf0, 0xf0, 0xf0, 0xf8, 0xe9, 0xf3, 0xf3, 0xf3, 0xf3,
+};
+
+/*
+ * ATTACKMODE OFF
+ * HIDE_PAYLOAD
+ * ATTACKMODE HID STORAGE
+ * STRING b
+ *
+ * The statements as in image_off_hide_both and image_hid_storage_b.
+ */
+static const uint8_t image_off_hide_both_b[] = {
+	0xf0, 0xf0, 0xf0, 0xf0, 0xf8, 0xe9, 0xf3, 0xf3, 0xf3, 0xf3, 0x05, 0x00,
+};
+
+/*
+ * HIDE_PAYLOAD
+ * VAR $A = 5
+ * RESTORE_PAYLOAD
+ * STRING a
+ *
+ * The statements as vector v1/device-storage-payload writes them, the store
+ * as vector v1/attackmode-variable-identifiers writes it: $A is register 1.
+ */
+static const uint8_t image_restore_now[] = {
+	/* The pool: $A, then the constant. */
+	0xe8, 0xe8, 0x00, 0x00, 0x05, 0x00, 0xe8, 0xe8,
+	0xf8, 0xe9,
+	0xe8, 0x01, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00,
+	0xf9, 0xe9,
+	0x04, 0x00,
+};
+
+/*
+ * ATTACKMODE OFF
+ * VAR $A = 5
+ * RESTORE_PAYLOAD
+ * $A = 6
+ * ATTACKMODE HID
+ * RESTORE_PAYLOAD
+ *
+ * The statements and the stores as in image_restore_now.
+ */
+static const uint8_t image_restore_waits[] = {
+	/* The pool: $A, then the constants. */
+	0xe8, 0xe8, 0x00, 0x00, 0x05, 0x00, 0x06, 0x00, 0xe8, 0xe8,
+	0xf0, 0xf0, 0xf0, 0xf0,
+	0xe8, 0x01, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00,
+	0xf9, 0xe9,
+	0xe8, 0x01, 0x00, 0x01, 0x00, 0x03, 0x00, 0x00,
+	0xf1, 0xf1, 0xf1, 0xf1,
+	0xf9, 0xe9,
+};
+
+/*
+ * ATTACKMODE OFF
+ * VAR $A = 5
+ * RESTORE_PAYLOAD
+ * $A = 6
+ * HIDE_PAYLOAD
+ * ATTACKMODE HID
+ * RESTORE_PAYLOAD
+ *
+ * The statements and the stores as in image_restore_now.
+ */
+static const uint8_t image_hide_drops[] = {
+	/* The pool: $A, then the constants. */
+	0xe8, 0xe8, 0x00, 0x00, 0x05, 0x00, 0x06, 0x00, 0xe8, 0xe8,
+	0xf0, 0xf0, 0xf0, 0xf0,
+	0xe8, 0x01, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00,
+	0xf9, 0xe9,
+	0xe8, 0x01, 0x00, 0x01, 0x00, 0x03, 0x00, 0x00,
+	0xf8, 0xe9,
+	0xf1, 0xf1, 0xf1, 0xf1,
+	0xf9, 0xe9,
+};
+
+/*
+ * ATTACKMODE HID STORAGE
+ * STRING a
+ * HIDE_PAYLOAD
+ * STRING b
+ *
+ * The statements as in image_hid_storage_b and image_hide_keyboard.
+ */
+static const uint8_t image_lent_hide[] = {
+	0xf3, 0xf3, 0xf3, 0xf3, 0x04, 0x00, 0xf8, 0xe9, 0x05, 0x00,
+};
+
+/*
+ * ATTACKMODE HID STORAGE
+ * STRING a
+ * VAR $A = 5
+ * RESTORE_PAYLOAD
+ * STRING b
+ *
+ * The statements and the store as in image_lent_hide and image_restore_now.
+ */
+static const uint8_t image_lent_restore[] = {
+	/* The pool: $A, then the constant. */
+	0xe8, 0xe8, 0x00, 0x00, 0x05, 0x00, 0xe8, 0xe8,
+	0xf3, 0xf3, 0xf3, 0xf3,
+	0x04, 0x00,
+	0xe8, 0x01, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00,
+	0xf9, 0xe9,
+	0x05, 0x00,
+};
+
+/*
+ * VAR $D = 3000
+ * ATTACKMODE HID STORAGE
+ * STRING a
+ * DELAY 500
+ * HIDE_PAYLOAD
+ * DELAY $D
+ * ATTACKMODE HID
+ * STRING b
+ *
+ * The long delay as in image_storage_long_delay, the rest as in
+ * image_lent_hide and image_delay.
+ */
+static const uint8_t image_lent_suspended[] = {
+	0xe8, 0xe8, 0xb8, 0x0b, 0xe8, 0xe8,
+	0xf3, 0xf3, 0xf3, 0xf3,
+	0x04, 0x00,
+	0x00, 0xff, 0x00, 0xf5,
+	0xf8, 0xe9,
+	0xe7, 0xe9, 0x00, 0x01,
+	0xf1, 0xf1, 0xf1, 0xf1,
+	0x05, 0x00,
+};
+
+/*
+ * VAR $D = 3000
+ * ATTACKMODE HID STORAGE
+ * STRING a
+ * DELAY 500
+ * VAR $A = 5
+ * RESTORE_PAYLOAD
+ * DELAY $D
+ * $A = 6
+ * RESTORE_PAYLOAD
+ * STRING b
+ *
+ * The statements, the delays and the stores as in image_lent_suspended and
+ * image_restore_waits: $A is register 1, and $D register 4.
+ */
+static const uint8_t image_lent_restores[] = {
+	/* The pool: $A, the constants, then $D. */
+	0xe8, 0xe8, 0x00, 0x00, 0x05, 0x00, 0x06, 0x00, 0xb8, 0x0b, 0xe8, 0xe8,
+	0xf3, 0xf3, 0xf3, 0xf3,
+	0x04, 0x00,
+	0x00, 0xff, 0x00, 0xf5,
+	0xe8, 0x01, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00,
+	0xf9, 0xe9,
+	0xe7, 0xe9, 0x00, 0x04,
+	0xe8, 0x01, 0x00, 0x01, 0x00, 0x03, 0x00, 0x00,
+	0xf9, 0xe9,
+	0x05, 0x00,
+};
+
+/*
+ * ATTACKMODE STORAGE
+ * HIDE_PAYLOAD
+ *
+ * The statements as in image_off_hide_storage.
+ */
+static const uint8_t image_storage_hide[] = {
+	0xf2, 0xf2, 0xf2, 0xf2, 0xf8, 0xe9,
+};
+
+/*
+ * HIDE_PAYLOAD
+ * STRING a
+ *
+ * The statement as in image_hide_keyboard.
+ */
+static const uint8_t image_hide_a[] = {
+	0xf8, 0xe9, 0x04, 0x00,
+};
+
+/*
+ * RESTORE_PAYLOAD
+ * STRING a
+ *
+ * The statement as in image_restore_now.
+ */
+static const uint8_t image_restore_a[] = {
+	0xf9, 0xe9, 0x04, 0x00,
+};
+
+/*
+ * ATTACKMODE OFF
+ * HIDE_PAYLOAD
+ * ATTACKMODE HID
+ *
+ * The statements as in image_off_hide_storage and image_leading_off.
+ */
+static const uint8_t image_off_hide_keyboard[] = {
+	0xf0, 0xf0, 0xf0, 0xf0, 0xf8, 0xe9, 0xf1, 0xf1, 0xf1, 0xf1,
+};
+
+/*
+ * ATTACKMODE OFF
+ * $A = 5
+ * RESTORE_PAYLOAD
+ * $A = 6
+ * ATTACKMODE HID
+ *
+ * The code of a payload whose pool the case builds in front of it: $A, the
+ * constants 5 and 6, and registers that the code never uses, too many to keep
+ * behind the payload. The statements and the stores as in image_restore_waits.
+ */
+static const uint8_t no_room_code[] = {
+	0xf0, 0xf0, 0xf0, 0xf0,
+	0xe8, 0x01, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00,
+	0xf9, 0xe9,
+	0xe8, 0x01, 0x00, 0x01, 0x00, 0x03, 0x00, 0x00,
+	0xf1, 0xf1, 0xf1, 0xf1,
+};
 /* clang-format on */
 
 /* The delay of image_red_long_delay. */
@@ -1243,6 +1521,32 @@ static uint32_t lends_taken(void)
 }
 
 /*
+ * The card calls of the flow on the payload's file that released the disk:
+ * each that initialised it. The test's disk always holds a volume, so a call
+ * that ends with "no card" did not initialise the disk, and one that finds
+ * the card's token held did not reach it.
+ */
+static uint32_t writes_released(void)
+{
+	static const enum host_call_kind kinds[] = {HOST_CALL_CARD_WRITE, HOST_CALL_CARD_REMOVE};
+	struct host_call calls[4];
+	uint32_t released = 0U;
+
+	ARRAY_FOR_EACH(kinds, k) {
+		const size_t n = host_calls(kinds[k], calls, ARRAY_SIZE(calls));
+
+		zassert_true(n <= ARRAY_SIZE(calls), "%zu card calls of kind %d", n, (int)kinds[k]);
+		for (size_t i = 0U; i < n; i++) {
+			if ((calls[i].ret != PNP_CARD_BUSY) && (calls[i].ret != PNP_CARD_NO_CARD)) {
+				released++;
+			}
+		}
+	}
+
+	return released;
+}
+
+/*
  * The payload ran to its end, and the LED holds @p colour once injecting's
  * tail has passed. The test then takes the set off the bus. The flow
  * disconnected the early connect @p early times and disabled the stack
@@ -1265,8 +1569,9 @@ static int64_t check_end(enum pnp_status_led_colour colour, uint32_t early, uint
 	check_led_solid(colour, end + LED_TAIL_MS + LATE_MS);
 	host_down();
 	check_disconnects(early, disables + 1U);
-	/* The start's read, and the withdraw of every lend. */
-	zassert_equal(disk_deinits(), 1U + lends_taken(), "%u DEINITs", disk_deinits());
+	/* The start's read, the withdraw of every lend, and every card call on the file. */
+	zassert_equal(disk_deinits(), 1U + lends_taken() + writes_released(), "%u DEINITs",
+		      disk_deinits());
 
 	return end;
 }
@@ -1651,14 +1956,15 @@ static void check_first_lend(void)
 /*
  * The test takes the drive off the bus. The flow disconnected the early
  * connect @p early times and disabled the stack @p disables times before. The
- * disk went back @p released times at the start's read, and once at the
- * withdraw of each lend that took the card.
+ * disk went back @p released times at the start's read, once at the withdraw
+ * of each lend that took the card, and once at each card call on the file.
  */
 static void check_drive_down(uint32_t early, uint32_t disables, uint32_t released)
 {
 	host_down();
 	check_disconnects(early, disables + 1U);
-	zassert_equal(disk_deinits(), released + lends_taken(), "%u DEINITs", disk_deinits());
+	zassert_equal(disk_deinits(), released + lends_taken() + writes_released(), "%u DEINITs",
+		      disk_deinits());
 }
 
 /*
@@ -3800,6 +4106,88 @@ ZTEST(start, test_storage_lend_last)
 }
 
 /*
+ * The set of both, with the lend at the configuration. The host reset the bus
+ * during a card call of the look that first found the set configured, a call
+ * that returned at @p returned_ms, after the hold-off, and did not configure
+ * the set again. The wait for the host did not end on what that look found:
+ * no report was submitted, and a time-out from the look after the call, which
+ * found the configuration gone, presented the set again after a pause of the
+ * host and the withdraw. The host then configures the set, which is lent
+ * again, and the text arrives.
+ */
+static void check_reset_presented(int64_t returned_ms)
+{
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call quiet;
+	struct host_call lend;
+
+	zassert_true(returned_ms > (host_first_config_ms() + HOLD_OFF_MS),
+		     "the card call returned %lld ms after the first configuration",
+		     returned_ms - host_first_config_ms());
+	zassert_ok(host_wait_removed(K_TIMEOUT_ABS_MS(
+			   returned_ms + CONFIG_PNP_START_ENUM_TIMEOUT_MS + DRIVE_QUIET_MS + 1000)),
+		   "the set was not presented again");
+	zassert_equal(host_submit_count(), 0U, "a report was submitted");
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	check_leave(&quiet, &withdraw, &removal);
+	TC_PRINT("the card call returned at %lld ms, the time-out at %lld ms\n", returned_ms,
+		 quiet.called_ms);
+	zassert_between_inclusive(quiet.called_ms - returned_ms, CONFIG_PNP_START_ENUM_TIMEOUT_MS,
+				  CONFIG_PNP_START_ENUM_TIMEOUT_MS + LATE_MS,
+				  "the time-out came %lld ms after the card call",
+				  quiet.called_ms - returned_ms);
+
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	lend_wait(2U, 1000, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_true(lend.called_ms >= host_config_ms(), "lent before the configuration");
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+}
+
+/*
+ * With the lend at the configuration and a card slow enough that the lend
+ * outlasts the hold-off: the host resets the bus while the lend runs, and
+ * does not configure the set again. The set is presented again.
+ */
+ZTEST(start, test_lend_last_reset)
+{
+	struct host_call lend;
+	int64_t reset;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LEND_LAST_RESET);
+
+	disk_prepare_volume(true, image_hid_storage_b, sizeof(image_hid_storage_b));
+	disk_set_init(0, 0, true);
+	disk_set_init_at(LEND_INIT, 0, PAST_HOLD_INIT_MS);
+	flow_start_kept();
+
+	zassert_ok(host_kept_result(&desc, K_SECONDS(1)), "the kept request was not answered");
+	check_desc_default();
+	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 0U, "lent before the configuration");
+	host_configure();
+
+	/* The lend runs once the card's initialisation for it has begun. */
+	zassert_true(WAIT_FOR(disk_inits() >= LEND_INIT, 1000 * USEC_PER_MSEC, k_msleep(1)),
+		     "the card was not lent");
+	reset = k_uptime_get();
+	host_reset();
+
+	lend_wait(1U, PAST_HOLD_INIT_MS + 1000, &lend);
+	TC_PRINT("first configuration at %lld ms, reset at %lld ms\n", host_first_config_ms(),
+		 reset);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
+	zassert_true(lend.called_ms <= reset, "lent after the reset");
+	check_reset_presented(lend.returned_ms);
+	check_complete(0U, 1U);
+}
+
+/*
  * The drive alone, and a host that never configures it: each of the first two
  * time-outs leaves the drive after a pause of the host and the withdraw, and
  * presents it again with the card lent first. The third arms the device, which
@@ -4416,6 +4804,62 @@ ZTEST(start, test_cause_card_fails)
 	check_cause_lend_fails(-EIO);
 }
 
+/* The record of a card write as the start finds it: the case writes it before the flow starts. */
+static void mark_plant(uint32_t word, uint32_t check)
+{
+	start_mark.word = word;
+	start_mark.check = check;
+}
+
+static bool mark_is_valid(void)
+{
+	return (start_mark.word == START_MARK_WORD) && (start_mark.check == ~START_MARK_WORD);
+}
+
+/*
+ * A power-on that finds the record of a card write valid follows a restart
+ * during a write: the start clears the record and goes on as a start of
+ * another cause does. The device arms with no error and reads nothing of the
+ * card.
+ */
+ZTEST(start, test_mark_power)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_MARK_POWER);
+
+	mark_plant(START_MARK_WORD, ~START_MARK_WORD);
+	check_cause(PNP_START_CAUSE_POWER);
+	zassert_false(mark_is_valid(), "the start left the record valid");
+}
+
+/* A start of another cause clears a valid record as well, and arms for its cause. */
+ZTEST(start, test_mark_cause)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_MARK_CAUSE);
+
+	mark_plant(START_MARK_WORD, ~START_MARK_WORD);
+	check_cause(PNP_START_CAUSE_WATCHDOG);
+	zassert_false(mark_is_valid(), "the start left the record valid");
+}
+
+/* A record with one word wrong is not valid: the payload runs, and the start leaves the record. */
+ZTEST(start, test_mark_word)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_MARK_WORD);
+
+	mark_plant(START_MARK_WORD, START_MARK_WORD);
+	disk_prepare_volume(true, image_hello, sizeof(image_hello));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_hello, ARRAY_SIZE(reports_hello));
+	check_complete(0U, 0U);
+	zassert_equal(start_mark.word, START_MARK_WORD, "the first word is 0x%08x",
+		      start_mark.word);
+	zassert_equal(start_mark.check, START_MARK_WORD, "the check word is 0x%08x",
+		      start_mark.check);
+}
+
 /*
  * With the lend at the configuration, a start that is not a power-on: the card
  * worker neither reads nor lends, so nothing delays the drive alone, which
@@ -4842,6 +5286,1023 @@ ZTEST(start, test_arm_no_timeout)
 	zassert_equal(host_submit_count(), count, "a report was submitted after the statement");
 	zassert_false(start_led_commanded(), "the LED command after the statement ran");
 	check_drive_down(0U, 4U, 1U);
+}
+
+/*
+ * A card call of the card writer: the flow's thread made it while no host had
+ * the card, and it returned @p status.
+ */
+static void check_card_call(const struct host_call *call, enum pnp_card_status status)
+{
+	TC_PRINT("card call from %lld to %lld ms: status %d, set 0x%x\n", call->called_ms,
+		 call->returned_ms, call->ret, call->functions);
+	zassert_equal(call->caller, HOST_CALLER_FLOW, "the card worker made the call");
+	zassert_false(call->lent, "the drive was lent at the call");
+	zassert_equal(call->ret, (int)status, "status %d, not %d", call->ret, (int)status);
+}
+
+/*
+ * The volume holds /inject.bin with the @p len bytes of @p expected, read from
+ * the disk's sectors as they are: also while the drive is lent.
+ */
+static void check_file(const uint8_t *expected, size_t len)
+{
+	uint8_t file[CONFIG_PNP_CARD_BUFFER_SIZE];
+	size_t n = 0U;
+
+	zassert_ok(disk_file_read(file, sizeof(file), &n), "the volume holds no payload file");
+	zassert_equal(n, len, "a payload file of %zu bytes, not %zu", n, len);
+	zassert_mem_equal(file, expected, len, "the payload file holds other bytes");
+}
+
+/* The volume holds no /inject.bin. */
+static void check_no_file(void)
+{
+	uint8_t file[CONFIG_PNP_CARD_BUFFER_SIZE];
+	size_t n;
+
+	zassert_equal(disk_file_read(file, sizeof(file), &n), -ENOENT,
+		      "the volume holds a payload file");
+}
+
+/*
+ * The record of a card write was valid at every write that reached the disk,
+ * and is clear once the card calls have returned. Only the writer's calls
+ * write: the host only reads the drive.
+ */
+static void check_marked(void)
+{
+	TC_PRINT("%u writes of the disk, %u of them with the record valid\n", disk_writes(),
+		 disk_marked_writes());
+	zassert_true(disk_writes() > 0U, "no write reached the disk");
+	zassert_equal(disk_marked_writes(), disk_writes(), "%u writes without the record",
+		      disk_writes() - disk_marked_writes());
+	zassert_false(mark_is_valid(), "the record is valid after the card calls");
+}
+
+/*
+ * A copy of the @p len bytes of @p image whose register @p reg holds @p value:
+ * register k is the image's word k, little-endian as every word of the pool.
+ */
+static void image_with_register(uint8_t *out, const uint8_t *image, size_t len, size_t reg,
+				uint16_t value)
+{
+	memcpy(out, image, len);
+	sys_put_le16(value, &out[2U * reg]);
+}
+
+/*
+ * A hide under the keyboard alone removes the file at once: after the text
+ * before it, and before the text after it. A second hide finds no file, which
+ * is no failure, and the payload goes on to its end.
+ */
+ZTEST(start, test_write_hide_keyboard)
+{
+	const struct host_report *reports;
+	struct host_call cards[2];
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_HIDE_KEYBOARD);
+
+	disk_prepare_volume(true, image_hide_keyboard, sizeof(image_hide_keyboard));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_abc, ARRAY_SIZE(reports_abc));
+	(void)host_reports(&reports);
+	calls_get(HOST_CALL_CARD_REMOVE, cards, 2U);
+	check_card_call(&cards[0], PNP_CARD_OK);
+	check_card_call(&cards[1], PNP_CARD_NO_FILE);
+	for (size_t i = 0U; i < 2U; i++) {
+		zassert_true(reports[2U * i].ms <= cards[i].called_ms,
+			     "hide %zu came before the key in front of it", i);
+		zassert_true(cards[i].returned_ms <= reports[(2U * i) + 2U].ms,
+			     "the key after hide %zu came before the hide returned", i);
+	}
+
+	check_no_file();
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * A hide while detached: a leading OFF, the hide, then the drive alone, which
+ * the flow presents without a lend. No write reaches the disk before the host
+ * configures the drive; the look that finds it configured removes the file,
+ * and lends the card once the removal has returned. The host finds the
+ * medium, and the volume holds no payload file.
+ */
+static void check_hide_detached(void)
+{
+	struct host_call card;
+	struct host_call lend;
+	int64_t gap;
+
+	disk_prepare_volume(true, image_off_hide_storage, sizeof(image_off_hide_storage));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
+		      "the kept request did not come back cancelled");
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
+	host_attach(&desc);
+	check_desc_default();
+
+	/* The looks of the drive that is not configured write nothing and lend nothing. */
+	k_msleep(DRIVE_LOOK_MS + LATE_MS);
+	zassert_equal(disk_writes(), 0U, "%u writes before the configuration", disk_writes());
+	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 0U, "lent before the configuration");
+
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	calls_get(HOST_CALL_CARD_REMOVE, &card, 1U);
+	check_card_call(&card, PNP_CARD_OK);
+	zassert_true(host_looks(host_config_ms(), card.called_ms, &gap) > 0U,
+		     "no look between the configuration and the removal");
+	lend_wait(1U, 1000, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
+	zassert_equal(lend.functions, PNP_USB_FN_DRIVE, "set 0x%x presented at the lend",
+		      lend.functions);
+	zassert_true(lend.called_ms >= card.returned_ms, "lent before the removal returned");
+
+	host_drive_lun(&lun);
+	check_medium();
+	check_no_file();
+	check_marked();
+	check_complete(1U, 0U);
+}
+
+ZTEST(start, test_write_hide_detached)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_HIDE_DETACHED);
+
+	check_hide_detached();
+}
+
+/* With the lend at the configuration the order is the same. */
+ZTEST(start, test_write_hide_detached_last)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_HIDE_DETACHED_LAST);
+
+	check_hide_detached();
+}
+
+/*
+ * A hide while the bus is suspended under the keyboard alone, as the payload's
+ * last statement: the payload ends, and nothing is written while the suspend
+ * lasts. A look after the resume removes the file.
+ */
+ZTEST(start, test_write_hide_suspended)
+{
+	const struct host_report *reports;
+	struct host_call card;
+	int64_t released;
+	int64_t resumed;
+	int64_t end;
+	int64_t gap;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_HIDE_SUSPENDED);
+
+	disk_prepare_volume(true, image_delay_hide, sizeof(image_delay_hide));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	released = reports[ARRAY_SIZE(reports_a) - 1U].ms;
+	host_suspend();
+
+	/* The hide at the delay's end, and the end after it. */
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	TC_PRINT("a up at %lld ms, the end at %lld ms\n", released, end);
+	k_sleep(K_TIMEOUT_ABS_MS(end + SUSPEND_SHORT_MS));
+	zassert_equal(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U), 0U,
+		      "the file was removed while the bus was suspended");
+	zassert_equal(disk_writes(), 0U, "%u writes while the bus was suspended", disk_writes());
+
+	resumed = k_uptime_get();
+	host_resume();
+	calls_get(HOST_CALL_CARD_REMOVE, &card, 1U);
+	check_card_call(&card, PNP_CARD_OK);
+	zassert_true(card.called_ms >= resumed, "removed before the resume");
+	zassert_true(host_looks(resumed, card.called_ms, &gap) > 0U,
+		     "no look between the resume and the removal");
+
+	check_no_file();
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * Work pending, and a suspend at once: a leading OFF, a hide, then the set of
+ * both, which the host configures and suspends before the flow looks. The
+ * flow's thread is held meanwhile, as the keyboard's join wakes it whatever
+ * message the stack sends. The wait for the host returns after the hold-off,
+ * and the payload goes on to its end while the suspend lasts, with no write
+ * and no lend. At the resume the file is removed, and the card lent after.
+ */
+ZTEST(start, test_write_suspend_at_once)
+{
+	struct host_call card;
+	struct host_call lend;
+	int64_t resumed;
+	int64_t joined;
+	int64_t end;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_SUSPEND_AT_ONCE);
+
+	disk_prepare_volume(true, image_off_hide_both, sizeof(image_off_hide_both));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
+		      "the kept request did not come back cancelled");
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
+	host_attach(&desc);
+	check_desc_default();
+
+	k_thread_suspend(&flow_thread);
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+	host_suspend();
+	k_thread_resume(&flow_thread);
+
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, HOLD_OFF_MS + STATE_WAIT_MS);
+	TC_PRINT("joined at %lld ms, the end at %lld ms\n", joined, end);
+	zassert_true(end >= (joined + HOLD_OFF_MS), "the payload ended %lld ms after the join",
+		     end - joined);
+	k_sleep(K_TIMEOUT_ABS_MS(end + SUSPEND_SHORT_MS));
+	zassert_true(pnp_usb_device_suspended(), "the bus is not suspended");
+	zassert_equal(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U), 0U,
+		      "the file was removed while the bus was suspended");
+	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 0U, "lent while the bus was suspended");
+
+	resumed = k_uptime_get();
+	host_resume();
+	calls_get(HOST_CALL_CARD_REMOVE, &card, 1U);
+	check_card_call(&card, PNP_CARD_OK);
+	zassert_true(card.called_ms >= resumed, "removed before the resume");
+	lend_wait(1U, 1000, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
+	zassert_true(lend.called_ms >= card.returned_ms, "lent before the removal returned");
+
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	host_drive_lun(&lun);
+	check_medium();
+	check_no_file();
+	check_marked();
+	check_complete(1U, 0U);
+}
+
+/*
+ * Work pending at the entry of the set of both, with the lend at the
+ * configuration and a card slow enough that the write outlasts the hold-off:
+ * a leading OFF, a hide, then the set. The look that first finds the set
+ * configured removes the file, then lends the card. The host resets the bus
+ * during the removal, and does not configure the set again. The set is
+ * presented again.
+ */
+ZTEST(start, test_write_entry_reset)
+{
+	struct host_call card;
+	struct host_call lend;
+	int64_t reset;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_ENTRY_RESET);
+
+	disk_prepare_volume(true, image_off_hide_both_b, sizeof(image_off_hide_both_b));
+	disk_set_init(0, 0, true);
+	/* The start's read is the card's first initialisation, the removal its second. */
+	disk_set_init_at(2U, 0, PAST_HOLD_INIT_MS);
+	flow_start_kept();
+
+	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
+		      "the kept request did not come back cancelled");
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
+	host_attach(&desc);
+	check_desc_default();
+	zassert_equal(disk_writes(), 0U, "%u writes before the configuration", disk_writes());
+	host_configure();
+
+	/* The removal runs once the card's initialisation for it has begun. */
+	zassert_true(WAIT_FOR(disk_inits() >= 2U, 1000 * USEC_PER_MSEC, k_msleep(1)),
+		     "the file was not removed");
+	reset = k_uptime_get();
+	host_reset();
+
+	lend_wait(1U, PAST_HOLD_INIT_MS + 1000, &lend);
+	calls_get(HOST_CALL_CARD_REMOVE, &card, 1U);
+	check_card_call(&card, PNP_CARD_OK);
+	TC_PRINT("first configuration at %lld ms, reset at %lld ms\n", host_first_config_ms(),
+		 reset);
+	zassert_true(card.called_ms <= reset, "removed after the reset");
+	zassert_true(card.returned_ms > (host_first_config_ms() + HOLD_OFF_MS),
+		     "the removal returned within the hold-off");
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
+	zassert_true(lend.called_ms >= card.returned_ms, "lent before the removal returned");
+	check_reset_presented(lend.returned_ms);
+	check_no_file();
+	check_marked();
+	check_complete(1U, 1U);
+}
+
+/*
+ * A restore at once under the keyboard alone, after a hide and a store: the
+ * file holds the image with the register's new value, written before the
+ * text after the restore.
+ */
+ZTEST(start, test_write_restore_keyboard)
+{
+	uint8_t expected[sizeof(image_restore_now)];
+	const struct host_report *reports;
+	struct host_call write;
+	struct host_call card;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_RESTORE_KEYBOARD);
+
+	disk_prepare_volume(true, image_restore_now, sizeof(image_restore_now));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	calls_get(HOST_CALL_CARD_REMOVE, &card, 1U);
+	check_card_call(&card, PNP_CARD_OK);
+	calls_get(HOST_CALL_CARD_WRITE, &write, 1U);
+	check_card_call(&write, PNP_CARD_OK);
+	zassert_true(write.called_ms >= card.returned_ms, "the restore came before the hide");
+	zassert_true(write.returned_ms <= reports[0].ms,
+		     "the key after the restore came before the restore returned");
+
+	image_with_register(expected, image_restore_now, sizeof(expected), 1U, 5U);
+	check_file(expected, sizeof(expected));
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * A restore that waits: under OFF the restore after the first store is kept,
+ * with its registers, while a second store follows. The look that finds the
+ * keyboard configured writes the file with the first store's value; a second
+ * restore after the hold-off writes it at once with the second store's.
+ */
+ZTEST(start, test_write_restore_waits)
+{
+	uint8_t expected[sizeof(image_restore_waits)];
+	struct host_call writes[2];
+	uint32_t written;
+	int64_t joined;
+	int64_t end;
+	int64_t gap;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_RESTORE_WAITS);
+
+	disk_prepare_volume(true, image_restore_waits, sizeof(image_restore_waits));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
+		      "the kept request did not come back cancelled");
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
+	host_attach(&desc);
+	check_desc_default();
+	zassert_equal(disk_writes(), 0U, "%u writes before the configuration", disk_writes());
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+
+	calls_get(HOST_CALL_CARD_WRITE, writes, 1U);
+	check_card_call(&writes[0], PNP_CARD_OK);
+	zassert_true(host_looks(joined, writes[0].called_ms, &gap) > 0U,
+		     "no look between the join and the write");
+	zassert_true(writes[0].returned_ms < (joined + HOLD_OFF_MS), "written after the hold-off");
+	written = disk_writes();
+	image_with_register(expected, image_restore_waits, sizeof(expected), 1U, 5U);
+	check_file(expected, sizeof(expected));
+	zassert_equal(disk_writes(), written, "the disk was written while the test read it");
+
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	calls_get(HOST_CALL_CARD_WRITE, writes, 2U);
+	check_card_call(&writes[1], PNP_CARD_OK);
+	TC_PRINT("joined at %lld ms, the end at %lld ms\n", joined, end);
+	zassert_true(writes[1].called_ms >= (joined + HOLD_OFF_MS),
+		     "the second restore was written within the hold-off");
+	image_with_register(expected, image_restore_waits, sizeof(expected), 1U, 6U);
+	check_file(expected, sizeof(expected));
+	check_marked();
+	check_complete(1U, 0U);
+}
+
+/*
+ * A hide replaces a restore that waits, and drops its registers: the look that
+ * finds the keyboard configured removes the file, and a restore after the
+ * hold-off writes the image as it is, with the second store's value.
+ */
+ZTEST(start, test_write_hide_drops)
+{
+	uint8_t expected[sizeof(image_hide_drops)];
+	struct host_call write;
+	struct host_call card;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_HIDE_DROPS);
+
+	disk_prepare_volume(true, image_hide_drops, sizeof(image_hide_drops));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
+		      "the kept request did not come back cancelled");
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+
+	calls_get(HOST_CALL_CARD_REMOVE, &card, 1U);
+	check_card_call(&card, PNP_CARD_OK);
+	zassert_true(card.called_ms >= host_config_ms(), "removed before the configuration");
+	zassert_equal(host_calls(HOST_CALL_CARD_WRITE, NULL, 0U), 0U,
+		      "the restore that waited was written");
+
+	(void)check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	calls_get(HOST_CALL_CARD_WRITE, &write, 1U);
+	check_card_call(&write, PNP_CARD_OK);
+	zassert_true(write.called_ms >= card.returned_ms, "written before the removal returned");
+	image_with_register(expected, image_hide_drops, sizeof(expected), 1U, 6U);
+	check_file(expected, sizeof(expected));
+	check_marked();
+	check_complete(1U, 0U);
+}
+
+/* The registers of the payload that no_room_code ends, and its head: the pool with its brackets. */
+#define NO_ROOM_REGISTERS 254U
+#define NO_ROOM_HEAD      (2U * (NO_ROOM_REGISTERS + 2U))
+#define NO_ROOM_LEN       (NO_ROOM_HEAD + sizeof(no_room_code))
+
+BUILD_ASSERT(NO_ROOM_LEN > (CONFIG_PNP_CARD_BUFFER_SIZE / 2U),
+	     "the payload must be longer than half the card's buffer");
+BUILD_ASSERT(NO_ROOM_HEAD > (CONFIG_PNP_CARD_BUFFER_SIZE - NO_ROOM_LEN),
+	     "the payload's head must be larger than the rest of the card's buffer");
+
+/*
+ * The payload of no_room_code, NO_ROOM_LEN bytes: the pool's brackets, $A at
+ * 0, the constants 5 and 6 in registers 2 and 3, the other registers at 0,
+ * then the code.
+ */
+static void no_room_build(uint8_t *image)
+{
+	memset(image, 0, NO_ROOM_HEAD);
+	image[0] = 0xe8;
+	image[1] = 0xe8;
+	sys_put_le16(5U, &image[2U * 2U]);
+	sys_put_le16(6U, &image[2U * 3U]);
+	image[NO_ROOM_HEAD - 2U] = 0xe8;
+	image[NO_ROOM_HEAD - 1U] = 0xe8;
+	memcpy(&image[NO_ROOM_HEAD], no_room_code, sizeof(no_room_code));
+}
+
+/*
+ * A restore that waits, whose registers do not fit behind the payload in the
+ * flow's buffer: nothing is kept, and the file holds the registers of the
+ * write's moment, with the second store's value.
+ */
+ZTEST(start, test_write_restore_no_room)
+{
+	uint8_t image[NO_ROOM_LEN];
+	struct host_call write;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_RESTORE_NO_ROOM);
+
+	no_room_build(image);
+	disk_prepare_volume(true, image, sizeof(image));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
+		      "the kept request did not come back cancelled");
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
+	host_attach(&desc);
+	check_desc_default();
+	zassert_equal(disk_writes(), 0U, "%u writes before the configuration", disk_writes());
+	host_configure();
+
+	calls_get(HOST_CALL_CARD_WRITE, &write, 1U);
+	check_card_call(&write, PNP_CARD_OK);
+	zassert_true(write.called_ms >= host_config_ms(), "written before the configuration");
+	sys_put_le16(6U, &image[2U]);
+	check_file(image, sizeof(image));
+	check_marked();
+	check_complete(1U, 0U);
+}
+
+/*
+ * A statement on the file under the set of both, configured and lent: the
+ * same set enters again. In the records, the wait for a pause of the host,
+ * the withdraw, the card call of @p kind, the removal of the set, the detach
+ * time, the lend and the presentation follow in this order. No report of the
+ * payload goes out meanwhile, and after the new configuration the payload goes
+ * on without a hold-off, under a drive with the medium.
+ */
+static void check_lent_statement(enum host_call_kind kind)
+{
+	struct host_call presents[2];
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call quiet;
+	struct host_call card;
+	struct host_call lend;
+	int64_t joined;
+
+	check_identity_default();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_first_lend();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the set did not leave");
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(kind, &card, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	check_leave(&quiet, &withdraw, &removal);
+	check_card_call(&card, PNP_CARD_OK);
+	zassert_equal(card.functions, PNP_USB_FN_KEYBOARD | PNP_USB_FN_DRIVE,
+		      "set 0x%x presented at the card call", card.functions);
+	zassert_true(card.called_ms >= withdraw.returned_ms,
+		     "the card call came before the withdraw");
+	zassert_true(removal.called_ms >= card.returned_ms,
+		     "removed before the card call returned");
+
+	host_attach(&desc);
+	check_desc_default();
+	lend_wait(2U, 1000, &lend);
+	check_lend_first(&lend, removal.returned_ms);
+	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
+	calls_get(HOST_CALL_PRESENT, presents, 2U);
+	zassert_true(presents[1].lent && (presents[1].called_ms >= lend.returned_ms),
+		     "the card was not lent before the presentation");
+	zassert_equal(host_first_submit_ms(quiet.called_ms), -1,
+		      "a report went out before the new configuration");
+
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	host_drive_lun(&lun);
+	check_medium();
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	check_prompt(joined);
+}
+
+ZTEST(start, test_write_lent_hide)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_LENT_HIDE);
+
+	disk_prepare_volume(true, image_lent_hide, sizeof(image_lent_hide));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_lent_statement(HOST_CALL_CARD_REMOVE);
+	check_no_file();
+	check_marked();
+	check_complete(0U, 1U);
+}
+
+ZTEST(start, test_write_lent_restore)
+{
+	uint8_t expected[sizeof(image_lent_restore)];
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_LENT_RESTORE);
+
+	disk_prepare_volume(true, image_lent_restore, sizeof(image_lent_restore));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_lent_statement(HOST_CALL_CARD_WRITE);
+	image_with_register(expected, image_lent_restore, sizeof(expected), 1U, 5U);
+	check_file(expected, sizeof(expected));
+	check_marked();
+	check_complete(0U, 1U);
+}
+
+/*
+ * A hide under the lent set of both while the bus is suspended: no pause, no
+ * withdraw and no write follow. After the resume, the keyboard's statement
+ * leaves the set, and its leave removes the file between the withdraw and the
+ * removal of the set.
+ */
+ZTEST(start, test_write_lent_suspended)
+{
+	const struct host_report *reports;
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call quiet;
+	struct host_call card;
+	int64_t released;
+	int64_t resumed;
+	int64_t joined;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_LENT_SUSPENDED);
+
+	disk_prepare_volume(true, image_lent_suspended, sizeof(image_lent_suspended));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_first_lend();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	released = reports[ARRAY_SIZE(reports_a) - 1U].ms;
+	host_suspend();
+
+	/* The hide at the first delay's end. */
+	k_sleep(K_TIMEOUT_ABS_MS(released + DELAY_MS + SUSPEND_SHORT_MS));
+	zassert_equal(host_calls(HOST_CALL_QUIET, NULL, 0U), 0U, "the flow waited for a pause");
+	zassert_equal(host_calls(HOST_CALL_WITHDRAW, NULL, 0U), 0U, "the drive was withdrawn");
+	zassert_equal(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U), 0U, "the file was removed");
+	zassert_true(pnp_drive_is_lent(), "the drive is not lent");
+	check_running();
+
+	resumed = k_uptime_get();
+	host_resume();
+
+	/* The keyboard's statement at the second delay's end. */
+	zassert_ok(host_wait_removed(K_TIMEOUT_ABS_MS(released + DELAY_MS + DELAY_LONG_MS +
+						      DRIVE_QUIET_MS + 1000)),
+		   "the set did not leave");
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_CARD_REMOVE, &card, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	check_leave(&quiet, &withdraw, &removal);
+	check_card_call(&card, PNP_CARD_OK);
+	zassert_true(card.called_ms >= resumed, "removed before the resume");
+	zassert_true((card.called_ms >= withdraw.returned_ms) &&
+			     (removal.called_ms >= card.returned_ms),
+		     "the file was not removed between the withdraw and the removal");
+
+	check_reconnected(true);
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+	check_interfaces(classes_keyboard, ARRAY_SIZE(classes_keyboard));
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	check_prompt(joined);
+	check_no_file();
+	check_marked();
+	check_complete(0U, 1U);
+}
+
+/*
+ * Two restores under the lent set of both. The first comes while the bus is
+ * suspended, and is kept with its registers: no pause, no withdraw and no
+ * write follow. After the resume, a store and the second restore: the same set
+ * enters again, and its leave writes the file once, between the withdraw and
+ * the removal of the set, with the second store's value. A restore takes the
+ * image as it is at its own statement, not the registers that an earlier one
+ * kept.
+ */
+ZTEST(start, test_write_lent_restores)
+{
+	uint8_t expected[sizeof(image_lent_restores)];
+	const struct host_report *reports;
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call quiet;
+	struct host_call card;
+	struct host_call lend;
+	int64_t released;
+	int64_t resumed;
+	int64_t joined;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_LENT_RESTORES);
+
+	disk_prepare_volume(true, image_lent_restores, sizeof(image_lent_restores));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_first_lend();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	released = reports[ARRAY_SIZE(reports_a) - 1U].ms;
+	host_suspend();
+
+	/* The first restore at the first delay's end. */
+	k_sleep(K_TIMEOUT_ABS_MS(released + DELAY_MS + SUSPEND_SHORT_MS));
+	zassert_equal(host_calls(HOST_CALL_QUIET, NULL, 0U), 0U, "the flow waited for a pause");
+	zassert_equal(host_calls(HOST_CALL_WITHDRAW, NULL, 0U), 0U, "the drive was withdrawn");
+	zassert_equal(host_calls(HOST_CALL_CARD_WRITE, NULL, 0U), 0U, "the file was written");
+	zassert_true(pnp_drive_is_lent(), "the drive is not lent");
+	check_running();
+
+	resumed = k_uptime_get();
+	host_resume();
+
+	/* The second restore at the second delay's end. */
+	zassert_ok(host_wait_removed(K_TIMEOUT_ABS_MS(released + DELAY_MS + DELAY_LONG_MS +
+						      DRIVE_QUIET_MS + 1000)),
+		   "the set did not leave");
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_CARD_WRITE, &card, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	check_leave(&quiet, &withdraw, &removal);
+	check_card_call(&card, PNP_CARD_OK);
+	zassert_true(card.called_ms >= resumed, "written before the resume");
+	zassert_true((card.called_ms >= withdraw.returned_ms) &&
+			     (removal.called_ms >= card.returned_ms),
+		     "the file was not written between the withdraw and the removal");
+
+	host_attach(&desc);
+	check_desc_default();
+	lend_wait(2U, 1000, &lend);
+	check_lend_first(&lend, removal.returned_ms);
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	check_prompt(joined);
+	zassert_equal(host_calls(HOST_CALL_CARD_WRITE, NULL, 0U), 1U, "the file was written again");
+	image_with_register(expected, image_lent_restores, sizeof(expected), 1U, 6U);
+	check_file(expected, sizeof(expected));
+	check_marked();
+	check_complete(0U, 1U);
+}
+
+/*
+ * A hide under the lent set of both, after which no host configures the set
+ * again: the wait for the host times out three times, and the third arms the
+ * device once the port's call has returned. The text behind the statement
+ * never goes out. The file was removed at the first leave only.
+ */
+ZTEST(start, test_write_lent_no_host)
+{
+	struct host_call card;
+	size_t count;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_LENT_NO_HOST);
+
+	disk_prepare_volume(true, image_lent_hide, sizeof(image_lent_hide));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_first_lend();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	count = host_submit_count();
+
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the set did not leave");
+	calls_get(HOST_CALL_CARD_REMOVE, &card, 1U);
+	check_card_call(&card, PNP_CARD_OK);
+	for (int i = 0; i < 3; i++) {
+		host_attach(&desc);
+		check_desc_default();
+		check_removed_after(host_connect_ms(),
+				    CONFIG_PNP_START_ENUM_TIMEOUT_MS + DRIVE_QUIET_MS);
+	}
+
+	/* The hide's leave, two time-outs and the arming's leave removed a set. */
+	(void)check_no_host(4U);
+	zassert_equal(host_submit_count(), count, "the text behind the statement went out");
+	zassert_equal(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U), 1U,
+		      "the file was removed again");
+	check_no_file();
+	check_marked();
+}
+
+/*
+ * A hide while the card worker's lend runs: the drive alone, presented at the
+ * start's deadline, and a lend that outlasts the hold-off. The hide waits for
+ * the lend's end, and the leave of the same set follows it at once.
+ */
+ZTEST(start, test_write_worker_lend)
+{
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call present;
+	struct host_call lends[2];
+	struct host_call quiet;
+	struct host_call card;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_WORKER_LEND);
+
+	disk_prepare_volume(true, image_storage_hide, sizeof(image_storage_hide));
+	disk_set_init(0, 0, true);
+	disk_set_init_at(LEND_INIT, 0, LONG_LEND_MS);
+	flow_start_kept();
+
+	zassert_ok(host_kept_result(&desc, K_SECONDS(1)), "the kept request was not answered");
+	check_desc_default();
+	calls_get(HOST_CALL_PRESENT, &present, 1U);
+	check_kept_answered(&present);
+	zassert_false(present.lent, "the drive was lent at the presentation");
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+
+	zassert_ok(host_wait_removed(K_MSEC(LONG_LEND_MS + 1000)), "the drive did not leave");
+	lend_wait(1U, 1000, &lends[0]);
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_CARD_REMOVE, &card, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	TC_PRINT("configured at %lld ms\n", host_config_ms());
+	zassert_ok(lends[0].ret, "the lend failed (%d)", lends[0].ret);
+	zassert_equal(lends[0].caller, HOST_CALLER_WORKER, "the flow's thread lent");
+	zassert_true(lends[0].returned_ms > (host_config_ms() + HOLD_OFF_MS + LATE_MS),
+		     "the lend ended within the hold-off");
+	zassert_between_inclusive(quiet.called_ms - lends[0].returned_ms, 0, LATE_MS,
+				  "the pause began %lld ms after the lend's end",
+				  quiet.called_ms - lends[0].returned_ms);
+	check_leave(&quiet, &withdraw, &removal);
+	check_card_call(&card, PNP_CARD_OK);
+	zassert_true((card.called_ms >= withdraw.returned_ms) &&
+			     (removal.called_ms >= card.returned_ms),
+		     "the file was not removed between the withdraw and the removal");
+
+	host_attach(&desc);
+	check_desc_default();
+	lend_wait(2U, 1000, &lends[1]);
+	check_lend_first(&lends[1], removal.returned_ms);
+	zassert_equal(lends[1].caller, HOST_CALLER_FLOW, "the worker lent");
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+	check_medium();
+	check_no_file();
+	check_marked();
+	check_complete(0U, 1U);
+}
+
+/*
+ * A card that does not initialise at a hide: the removal reports no card, the
+ * file stays, and the payload goes on. The looks after it do not try again.
+ */
+ZTEST(start, test_write_card_fails)
+{
+	struct host_call card;
+	int64_t end;
+	int64_t gap;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_CARD_FAILS);
+
+	disk_prepare_volume(true, image_hide_a, sizeof(image_hide_a));
+	disk_set_init(0, 0, true);
+	/* The start's read initialises the disk first, the removal second. */
+	disk_set_init_at(2U, -EIO, 0);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	calls_get(HOST_CALL_CARD_REMOVE, &card, 1U);
+	check_card_call(&card, PNP_CARD_NO_CARD);
+
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	zassert_true(host_looks(card.returned_ms, end, &gap) > 0U, "no look after the removal");
+	zassert_equal(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U), 1U,
+		      "the removal was made again");
+	check_file(image_hide_a, sizeof(image_hide_a));
+	zassert_equal(disk_writes(), 0U, "%u writes", disk_writes());
+	check_complete(0U, 0U);
+}
+
+/*
+ * A write of the disk that fails at a restore: the restore reports a failure,
+ * and the payload goes on. The looks after it do not try again.
+ */
+ZTEST(start, test_write_disk_fails)
+{
+	struct host_call write;
+	int64_t end;
+	int64_t gap;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_DISK_FAILS);
+
+	disk_prepare_volume(true, image_restore_a, sizeof(image_restore_a));
+	disk_set_init(0, 0, true);
+	/* The flow writes nothing else: the disk's first write is the restore's. */
+	disk_set_write_fail(1U, -EIO);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	calls_get(HOST_CALL_CARD_WRITE, &write, 1U);
+	check_card_call(&write, PNP_CARD_FAILED);
+
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	zassert_true(host_looks(write.returned_ms, end, &gap) > 0U, "no look after the restore");
+	zassert_equal(host_calls(HOST_CALL_CARD_WRITE, NULL, 0U), 1U, "the restore was made again");
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * The armed drive alone, with a hide pending: no card call and no lend while
+ * the host leaves it unconfigured, for longer than a look of the drive. The
+ * look that finds it configured removes the file, then lends the card, and
+ * the host finds the medium.
+ */
+static void check_armed_write(void)
+{
+	struct host_call card;
+	struct host_call lend;
+
+	k_msleep(DRIVE_LOOK_MS + LATE_MS);
+	zassert_equal(disk_writes(), 0U, "%u writes before the configuration", disk_writes());
+	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 0U, "lent before the configuration");
+
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	calls_get(HOST_CALL_CARD_REMOVE, &card, 1U);
+	check_card_call(&card, PNP_CARD_OK);
+	zassert_true(card.called_ms >= host_config_ms(), "removed before the configuration");
+	lend_wait(1U, 1000, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
+	zassert_equal(lend.functions, PNP_USB_FN_DRIVE, "set 0x%x presented at the lend",
+		      lend.functions);
+	zassert_true(lend.called_ms >= card.returned_ms, "lent before the removal returned");
+
+	host_drive_lun(&lun);
+	check_medium();
+	check_no_file();
+	check_marked();
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+}
+
+/*
+ * Arming with a hide pending, from the keyboard that a leading OFF and the
+ * hide left to the payload's HID statement, which no host configures. The
+ * third time-out takes the keyboard off and presents the drive alone, without
+ * a lend.
+ */
+ZTEST(start, test_write_arm_persona)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_ARM_PERSONA);
+
+	disk_prepare_volume(true, image_off_hide_keyboard, sizeof(image_off_hide_keyboard));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
+		      "the kept request did not come back cancelled");
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
+	for (int i = 0; i < 3; i++) {
+		host_attach(&desc);
+		check_desc_default();
+		check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
+	}
+
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	host_attach(&desc);
+	check_desc_default();
+	check_armed_write();
+	/* Two time-outs and the arming's leave removed the keyboard. */
+	check_drive_down(1U, 3U, 1U);
+}
+
+/*
+ * Arming with a hide pending, from the drive alone with the default identity
+ * that the payload presented after a leading OFF and the hide, without a
+ * lend, and that no host configures. The third time-out arms the device,
+ * which keeps the drive presented, with no removal and no new enumeration.
+ */
+ZTEST(start, test_write_arm_drive)
+{
+	int64_t armed;
+	int64_t from;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_ARM_DRIVE);
+
+	disk_prepare_volume(true, image_off_hide_storage, sizeof(image_off_hide_storage));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
+		      "the kept request did not come back cancelled");
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
+	host_attach(&desc);
+	check_desc_default();
+	from = host_connect_ms();
+	for (int i = 0; i < 2; i++) {
+		/* Nothing is lent: the drive leaves at the time-out, with no pause of the host. */
+		check_removed_after(from, CONFIG_PNP_START_ENUM_TIMEOUT_MS);
+		host_attach(&desc);
+		check_desc_default();
+		from = host_connect_ms();
+	}
+
+	armed = check_state(PNP_START_ARMING, PNP_START_ERROR_NONE,
+			    CONFIG_PNP_START_ENUM_TIMEOUT_MS + 1000);
+	TC_PRINT("presented at %lld ms, armed at %lld ms\n", from, armed);
+	zassert_between_inclusive(armed - from, CONFIG_PNP_START_ENUM_TIMEOUT_MS - HOST_LAG_MS,
+				  CONFIG_PNP_START_ENUM_TIMEOUT_MS + LATE_MS,
+				  "armed %lld ms after the presentation", armed - from);
+	zassert_equal(host_wait_removed(K_MSEC(QUIET_MS)), -EAGAIN, "the drive left the bus");
+	check_armed_write();
+	check_drive_down(1U, 2U, 1U);
 }
 
 static void *start_setup(void)

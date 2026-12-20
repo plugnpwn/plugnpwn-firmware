@@ -6,18 +6,20 @@
 /*
  * The start-up flow and the payload's runner. The device connects to the host
  * first and reads the cause of the start. Only a start after power-on reads
- * the card, under its deadline. A payload that loads is run step by step on
- * the caller's thread, after its first persona is presented: the default
- * keyboard, or the set that the payload's leading attack mode statement asks
- * for.
+ * the card, under its deadline, and only when it finds no valid record of a
+ * card write, which a restart during the write leaves. A payload that loads is
+ * run step by step on the caller's thread, after its first persona is
+ * presented: the default keyboard, or the set that the payload's leading
+ * attack mode statement asks for.
  *
  * The flow reports its state and latches the first error. Any other start
- * cause, an error of the start, a payload that ends before its first identity
- * and a host that never configures the set presented arm the device, in one
- * function: the payload never runs again, and the device presents the drive
- * alone with the default identity, with the card lent to the host whenever it
- * can be lent. A payload that ends early after an identity lets its keys go,
- * and the device stays. The LED latches a terminal indication for an error.
+ * cause, a power-on after a restart during a card write, an error of the
+ * start, a payload that ends before its first identity and a host that never
+ * configures the set presented arm the device, in one function: the payload
+ * never runs again, and the device presents the drive alone with the default
+ * identity, with the card lent to the host whenever it can be lent. A payload
+ * that ends early after an identity lets its keys go, and the device stays.
+ * The LED latches a terminal indication for an error.
  *
  * The runner waits on one event object, which the device stack's messages,
  * the keyboard's changes and the end of the card worker's lend post to, until
@@ -27,13 +29,14 @@
  * message of the stack, which can drop it. Some pauses are not waits on the
  * event object: the card read of the start and the wait for the worker's lend
  * before the first presentation, which have their own wait, the wait for the
- * end of the worker's lend before a set leaves the bus, the time off the bus
- * before a presentation, the one tick that the run loop leaves the other
- * threads after a burst of steps, and the lend, the withdraw and the wait for
- * a pause of the host, which the drive library ends by itself. A wait or the
- * port can request an end, which the run loop carries out before the
- * machine's next step. After the end the runner goes on waiting and looking,
- * for as long as the device is powered.
+ * end of the worker's lend before a set leaves the bus and before a statement
+ * on the payload's file, the time off the bus before a presentation, the one
+ * tick that the run loop leaves the other threads after a burst of steps, the
+ * lend, the withdraw and the wait for a pause of the host, which the drive
+ * library ends by itself, and a write of the card writer, which the card
+ * library ends by itself. A wait or the port can request an end, which the
+ * run loop carries out before the machine's next step. After the end the
+ * runner goes on waiting and looking, for as long as the device is powered.
  */
 
 #include <errno.h>
@@ -44,6 +47,7 @@
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/kernel.h>
+#include <zephyr/linker/section_tags.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/atomic.h>
 #include <zephyr/sys/util.h>
@@ -79,7 +83,8 @@ static struct pnp_vm vm;
 
 /*
  * The machine keeps a payload's registers in its image, and the card library
- * hands out its buffer read-only: the image is a copy.
+ * hands out its buffer read-only: the image is a copy. The card writer keeps
+ * the registers of a restore that waits in the bytes behind the payload.
  */
 static uint8_t image[CONFIG_PNP_CARD_BUFFER_SIZE];
 
@@ -271,6 +276,11 @@ static void runner_done(void)
 
 	start_led_running(false);
 
+	if (start_write_pending()) {
+		/* The looks after the end write it when they may; under a lent drive none can. */
+		LOG_WRN("the payload ends with a statement on its file not written");
+	}
+
 	if (fault == PNP_VM_FAULT_NONE) {
 		if (!start_led_commanded()) {
 			start_led_open(START_LED_IDLE);
@@ -386,12 +396,47 @@ static void load(size_t len)
 		return;
 	}
 
+	/* A step changes no byte of the image but a register of the pool, in its head. */
+	start_write_image(image, sizeof(image), len, 2U * pnp_vm_start(&vm));
+
 	LOG_INF("payload of %zu bytes loaded", len);
 	if (!pnp_vm_mode_first(&vm)) {
 		present_default();
 	}
 
 	run();
+}
+
+/*
+ * The record of a card write. The start of the chip leaves its section as it
+ * finds it, so the record outlives a restart wherever the RAM keeps its
+ * content.
+ */
+__noinit struct start_mark start_mark;
+
+void start_mark_valid(void)
+{
+	start_mark.word = START_MARK_WORD;
+	start_mark.check = ~START_MARK_WORD;
+}
+
+void start_mark_clear(void)
+{
+	start_mark.word = 0U;
+	start_mark.check = 0U;
+}
+
+/* Whether the start found the record valid; a valid record is cleared. */
+static bool mark_take(void)
+{
+	if ((start_mark.word != START_MARK_WORD) || (start_mark.check != ~START_MARK_WORD)) {
+		return false;
+	}
+
+	start_mark_clear();
+	LOG_WRN("a restart came during a card write: the record is cleared");
+
+	return true;
 }
 
 /* The flow, up to the payload's end or the device's arming. */
@@ -401,6 +446,7 @@ static void flow(pnp_start_led_output_t led_output)
 	struct pnp_card_result res;
 	enum pnp_start_cause cause;
 	int64_t read_start;
+	bool marked;
 	bool read;
 	int err;
 
@@ -427,15 +473,20 @@ static void flow(pnp_start_led_output_t led_output)
 	 * Only a start after power-on runs the payload: a reset by the watchdog,
 	 * a restart after a fault and every other start arm the device, without a
 	 * read of the card. Any cause but power-on counts, also one that the
-	 * supervisor names later.
+	 * supervisor names later. So does a power-on that finds the record of a
+	 * card write valid: the chip's records cannot tell a restart during the
+	 * write from a plug-in, and the payload would reach the same write again.
 	 */
 	cause = pnp_supervisor_start_cause();
 	LOG_INF("start cause %d", (int)cause);
-	read = (cause == PNP_START_CAUSE_POWER);
+	marked = mark_take();
+	read = (cause == PNP_START_CAUSE_POWER) && !marked;
 	read_start = start_card_begin(read);
 	if (!read) {
 		start_led_close(START_LED_BOOT);
-		arm(PNP_START_ERROR_NONE, "start cause");
+		arm(PNP_START_ERROR_NONE, (cause == PNP_START_CAUSE_POWER)
+						  ? "restart during a card write"
+						  : "start cause");
 		return;
 	}
 
@@ -475,7 +526,8 @@ FUNC_NORETURN void pnp_start_run(pnp_start_led_output_t led_output)
 
 	/*
 	 * The end is carried out. The looks keep the LED in step with the bus,
-	 * and lend the card to the host once the device is armed.
+	 * have what the payload left pending written when they may, and make an
+	 * owed lend, which once the device is armed lends the card to the host.
 	 */
 	start_look();
 	for (;;) {

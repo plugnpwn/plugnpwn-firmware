@@ -27,15 +27,31 @@ through which the host reads and writes the card, or both, with the ids and stri
 payload gives or default ones, or nothing on the bus. A payload that does not choose first
 runs as a default keyboard. Before the drive leaves the bus, the application waits, for a
 limited time, for a pause in the host's reads and writes. Every other start, such as one
-after a reset by the watchdog or after a fatal error, an error of the start, a payload that
-fails at its first choice, and a host that never configures what the device presents arm the
+after a reset by the watchdog, after a fatal error or after a restart during a write to the
+card, which the chip can report as a power-on, an error of the start, a payload that fails
+at its first choice, and a host that never configures what the device presents arm the
 device: no payload runs until the power goes, and the device presents the drive alone with
-the default ids and strings, with the card lent to the host whenever it can be. The status
-LED shows each stage. It uses the libraries below. It has run only in emulation, in QEMU on
+the default ids and strings, with the card lent to the host whenever it can be. The
+application recognises a restart during a write to the card by a record that it keeps in
+RAM, and so only where the RAM keeps its content through that restart: elsewhere such a
+start is a power-on like any other, and the payload runs. The status LED shows each stage.
+It uses the libraries below. It has run only in emulation, in QEMU on
 Zephyr's virtual USB controllers against a disk in RAM. It builds for the device's board but
 has not run there. Later steps add the use of the button and the payload features that the
 application does not cover yet, and at each step this section will say what works and
 whether it ran on the device or only in emulation.
+
+The payload can hide its file on the card and restore it: the application then removes
+`inject.bin`, or writes the payload back with its variables as they stand at that statement,
+or as they stand at the write when the payload is too long to keep a copy of them. It writes
+to the card only while a host has the device configured and the bus is not suspended, and
+only while the host does not have the card: at once when it can, and otherwise as soon as it
+can, before the host gets the card again. When the host has the card, the application takes
+the drive off the bus for the write and presents it again. A statement made while the host
+has the card, but the bus is suspended or the device is not configured, waits until the
+drive leaves the bus: if the payload ends before that, the statement is lost when the power
+goes. A write that fails is not made again. An armed device with a write pending lends the
+card only after the write.
 
 So far the repository has the board definition of the device, `plugnpwn/rp2350a/m33_0`
 (see [its page](boards/plugnpwn/plugnpwn/README.md)). The application builds for it; it has

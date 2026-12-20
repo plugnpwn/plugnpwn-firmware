@@ -183,6 +183,9 @@ config TEST_START_OFF_STORAGE
 config TEST_START_STORAGE_LEND_LAST
 	bool "The lend at the configuration, and a time-out after it"
 
+config TEST_START_LEND_LAST_RESET
+	bool "A lend at the configuration past the hold-off, and a reset during it"
+
 config TEST_START_STORAGE_NO_HOST
 	bool "The drive alone, and a host that never configures it"
 
@@ -243,6 +246,15 @@ config TEST_START_CAUSE_NO_CARD
 config TEST_START_CAUSE_CARD_FAILS
 	bool "A start that arms, and a card that does not initialise at the lend"
 
+config TEST_START_MARK_POWER
+	bool "A power-on that finds the record of a card write valid"
+
+config TEST_START_MARK_CAUSE
+	bool "A start of another cause that finds the record valid"
+
+config TEST_START_MARK_WORD
+	bool "A record of a card write with one word wrong"
+
 config TEST_START_CAUSE_LEND_LAST
 	bool "A start that arms, with the lend at the configuration"
 
@@ -263,6 +275,66 @@ config TEST_START_ARM_PRESENT_FAILS
 
 config TEST_START_ARM_NO_TIMEOUT
 	bool "No time-out in arming, then a bus reset and a new configuration"
+
+config TEST_START_WRITE_HIDE_KEYBOARD
+	bool "A hide under the keyboard alone, and one that finds no file"
+
+config TEST_START_WRITE_HIDE_DETACHED
+	bool "A hide while detached, before the drive alone"
+
+config TEST_START_WRITE_HIDE_DETACHED_LAST
+	bool "A hide while detached, with the lend at the configuration"
+
+config TEST_START_WRITE_HIDE_SUSPENDED
+	bool "A hide while the bus is suspended, as the last statement"
+
+config TEST_START_WRITE_SUSPEND_AT_ONCE
+	bool "A hide pending, and a suspend before the flow sees the configuration"
+
+config TEST_START_WRITE_ENTRY_RESET
+	bool "A hide pending, a removal past the hold-off, and a reset during it"
+
+config TEST_START_WRITE_RESTORE_KEYBOARD
+	bool "A restore at once under the keyboard alone"
+
+config TEST_START_WRITE_RESTORE_WAITS
+	bool "A restore that waits for a configuration, then one at once"
+
+config TEST_START_WRITE_HIDE_DROPS
+	bool "A hide after a restore that waits"
+
+config TEST_START_WRITE_RESTORE_NO_ROOM
+	bool "A restore that waits, with no room to keep its registers"
+
+config TEST_START_WRITE_LENT_HIDE
+	bool "A hide under the set of both, lent"
+
+config TEST_START_WRITE_LENT_RESTORE
+	bool "A restore under the set of both, lent"
+
+config TEST_START_WRITE_LENT_SUSPENDED
+	bool "A hide under a lent drive while the bus is suspended"
+
+config TEST_START_WRITE_LENT_RESTORES
+	bool "Two restores under a lent drive, the first while the bus is suspended"
+
+config TEST_START_WRITE_LENT_NO_HOST
+	bool "A hide under a lent drive, and no host for the set again"
+
+config TEST_START_WRITE_WORKER_LEND
+	bool "A hide while the card worker's lend runs"
+
+config TEST_START_WRITE_CARD_FAILS
+	bool "A card that does not initialise at a hide"
+
+config TEST_START_WRITE_DISK_FAILS
+	bool "A write of the disk that fails at a restore"
+
+config TEST_START_WRITE_ARM_PERSONA
+	bool "Arming from the keyboard with a hide pending"
+
+config TEST_START_WRITE_ARM_DRIVE
+	bool "Arming from the drive alone with a hide pending"
 
 endchoice
 

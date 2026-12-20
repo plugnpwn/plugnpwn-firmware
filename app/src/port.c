@@ -15,6 +15,9 @@
  * the reserved variables that describe it.
  *
  * A save and a restore of the attack mode go to the slot that keeps one.
+ *
+ * A hide and a restore of the payload's file go to the card writer, which
+ * writes at once when it may and keeps the request otherwise.
  */
 
 #include <errno.h>
@@ -211,6 +214,26 @@ static void port_mode_slot(void *ctx, enum pnp_vm_mode_slot what)
 	}
 }
 
+/*
+ * Returns once the request is written, kept, or carried out through the same
+ * set entered again. No report is in flight here: port_report() returns only
+ * once its report has finished, or with an end requested, which the run loop
+ * carries out before the next step. So a removal of the set cancels none.
+ */
+static void port_payload_file(void *ctx, enum pnp_vm_payload_file what)
+{
+	ARG_UNUSED(ctx);
+
+	if (what == PNP_VM_PAYLOAD_FILE_HIDE) {
+		start_write_hide();
+	} else {
+		start_write_restore();
+	}
+
+	start_usb_write();
+	start_write_keep();
+}
+
 const struct pnp_vm_port start_port = {
 	.report = port_report,
 	.led = port_led,
@@ -219,6 +242,7 @@ const struct pnp_vm_port start_port = {
 	.reserved_get = port_reserved_get,
 	.reserved_set = port_reserved_set,
 	.trace = NULL,
+	.payload_file = port_payload_file,
 	.mode_slot = port_mode_slot,
 };
 

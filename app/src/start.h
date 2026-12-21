@@ -16,7 +16,8 @@
  * during a card write, and a payload that cannot run or finds no host arm the
  * device. The flow recognises a restart during a card write by a record in
  * RAM, and so only where the RAM keeps its content through that restart:
- * elsewhere such a start is a power-on like any other, and the payload runs.
+ * elsewhere such a start is a power-on like any other, and the flow runs the
+ * payload that it finds on the card.
  * The flow reports its state and the error that it latched. The status LED
  * shows each stage, and a terminal indication when the payload could not run
  * or ended early, or when no card could be lent to the host. While a host has
@@ -52,11 +53,11 @@ enum pnp_start_state {
 	 * set presented three times in a row. The payload does not run again.
 	 * The flow recognises a restart during a card write by a record in RAM,
 	 * and so only where the RAM keeps its content through that restart:
-	 * elsewhere a power-on after it is one like any other, and the payload
-	 * runs. An armed device presents the drive alone with the
-	 * default identity, with the card lent to the host whenever it can be
-	 * lent, until the power goes; when that presentation fails, it presents
-	 * nothing. A lend that fails in this state latches
+	 * elsewhere a power-on after it is one like any other, and the flow runs
+	 * the payload that it finds on the card. An armed device presents the
+	 * drive alone with the default identity, with the card lent to the host
+	 * whenever it can be lent, until the power goes; when that presentation
+	 * fails, it presents nothing. A lend that fails in this state latches
 	 * #PNP_START_ERROR_NO_CARD when it ends, so a reader that finds the state
 	 * with no error may find that error later.
 	 */

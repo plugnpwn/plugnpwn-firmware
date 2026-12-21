@@ -34,7 +34,8 @@ device: no payload runs until the power goes, and the device presents the drive 
 the default ids and strings, with the card lent to the host whenever it can be. The
 application recognises a restart during a write to the card by a record that it keeps in
 RAM, and so only where the RAM keeps its content through that restart: elsewhere such a
-start is a power-on like any other, and the payload runs. The status LED shows each stage.
+start is a power-on like any other, and the application runs the payload that it finds on
+the card. The status LED shows each stage.
 A payload reads how many requests for the configuration descriptor the host has made since
 the device started, and can set that count, which then goes on from the value set, up to
 65535.

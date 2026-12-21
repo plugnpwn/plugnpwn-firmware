@@ -19,6 +19,7 @@ target_sources(app PRIVATE
   src/locks.c
   src/main.c
   src/port.c
+  src/seed.c
   src/start.c
   src/storage.c
 )

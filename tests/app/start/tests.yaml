@@ -561,3 +561,107 @@ tests:
   app.start.wait_armed:
     extra_configs:
       - CONFIG_TEST_START_WAIT_ARMED=y
+  app.start.seed_session:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_SESSION=y
+  app.start.seed_file:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_FILE=y
+  app.start.seed_file_long:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_FILE_LONG=y
+  app.start.seed_file_byte:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_FILE_BYTE=y
+  app.start.seed_made:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_MADE=y
+  app.start.seed_file_empty:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_FILE_EMPTY=y
+  app.start.seed_source_fails:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_SOURCE_FAILS=y
+  app.start.seed_never:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_NEVER=y
+  app.start.seed_restart:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_RESTART=y
+  app.start.seed_jitter:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_JITTER=y
+  app.start.seed_identifiers:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_IDENTIFIERS=y
+  app.start.seed_unreadable:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_UNREADABLE=y
+  app.start.seed_held:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_HELD=y
+  app.start.seed_held_storage:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_HELD_STORAGE=y
+  app.start.seed_lend_first:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_LEND_FIRST=y
+  app.start.seed_lend_last:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_LEND_LAST=y
+      - CONFIG_PNP_START_DRIVE_LEND_FIRST=n
+  app.start.seed_lend_later:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_LEND_LATER=y
+  app.start.seed_arm_write:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_ARM_WRITE=y
+  app.start.seed_arm_drop:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_ARM_DROP=y
+      - CONFIG_PNP_START_DRIVE_LEND_FIRST=n
+  app.start.seed_file_appears:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_FILE_APPEARS=y
+  app.start.seed_hide_file:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_HIDE_FILE=y
+  app.start.seed_hide_first:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_HIDE_FIRST=y
+  app.start.seed_hide_none:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_HIDE_NONE=y
+  app.start.seed_hide_before:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_HIDE_BEFORE=y
+  app.start.seed_restore_file:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_RESTORE_FILE=y
+  app.start.seed_no_card:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_NO_CARD=y
+  app.start.seed_lent_restore:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_LENT_RESTORE=y
+  app.start.seed_look_counts:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_LOOK_COUNTS=y
+  app.start.seed_held_hide:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_HELD_HIDE=y
+  app.start.seed_read_fails:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_READ_FAILS=y
+  app.start.seed_write_fails:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_WRITE_FAILS=y
+  app.start.seed_arm_hide:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_ARM_HIDE=y
+  app.start.seed_hide_suspend:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_HIDE_SUSPEND=y
+  app.start.seed_read_suspend:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_READ_SUSPEND=y

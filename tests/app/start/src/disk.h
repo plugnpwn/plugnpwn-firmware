@@ -6,10 +6,11 @@
 /*
  * The test's disk "SD": absent, failing its initialisation, slow to
  * initialise, without a volume, or a FAT volume with or without the payload
- * file. One initialisation can end otherwise than the others: the card that
- * a lend finds missing, or slow; and one write can fail. The disk counts its
- * initialisations, its releases, its reads and its writes, and for each write
- * whether the flow's record of a card write was valid.
+ * file, and with or without the seed file. One initialisation can end
+ * otherwise than the others: the card that a lend finds missing, or slow; and
+ * one write can fail. The disk counts its initialisations, its releases, its
+ * reads and its writes, and for each write whether the flow's record of a
+ * card write was valid. A case changes the seed file without a count moving.
  */
 
 #ifndef TEST_APP_START_DISK_H_
@@ -91,5 +92,26 @@ int64_t disk_last_write_ms(void);
  * @retval -ENOENT No such file.
  */
 int disk_file_read(uint8_t *buf, size_t size, size_t *len);
+
+/* Reads /seed.bin in the same way. */
+int disk_seed_read(uint8_t *buf, size_t size, size_t *len);
+
+/*
+ * Puts /seed.bin with the @p len bytes of @p data on the volume, a file of no
+ * byte for a @p len of 0, through the sectors as they are: no count changes.
+ * Only while the flow makes no card call and the drive is not lent, as the
+ * file system of the tree caches nothing from one mount to the next.
+ */
+void disk_seed_put(const uint8_t *data, size_t len);
+
+/* Takes /seed.bin off the volume in the same way. */
+void disk_seed_remove(void);
+
+/*
+ * With @p unreadable, every read of the sectors of the first cluster of
+ * /seed.bin, as the file is now, fails with -EIO, and reaches the disk's count
+ * of reads as any read does; without it, they read again.
+ */
+void disk_seed_unreadable(bool unreadable);
 
 #endif /* TEST_APP_START_DISK_H_ */

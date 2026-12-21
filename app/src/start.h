@@ -8,14 +8,15 @@
  * @brief The start-up flow of the firmware.
  *
  * The flow connects the device to the host early and reads the cause of the
- * start. After a power-on it reads the payload from the card while the host
+ * start. After a power-on it reads the payload file, inject.bin, and the
+ * first bytes of the seed file, seed.bin, from the card while the host
  * waits, and runs the payload, a PnP Script image. What the device presents
  * to the host is the payload's choice: the keyboard, the drive, which lends
  * the card to the host, both, or nothing; a payload that does not choose
  * first gets the keyboard. Every other start, a power-on after a restart
- * during a card write, and a payload that cannot run or finds no host arm the
- * device. The flow recognises a restart during a card write by a record in
- * RAM, and so only where the RAM keeps its content through that restart:
+ * during a card write, and a payload that cannot run or finds no host arm
+ * the device. The flow recognises a restart during a card write by a record
+ * in RAM, and so only where the RAM keeps its content through that restart:
  * elsewhere such a start is a power-on like any other, and the flow runs the
  * payload that it finds on the card.
  * A press of the button counts unless it comes within the payload's cooldown
@@ -28,15 +29,30 @@
  * default action: it arms the device as well.
  * The flow answers the payload's reads of the variables that describe the
  * current persona, of the host's request count, of the storage time-out, with
- * the time left, of the storage activity, of the press variable, and of the
- * host's lock keys, off until the host reports them to the set presented,
- * their saved state and whether the host has reported them since the start;
- * it saves the lock keys at the payload's request. A wait of the payload for
- * a lock key, for the button, for the host's next command to the drive or for
- * the end of its activity there holds the payload until that event comes,
- * unless the host is inactive already at a wait for the end; an event during
- * the statements before the wait does not end it. During a wait for anything
- * but the button, the payload's handler can run.
+ * the time left, of the storage activity, of the press variable, of the seed
+ * of its draws, and of the host's lock keys, off until the host reports them
+ * to the set presented, their saved state and whether the host has reported
+ * them since the start; it saves the lock keys at the payload's request.
+ * A wait of the payload for a lock key, for the button, for the host's next
+ * command to the drive or for the end of its activity there holds the payload
+ * until that event comes, unless the host is inactive already at a wait for
+ * the end; an event during the statements before the wait does not end it.
+ * During a wait for anything but the button, the payload's handler can run.
+ * Every draw of the payload, a random value or a gap while jitter is on,
+ * comes from one generator of seeded pseudo-random numbers, which a restart
+ * of the payload does not start again. The seed file's first bytes, up to
+ * 64, seed it before the payload's first step, so the same file replays the
+ * same draws. Without them the first use, a draw or a read of the seed, makes
+ * a seed of 16 bytes from the entropy source, or from the clocks where the
+ * source fails. Where the card had no seed file, or an empty one, the flow
+ * writes that seed to it once a host has the device configured, the bus is
+ * not suspended, the flow owns the card and the keyboard's last report, if
+ * any, let every key go, unless the read of one byte directly before the
+ * write finds a byte in the seed file or fails otherwise than finding no
+ * file; a hide of the payload's file gives that write up until a restore,
+ * and arming gives it up unless a leave of a set that arming makes has made
+ * it. A hide and a restore of the payload's file take the seed file along
+ * where the seed is the file's.
  * The flow reports its state and the error that it latched. The status LED
  * shows each stage, and a terminal indication when the payload could not run
  * or ended early, or when no card could be lent to the host. While a host has
@@ -143,17 +159,18 @@ enum pnp_start_error pnp_start_error(void);
  *
  * Called once per boot, from a preemptible thread, which becomes the payload's
  * runner. It first connects the device to the host. The runner carries out a
- * hide and a restore of the payload's file on the card while a host has the
- * device configured and the bus is not suspended, after it has taken the card
- * back from the host where the drive holds it, and keeps the request
- * otherwise. It never returns: once the payload has ended or the device has
- * armed, the thread goes on following the bus for the status LED, writes what
- * the payload left pending when it may, after the payload's end takes the
- * presses of the button, which end a wait of the payload's handler for the
- * button, run the handler or arm the device, and delivers the events that the
- * handler waits for, and in arming lends the card to the host, for as long as
- * the device is powered. While the payload runs, a wait of the payload holds
- * the runner until its event, the handler or a request for an end.
+ * hide and a restore of the payload's file on the card, with the seed file
+ * where the seed is the file's, while a host has the device configured and
+ * the bus is not suspended, after it has taken the card back from the host
+ * where the drive holds it, and keeps the request otherwise. It never
+ * returns: once the payload has ended or the device has armed, the thread
+ * goes on following the bus for the status LED, writes what the payload left
+ * pending when it may, after the payload's end takes the presses of the
+ * button, which end a wait of the payload's handler for the button, run the
+ * handler or arm the device, and delivers the events that the handler waits
+ * for, and in arming lends the card to the host, for as long as the device is
+ * powered. While the payload runs, a wait of the payload holds the runner
+ * until its event, the handler or a request for an end.
  *
  * @param led_output Makes the output of the status LED, after the early
  *                   connect.

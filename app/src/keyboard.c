@@ -30,7 +30,9 @@
  * the device configured and the bus is not suspended, and kept otherwise. It is
  * written at once when the drive is not lent; under a lent drive the same set
  * enters again: its leave withdraws the card and writes, and the wait for the
- * host follows.
+ * host follows. A first seed of the card writer is no statement's work: the
+ * flushes of the look, of a statement and of a leave write it when they may,
+ * and no lend and no set entered again waits for it.
  *
  * Arming presents the drive alone with the default identity through the same
  * path, without the wait for the host, and lends the card whenever it can be
@@ -43,8 +45,10 @@
  * holds the card. Any other failure of a lend in arming latches "no card".
  * Work pending under a drive alone that is presented and lent already enters
  * the same set again while the host has the device configured and the bus is
- * not suspended, and is dropped otherwise. A presentation that fails in arming
- * is not made again: the device then presents nothing.
+ * not suspended, and is dropped otherwise. A first seed still pending after
+ * the flush of any leave of arming's own is given up in every case: once the
+ * armed drive is lent, it could never be written. A presentation that fails
+ * in arming is not made again: the device then presents nothing.
  *
  * The look reads whether the set is configured: with the keyboard in the set,
  * the keyboard's ready state and the time of its latest join; with the drive
@@ -879,6 +883,13 @@ void start_usb_arm(void)
 		current = id;
 		armed_connect();
 	}
+
+	/*
+	 * After any leave above, whose flush writes a first seed where it may:
+	 * once the armed drive is lent the firmware never takes the card back, so
+	 * a first seed still pending would never be written after the lend.
+	 */
+	start_write_seed_drop();
 
 	/*
 	 * The owed lend at once with CONFIG_PNP_START_DRIVE_LEND_FIRST when the

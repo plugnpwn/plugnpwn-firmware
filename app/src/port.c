@@ -28,6 +28,10 @@
  * The button's press variable is the application's: every read answers it, a
  * press that counts sets it, and the payload's write stores its value.
  *
+ * The seed answers $_RANDOM_SEED, and every draw of the machine, a random
+ * value or a gap while jitter is on, comes from the seed's one generator. The
+ * port tells the card writer whether its last report, if any, let every key go.
+ *
  * The lock state answers the host's lock keys, their saved state and whether
  * the host has reported them, which the payload only reads, and a save of the
  * lock keys copies the state to the saved state. A restore needs nothing of
@@ -71,12 +75,18 @@ LOG_MODULE_DECLARE(app, CONFIG_APP_LOG_LEVEL);
 /* $_BUTTON_PUSH_RECEIVED. */
 #define RESERVED_BUTTON_PUSH 0x4284U
 
+/* $_RANDOM_SEED. */
+#define RESERVED_RANDOM_SEED 0x42F2U
+
 BUILD_ASSERT(PNP_VM_REPORT_SIZE == PNP_USB_KEYBOARD_REPORT_SIZE,
 	     "the machine's reports must be the keyboard's");
 
 static const uint8_t empty_report[PNP_VM_REPORT_SIZE];
 
-/* The last report submitted let every key go; so does the state before the first. */
+/*
+ * The last report submitted let every key go; so does the state before the
+ * first. The card writer asks it too: a first seed waits while a key is down.
+ */
 static bool last_empty = true;
 
 /*
@@ -243,6 +253,10 @@ static bool port_reserved_get(void *ctx, uint16_t id, uint16_t *value)
 	case RESERVED_BUTTON_PUSH:
 		*value = start_button_push();
 		return true;
+	case RESERVED_RANDOM_SEED:
+		/* A read with no seed yet makes one. */
+		*value = start_seed_value();
+		return true;
 	default:
 		break;
 	}
@@ -293,6 +307,14 @@ static void port_lock_save(void *ctx)
 	start_locks_save();
 }
 
+/* A random value's draw, or a gap's: one generator for both. */
+static uint32_t port_random(void *ctx, uint32_t bound)
+{
+	ARG_UNUSED(ctx);
+
+	return start_seed_random(bound);
+}
+
 /* Returns once the persona has changed, if it does: the step does nothing after the call. */
 static void port_mode_slot(void *ctx, enum pnp_vm_mode_slot what)
 {
@@ -335,10 +357,20 @@ const struct pnp_vm_port start_port = {
 	.trace = NULL,
 	.wait = port_wait,
 	.lock_save = port_lock_save,
-	.random = NULL,
+	.random = port_random,
 	.payload_file = port_payload_file,
 	.mode_slot = port_mode_slot,
 };
+
+/*
+ * The flag alone, whatever set is presented: at the leave of a set the
+ * keyboard's state already describes the next one, and a key that the last
+ * report left down counts as down until a report lets it go.
+ */
+bool start_keys_up(void)
+{
+	return last_empty;
+}
 
 void start_release_keys(void)
 {

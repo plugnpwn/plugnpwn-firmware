@@ -50,22 +50,23 @@ The payload can hide its file on the card and restore it: the application then r
 `inject.bin`, or writes the payload back with its variables as they stand at that statement,
 or as they stand at the write when the payload is too long to keep a copy of them. It writes
 to the card only while a host has the device configured and the bus is not suspended, and
-only while the host does not have the card: at once when it can, and otherwise as soon as it
-can, before the host gets the card again. When the host has the card, the application takes
-the drive off the bus for the write and presents it again. The write of a statement made
-while the host has the card, but the bus is suspended or the device is not configured, waits
-until the drive leaves the bus: at a later attack mode statement of the payload or of its
-button handler, also after the payload's end, or when the device arms. The leave makes it
-while a host has the device configured and the bus is not suspended; otherwise the first look
-that finds the set presented next configured, with the bus awake, makes it, before the host
-gets the card again. Arming keeps the drive alone with the default ids and strings on the bus
-where it is presented: under it the drive leaves the bus for a waiting write and comes back
-while a host has the device configured and the bus is not suspended, and otherwise the write
-is dropped and the host keeps the drive. A statement's write that waits while no set is on
-the bus is made once a later attack mode statement, the button's handler or arming presents
-a set and a host configures it with the bus awake. A statement's write still waiting when
-the power goes is lost. A write that fails is not made again. An armed device with a write
-pending lends the card only after the write.
+only while the host does not have the card: a statement's write at once when it can, and
+otherwise as soon as it can, before the host gets the card again. When the host has the
+card, the application takes the drive off the bus for the write and presents it again. The
+write of a statement made while the host has the card, but the bus is suspended or the
+device is not configured, waits until the drive leaves the bus: at a later attack mode
+statement of the payload or of its button handler, also after the payload's end, or when the
+device arms. The leave makes it while a host has the device configured and the bus is not
+suspended; otherwise the first look that finds the set presented next configured, with the
+bus awake, makes it, before the host gets the card again. Arming keeps the drive alone with
+the default ids and strings on the bus where it is presented: under it the drive leaves the
+bus for a statement's waiting write and comes back while a host has the device configured
+and the bus is not suspended, and otherwise that write is dropped and the host keeps the
+drive. A statement's write that waits while no set is on the bus is made once a later attack
+mode statement, the button's handler or arming presents a set and a host configures it with
+the bus awake. A statement's write still waiting when the power goes is lost. A write that
+fails is not made again. An armed device with a write pending lends the card only after the
+write.
 
 While a host has a set with the drive configured, the application counts down the host's
 activity on the drive: from the storage time-out, 1000 ms unless the payload sets another,
@@ -103,6 +104,30 @@ set is no change of a lock, and a change or a press during the statements before
 or a press within the cooldown, ends no wait. While the payload waits for anything but the
 button, a press can run its button handler, and an event of the wait during the handler ends
 the wait once the handler is over.
+
+Every draw of a payload, a random value or, while the payload has jitter on, the pause after
+each release of keys, comes from one sequence of seeded pseudo-random numbers, those of the
+library under `lib/prng/` described below. At a power-on the application reads the first
+bytes of `seed.bin` at the root of the card, up to 64, in the same read as `inject.bin`, and
+seeds the sequence with them before the payload's first statement: the same file replays the
+same draws, on every device, and a restart of the payload goes on with the sequence. A
+payload reads the seed's first two bytes as a number, the first as the low byte, or the one
+byte of a seed of one byte. Without those bytes, because the card has no `seed.bin`, an empty
+one or one that cannot be read, the payload's first use of the sequence, a draw or a read of
+the seed, makes a seed of 16 bytes from the board's entropy source, or from the clocks should
+that fail. Where the card had no `seed.bin`, or an empty one, the application writes that
+seed to `seed.bin`, so that the next start replays it: once a host has the device configured
+and the bus is not suspended, while the host does not have the card and the keyboard's last
+report, if any, let every key go. Directly before the write it reads one byte of `seed.bin`,
+and gives the write up where the file holds a byte or the read fails otherwise than finding
+no file, so the write never replaces a seed. Nothing waits until that write can be made: no
+lend of the drive waits for it, and where the host has the card the write waits until the
+application has it back. Once begun, the read and the write hold the payload until they are
+done. A hide of the payload's file gives that write up until a restore, and arming gives it
+up unless a leave of a set that arming makes has made it. A `seed.bin` that the start could
+not read is left alone until the power goes. A hide and a restore of the payload's file take
+`seed.bin` along where the seed is the file's, read from it or written to it: the restore
+writes the seed that the application holds, the first 64 bytes of a longer file.
 
 So far the repository has the board definition of the device, `plugnpwn/rp2350a/m33_0`
 (see [its page](boards/plugnpwn/plugnpwn/README.md)). The application builds for it; it has
@@ -147,9 +172,9 @@ It builds for the device's board, under the drive function as well, but has not 
 
 A library under `lib/prng/` gives seeded pseudo-random numbers: a seed of any length fixes
 the whole sequence, the same on every device, and a draw below a bound gives each result
-with the same chance. It is not for keys or secrets. The application does not use it yet.
-It has run only in emulation, in QEMU. It builds for the device's board but has not run
-there.
+with the same chance. It is not for keys or secrets. The application draws a payload's random
+values and jitter pauses from it. It has run only in emulation, in QEMU. It builds for the
+device's board but has not run there.
 
 A library under `lib/status_led/` drives the device's two-colour LED. It shows the colour
 that a payload sets, under ranked indications with blink patterns, and it never lights

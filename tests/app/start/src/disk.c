@@ -15,6 +15,12 @@
  * disk access layer and its references to the disk: also while the drive is
  * lent. The file system formats this size as FAT12, with the boot sector at
  * sector 0, and writes short names only.
+ *
+ * The seed file a case puts on the disk, takes off and reads back in the same
+ * way, through the sectors, so that none of the disk's counts moves, and
+ * without a mount: the file system of the tree mounts no volume of the disk
+ * while the flow may. For a case the reads of the seed file's first cluster
+ * fail, as an unreadable card fails them.
  */
 
 #include <errno.h>
@@ -52,6 +58,7 @@
 #define BPB_RESERVED_SECTORS    14U
 #define BPB_FATS                16U
 #define BPB_ROOT_ENTRIES        17U
+#define BPB_TOTAL_SECTORS       19U
 #define BPB_SECTORS_PER_FAT     22U
 
 /* A directory entry: its short name, attributes, first cluster and size. */
@@ -64,13 +71,18 @@
 #define DIR_DELETED        0xE5U
 #define DIR_ATTR_LONG_NAME 0x0FU
 #define DIR_ATTR_NOT_FILE  0x18U
+#define DIR_ATTR_ARCHIVE   0x20U
 
-/* /inject.bin as a short name: the base and the extension, each padded with spaces. */
+/* /inject.bin and /seed.bin as short names: the base and the extension, padded with spaces. */
 #define FILE_SHORT_NAME "INJECT  BIN"
+#define SEED_SHORT_NAME "SEED    BIN"
 
 /* The first cluster of the data area, and the first FAT12 value that ends a chain. */
 #define CLUSTER_FIRST 2U
 #define FAT12_END     0xFF8U
+/* A free cluster, and the value that the test writes to end its own chains. */
+#define FAT12_FREE    0x000U
+#define FAT12_LAST    0xFFFU
 
 /* The name that the flow gives the card worker, which releases the disk at the end of its read. */
 #define WORKER_NAME "card"
@@ -111,6 +123,23 @@ static atomic_t writes;
 static atomic_t marked_writes;
 static int64_t first_write_ms = -1;
 static int64_t last_write_ms = -1;
+
+/* The sectors whose reads fail, the seed file's first cluster; none while the count is 0. */
+static uint32_t unreadable_first;
+static uint32_t unreadable_count;
+
+/* Where the volume keeps its tables, its root directory and its data, by its boot sector. */
+struct volume {
+	uint32_t per_cluster;
+	uint32_t fat;
+	uint32_t fat_count;
+	uint32_t fat_sectors;
+	uint32_t root;
+	uint32_t entries;
+	uint32_t data;
+	/* The first cluster past the data area. */
+	uint32_t cluster_end;
+};
 
 static struct slot *slot_find(uint32_t sector)
 {
@@ -212,6 +241,11 @@ static int test_disk_read(struct disk_info *disk, uint8_t *buf, uint32_t sector,
 
 	if (atomic_inc(&reads) == 0) {
 		first_read_ms = k_uptime_get();
+	}
+
+	if ((unreadable_count > 0U) && (sector < (unreadable_first + unreadable_count)) &&
+	    ((sector + count) > unreadable_first)) {
+		return -EIO;
 	}
 
 	for (uint32_t i = 0U; i < count; i++) {
@@ -490,63 +524,268 @@ static uint32_t fat12_next(uint32_t fat, uint32_t cluster)
 	return ((cluster % 2U) == 0U) ? (pair & 0x0FFFU) : (uint32_t)(pair >> 4);
 }
 
-int disk_file_read(uint8_t *buf, size_t size, size_t *len)
+static void volume_get(struct volume *vol)
 {
-	const uint32_t per_cluster = disk_byte(0U, BPB_SECTORS_PER_CLUSTER);
-	const uint32_t fat = disk_le16(0U, BPB_RESERVED_SECTORS);
-	const uint32_t root = fat + (disk_byte(0U, BPB_FATS) * disk_le16(0U, BPB_SECTORS_PER_FAT));
-	const uint32_t entries = disk_le16(0U, BPB_ROOT_ENTRIES);
-	const uint32_t data = root + DIV_ROUND_UP(entries * DIR_ENTRY_SIZE, SECTOR_SIZE);
+	vol->per_cluster = disk_byte(0U, BPB_SECTORS_PER_CLUSTER);
+	vol->fat = disk_le16(0U, BPB_RESERVED_SECTORS);
+	vol->fat_count = disk_byte(0U, BPB_FATS);
+	vol->fat_sectors = disk_le16(0U, BPB_SECTORS_PER_FAT);
+	vol->root = vol->fat + (vol->fat_count * vol->fat_sectors);
+	vol->entries = disk_le16(0U, BPB_ROOT_ENTRIES);
+	vol->data = vol->root + DIV_ROUND_UP(vol->entries * DIR_ENTRY_SIZE, SECTOR_SIZE);
 
 	zassert_equal(disk_le16(0U, BPB_BYTES_PER_SECTOR), SECTOR_SIZE, "no boot sector at 0");
-	zassert_true(per_cluster > 0U, "no cluster size");
+	zassert_true(vol->per_cluster > 0U, "no cluster size");
+	vol->cluster_end =
+		CLUSTER_FIRST + ((disk_le16(0U, BPB_TOTAL_SECTORS) - vol->data) / vol->per_cluster);
+}
 
-	for (uint32_t i = 0U; i < entries; i++) {
+/* The first sector of @p cluster. */
+static uint32_t cluster_sector(const struct volume *vol, uint32_t cluster)
+{
+	return vol->data + ((cluster - CLUSTER_FIRST) * vol->per_cluster);
+}
+
+/*
+ * The root directory's entry of the file with the short name @p short_name:
+ * its offset from the directory's first sector.
+ */
+static int entry_find(const struct volume *vol, const char *short_name, uint32_t *entry)
+{
+	for (uint32_t i = 0U; i < vol->entries; i++) {
 		const uint32_t at = i * DIR_ENTRY_SIZE;
-		const uint8_t attr = disk_byte(root, at + DIR_ATTR);
+		const uint8_t attr = disk_byte(vol->root, at + DIR_ATTR);
 		char name[DIR_NAME_LEN];
-		uint32_t cluster;
-		uint32_t file_size;
-		uint32_t copied = 0U;
 
-		if (disk_byte(root, at) == DIR_END) {
+		if (disk_byte(vol->root, at) == DIR_END) {
 			break;
 		}
 
-		if ((disk_byte(root, at) == DIR_DELETED) || (attr == DIR_ATTR_LONG_NAME) ||
+		if ((disk_byte(vol->root, at) == DIR_DELETED) || (attr == DIR_ATTR_LONG_NAME) ||
 		    ((attr & DIR_ATTR_NOT_FILE) != 0U)) {
 			continue;
 		}
 
 		for (uint32_t k = 0U; k < DIR_NAME_LEN; k++) {
-			name[k] = (char)disk_byte(root, at + k);
+			name[k] = (char)disk_byte(vol->root, at + k);
 		}
 
-		if (memcmp(name, FILE_SHORT_NAME, DIR_NAME_LEN) != 0) {
-			continue;
+		if (memcmp(name, short_name, DIR_NAME_LEN) == 0) {
+			*entry = at;
+			return 0;
 		}
-
-		file_size = disk_le32(root, at + DIR_FILE_SIZE);
-		cluster = disk_le16(root, at + DIR_FIRST_CLUSTER);
-		zassert_true(file_size <= size, "a file of %u bytes", file_size);
-		while (copied < file_size) {
-			const uint32_t n = MIN(per_cluster * SECTOR_SIZE, file_size - copied);
-			const uint32_t first = data + ((cluster - CLUSTER_FIRST) * per_cluster);
-
-			zassert_true((cluster >= CLUSTER_FIRST) && (cluster < FAT12_END),
-				     "the file's chain ends at %u of %u bytes", copied, file_size);
-			for (uint32_t b = 0U; b < n; b++) {
-				buf[copied + b] = disk_byte(first, b);
-			}
-
-			copied += n;
-			cluster = fat12_next(fat, cluster);
-		}
-
-		*len = file_size;
-
-		return 0;
 	}
 
 	return -ENOENT;
+}
+
+static int file_read(const char *short_name, uint8_t *buf, size_t size, size_t *len)
+{
+	struct volume vol;
+	uint32_t file_size;
+	uint32_t cluster;
+	uint32_t copied = 0U;
+	uint32_t at;
+
+	volume_get(&vol);
+	if (entry_find(&vol, short_name, &at) != 0) {
+		return -ENOENT;
+	}
+
+	file_size = disk_le32(vol.root, at + DIR_FILE_SIZE);
+	cluster = disk_le16(vol.root, at + DIR_FIRST_CLUSTER);
+	zassert_true(file_size <= size, "a file of %u bytes", file_size);
+	while (copied < file_size) {
+		const uint32_t n = MIN(vol.per_cluster * SECTOR_SIZE, file_size - copied);
+		const uint32_t first = cluster_sector(&vol, cluster);
+
+		zassert_true((cluster >= CLUSTER_FIRST) && (cluster < FAT12_END),
+			     "the file's chain ends at %u of %u bytes", copied, file_size);
+		for (uint32_t b = 0U; b < n; b++) {
+			buf[copied + b] = disk_byte(first, b);
+		}
+
+		copied += n;
+		cluster = fat12_next(vol.fat, cluster);
+	}
+
+	*len = file_size;
+
+	return 0;
+}
+
+int disk_file_read(uint8_t *buf, size_t size, size_t *len)
+{
+	return file_read(FILE_SHORT_NAME, buf, size, len);
+}
+
+int disk_seed_read(uint8_t *buf, size_t size, size_t *len)
+{
+	return file_read(SEED_SHORT_NAME, buf, size, len);
+}
+
+/*
+ * Sets the byte @p offset bytes into the disk from the start of @p sector. A
+ * zero needs no slot where the sector has none: it reads as zeros already.
+ */
+static void disk_byte_set(uint32_t sector, uint32_t offset, uint8_t value)
+{
+	const uint32_t at = sector + (offset / SECTOR_SIZE);
+	struct slot *slot = slot_find(at);
+
+	if (slot == NULL) {
+		if (value == 0U) {
+			return;
+		}
+
+		ARRAY_FOR_EACH_PTR(slots, free_slot) {
+			if (!free_slot->used) {
+				slot = free_slot;
+				break;
+			}
+		}
+
+		zassert_not_null(slot, "no slot for sector %u", at);
+		slot->used = true;
+		slot->sector = at;
+		memset(slot->data, 0, SECTOR_SIZE);
+	}
+
+	slot->data[offset % SECTOR_SIZE] = value;
+}
+
+/* Sets the entry of @p cluster to @p value in every copy of the FAT12 table. */
+static void fat12_set(const struct volume *vol, uint32_t cluster, uint32_t value)
+{
+	const uint32_t at = cluster + (cluster / 2U);
+
+	for (uint32_t k = 0U; k < vol->fat_count; k++) {
+		const uint32_t fat = vol->fat + (k * vol->fat_sectors);
+		uint16_t pair = disk_le16(fat, at);
+
+		if ((cluster % 2U) == 0U) {
+			pair = (uint16_t)((pair & 0xF000U) | (value & 0x0FFFU));
+		} else {
+			pair = (uint16_t)((pair & 0x000FU) | ((value & 0x0FFFU) << 4));
+		}
+
+		disk_byte_set(fat, at, (uint8_t)pair);
+		disk_byte_set(fat, at + 1U, (uint8_t)(pair >> 8));
+	}
+}
+
+/* The first free cluster. */
+static uint32_t cluster_free(const struct volume *vol)
+{
+	for (uint32_t cluster = CLUSTER_FIRST; cluster < vol->cluster_end; cluster++) {
+		if (fat12_next(vol->fat, cluster) == FAT12_FREE) {
+			return cluster;
+		}
+	}
+
+	zassert_unreachable("the volume is full");
+
+	return 0U;
+}
+
+/* The offset of the root directory's first free entry. */
+static uint32_t entry_free(const struct volume *vol)
+{
+	for (uint32_t i = 0U; i < vol->entries; i++) {
+		const uint8_t first = disk_byte(vol->root, i * DIR_ENTRY_SIZE);
+
+		if ((first == DIR_END) || (first == DIR_DELETED)) {
+			return i * DIR_ENTRY_SIZE;
+		}
+	}
+
+	zassert_unreachable("the root directory is full");
+
+	return 0U;
+}
+
+void disk_seed_put(const uint8_t *data, size_t len)
+{
+	struct volume vol;
+	uint32_t first = 0U;
+	uint32_t last = 0U;
+	size_t done = 0U;
+	uint32_t at;
+
+	volume_get(&vol);
+	zassert_equal(entry_find(&vol, SEED_SHORT_NAME, &at), -ENOENT, "a seed file is there");
+
+	while (done < len) {
+		const uint32_t cluster = cluster_free(&vol);
+		const uint32_t bytes = vol.per_cluster * SECTOR_SIZE;
+		const size_t n = MIN(len - done, (size_t)bytes);
+
+		fat12_set(&vol, cluster, FAT12_LAST);
+		if (last == 0U) {
+			first = cluster;
+		} else {
+			fat12_set(&vol, last, cluster);
+		}
+
+		for (uint32_t b = 0U; b < bytes; b++) {
+			disk_byte_set(cluster_sector(&vol, cluster), b,
+				      (b < n) ? data[done + b] : 0U);
+		}
+
+		last = cluster;
+		done += n;
+	}
+
+	at = entry_free(&vol);
+	for (uint32_t k = 0U; k < DIR_ENTRY_SIZE; k++) {
+		disk_byte_set(vol.root, at + k,
+			      (k < DIR_NAME_LEN) ? (uint8_t)SEED_SHORT_NAME[k] : 0U);
+	}
+
+	disk_byte_set(vol.root, at + DIR_ATTR, DIR_ATTR_ARCHIVE);
+	disk_byte_set(vol.root, at + DIR_FIRST_CLUSTER, (uint8_t)first);
+	disk_byte_set(vol.root, at + DIR_FIRST_CLUSTER + 1U, (uint8_t)(first >> 8));
+	for (uint32_t k = 0U; k < 4U; k++) {
+		disk_byte_set(vol.root, at + DIR_FILE_SIZE + k, (uint8_t)(len >> (8U * k)));
+	}
+}
+
+void disk_seed_remove(void)
+{
+	struct volume vol;
+	uint32_t cluster;
+	uint32_t at;
+
+	volume_get(&vol);
+	zassert_ok(entry_find(&vol, SEED_SHORT_NAME, &at), "no seed file is there");
+
+	cluster = disk_le16(vol.root, at + DIR_FIRST_CLUSTER);
+	while ((cluster >= CLUSTER_FIRST) && (cluster < FAT12_END)) {
+		const uint32_t next = fat12_next(vol.fat, cluster);
+
+		fat12_set(&vol, cluster, FAT12_FREE);
+		cluster = next;
+	}
+
+	disk_byte_set(vol.root, at, DIR_DELETED);
+}
+
+void disk_seed_unreadable(bool unreadable)
+{
+	struct volume vol;
+	uint32_t cluster;
+	uint32_t at;
+
+	if (!unreadable) {
+		unreadable_count = 0U;
+		return;
+	}
+
+	volume_get(&vol);
+	zassert_ok(entry_find(&vol, SEED_SHORT_NAME, &at), "no seed file is there");
+	cluster = disk_le16(vol.root, at + DIR_FIRST_CLUSTER);
+	zassert_true((cluster >= CLUSTER_FIRST) && (cluster < FAT12_END),
+		     "the seed file has no cluster");
+	unreadable_first = cluster_sector(&vol, cluster);
+	unreadable_count = vol.per_cluster;
 }

@@ -914,7 +914,23 @@ static void call_begin(struct host_call *call, enum host_caller caller)
 	call->functions = pnp_usb_device_functions();
 	call->lent = pnp_drive_is_lent();
 	call->active = start_storage_active();
+	call->file = HOST_FILE_NONE;
+	call->marked = false;
 	call->caller = caller;
+}
+
+/* The file of a card call's path. */
+static uint8_t call_file(const char *path)
+{
+	if (strcmp(path, CARD_PATH) == 0) {
+		return HOST_FILE_PAYLOAD;
+	}
+
+	if (strcmp(path, SEED_PATH) == 0) {
+		return HOST_FILE_SEED;
+	}
+
+	return HOST_FILE_NONE;
 }
 
 static void call_end(enum host_call_kind kind, struct host_call *call, int ret)
@@ -1155,6 +1171,7 @@ void __wrap_pnp_card_write(const char *disk, const char *mount_point, const char
 	}
 
 	call_begin(&call, caller);
+	call.file = call_file(path);
 	__real_pnp_card_write(disk, mount_point, path, data, len, mode, timeout, res);
 	call_end(HOST_CALL_CARD_WRITE, &call, (int)res->status);
 }
@@ -1174,8 +1191,31 @@ void __wrap_pnp_card_remove(const char *disk, const char *mount_point, const cha
 	}
 
 	call_begin(&call, caller);
+	call.file = call_file(path);
 	__real_pnp_card_remove(disk, mount_point, path, timeout, res);
 	call_end(HOST_CALL_CARD_REMOVE, &call, (int)res->status);
+}
+
+void __real_pnp_card_read_head(const char *disk, const char *mount_point, const char *path,
+			       void *buf, size_t size, struct pnp_card_result *res);
+
+void __wrap_pnp_card_read_head(const char *disk, const char *mount_point, const char *path,
+			       void *buf, size_t size, struct pnp_card_result *res)
+{
+	enum host_caller caller;
+	struct host_call call;
+
+	if (!caller_get(&caller)) {
+		__real_pnp_card_read_head(disk, mount_point, path, buf, size, res);
+		return;
+	}
+
+	call_begin(&call, caller);
+	call.file = call_file(path);
+	call.marked =
+		(start_mark.word == START_MARK_WORD) && (start_mark.check == ~START_MARK_WORD);
+	__real_pnp_card_read_head(disk, mount_point, path, buf, size, res);
+	call_end(HOST_CALL_CARD_READ_HEAD, &call, (int)res->status);
 }
 
 /* Called by both wraps: stops the host and takes its transfer back. */

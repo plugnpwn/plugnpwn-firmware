@@ -381,6 +381,7 @@ BUILD_ASSERT((CONFIG_PNP_USB_DEFAULT_VID == 0x2E8A) && (CONFIG_PNP_USB_DEFAULT_P
 	     "the constants of image_hid_storage follow the default ids");
 
 static const uint8_t reports_1[][REPORT_SIZE] = {{0x00, 0x00, 0x1e}, {0x00}};
+static const uint8_t reports_2[][REPORT_SIZE] = {{0x00, 0x00, 0x1f}, {0x00}};
 static const uint8_t reports_3z1[][REPORT_SIZE] = {
 	{0x00, 0x00, 0x20}, {0x00},
 	{0x00, 0x00, 0x1d}, {0x00},
@@ -426,16 +427,17 @@ static const uint8_t reports_held[][REPORT_SIZE] = {{0x00, 0x00, 0x04}, {0x00}};
 
 /*
  * STRING Hi
- * WAIT_FOR_BUTTON_PRESS
+ * INJECT_VAR $_RANDOM_LOWER_LETTER_KEYCODE
  *
- * The wait as vector first/wait-button writes it: an instruction that this
- * firmware lacks.
+ * The read as vector random/no-pool writes it: a statement that this firmware
+ * cannot carry out, a read of a random key in an image without a register
+ * pool.
  */
 static const uint8_t image_unsupported[] = {
-	0x0b, 0x02, 0x0c, 0x00, 0xea, 0xea,
+	0x0b, 0x02, 0x0c, 0x00, 0xe9, 0xe9, 0xfa, 0x42,
 };
 
-/* The text, then the empty report with which the machine ends at the wait. */
+/* The text, then the empty report with which the machine ends at the read. */
 static const uint8_t reports_unsupported[][REPORT_SIZE] = {
 	{0x02}, {0x02, 0x00, 0x0b}, {0x02}, {0x00},
 	{0x00, 0x00, 0x0c}, {0x00},
@@ -1806,6 +1808,335 @@ static const uint8_t image_button_full[] = {
 	0x04, 0x00,
 	0xe7, 0xe9, 0x00, 0x01,
 	0x05, 0x00,
+};
+
+/*
+ * STRING a
+ * WAIT_FOR_NUM_CHANGE
+ * STRING b
+ * ATTACKMODE HID VID_1209 PID_0001
+ * STRING a
+ * WAIT_FOR_CAPS_CHANGE
+ * STRING b
+ * ATTACKMODE HID
+ * STRING a
+ * WAIT_FOR_SCROLL_CHANGE
+ * STRING b
+ *
+ * The waits as vector v1/device-lock-waits writes them, the statements as in
+ * image_statement_red and image_storage_registers.
+ */
+static const uint8_t image_lock_first[] = {
+	/* The pool: the two ids as written. */
+	0xe8, 0xe8, 0x12, 0x09, 0x00, 0x01, 0xe8, 0xe8,
+	0x04, 0x00, 0x06, 0xea, 0x05, 0x00,
+	0xf1, 0xf1, 0xf5, 0xf5, 0x00, 0x01, 0xf6, 0xf6, 0x00, 0x02, 0xf1, 0xf1,
+	0x04, 0x00, 0x03, 0xea, 0x05, 0x00,
+	0xf1, 0xf1, 0xf1, 0xf1,
+	0x04, 0x00, 0x09, 0xea, 0x05, 0x00,
+};
+
+/*
+ * STRING a
+ * WAIT_FOR_CAPS_ON
+ * STRING c
+ * WAIT_FOR_CAPS_OFF
+ * STRING d
+ * WAIT_FOR_CAPS_CHANGE
+ * STRING e
+ * WAIT_FOR_NUM_ON
+ * STRING f
+ * WAIT_FOR_NUM_OFF
+ * STRING g
+ * WAIT_FOR_NUM_CHANGE
+ * STRING h
+ * WAIT_FOR_SCROLL_ON
+ * STRING i
+ * WAIT_FOR_SCROLL_OFF
+ * STRING j
+ * WAIT_FOR_SCROLL_CHANGE
+ * STRING k
+ *
+ * The waits as vector v1/device-lock-waits writes them: the key after each
+ * wait tells which wait ended.
+ */
+static const uint8_t image_lock_waits[] = {
+	0x04, 0x00,
+	0x01, 0xea, 0x06, 0x00, 0x02, 0xea, 0x07, 0x00, 0x03, 0xea, 0x08, 0x00,
+	0x04, 0xea, 0x09, 0x00, 0x05, 0xea, 0x0a, 0x00, 0x06, 0xea, 0x0b, 0x00,
+	0x07, 0xea, 0x0c, 0x00, 0x08, 0xea, 0x0d, 0x00, 0x09, 0xea, 0x0e, 0x00,
+};
+
+/*
+ * STRING a
+ * WAIT_FOR_CAPS_CHANGE
+ * STRING b
+ * WAIT_FOR_CAPS_CHANGE
+ * STRING c
+ *
+ * As image_lock_waits.
+ */
+static const uint8_t image_lock_ways[] = {
+	0x04, 0x00, 0x03, 0xea, 0x05, 0x00, 0x03, 0xea, 0x06, 0x00,
+};
+
+/*
+ * STRING a
+ * WAIT_FOR_NUM_CHANGE
+ * STRING b
+ * WAIT_FOR_SCROLL_CHANGE
+ * STRING c
+ *
+ * As image_lock_waits.
+ */
+static const uint8_t image_lock_no_change[] = {
+	0x04, 0x00, 0x06, 0xea, 0x05, 0x00, 0x09, 0xea, 0x06, 0x00,
+};
+
+/*
+ * STRING a
+ * WAIT_FOR_CAPS_ON
+ * STRING b
+ *
+ * As image_lock_waits.
+ */
+static const uint8_t image_lock_caps_on[] = {
+	0x04, 0x00, 0x01, 0xea, 0x05, 0x00,
+};
+
+/*
+ * STRING a
+ * WAIT_FOR_NUM_ON
+ * STRING b
+ *
+ * As image_lock_waits.
+ */
+static const uint8_t image_lock_num_on[] = {
+	0x04, 0x00, 0x04, 0xea, 0x05, 0x00,
+};
+
+/*
+ * STRING a
+ * DELAY 500
+ * WAIT_FOR_CAPS_ON
+ * STRING b
+ *
+ * The delay as in image_delay, the wait as in image_lock_waits.
+ */
+static const uint8_t image_lock_before_wait[] = {
+	0x04, 0x00, 0x00, 0xff, 0x00, 0xf5, 0x01, 0xea, 0x05, 0x00,
+};
+
+/*
+ * STRING a
+ * WAIT_FOR_CAPS_CHANGE
+ * STRING b
+ *
+ * As image_lock_waits.
+ */
+static const uint8_t image_lock_caps_change[] = {
+	0x04, 0x00, 0x03, 0xea, 0x05, 0x00,
+};
+
+/*
+ * BUTTON_DEF
+ *     STRING b
+ *     DELAY 500
+ *     STRING c
+ * END_BUTTON
+ * STRING a
+ * WAIT_FOR_CAPS_ON
+ * STRING a
+ *
+ * The handler's definition as in image_button_cooldown, the delay as in
+ * image_delay, the wait as in image_lock_waits.
+ */
+static const uint8_t image_lock_handler[] = {
+	0xea, 0xee, 0x00, 0x01, 0x05, 0x00, 0x00, 0xff, 0x00, 0xf5, 0x06, 0x00,
+	0xeb, 0xf4, 0x00, 0x01,
+	0x04, 0x00, 0x01, 0xea, 0x04, 0x00,
+};
+
+/*
+ * STRING a
+ * WAIT_FOR_CAPS_CHANGE
+ * STRING b
+ * SAVE_HOST_KEYBOARD_LOCK_STATE
+ * STRING c
+ * ATTACKMODE HID VID_1209 PID_0001
+ * STRING d
+ * WAIT_FOR_SCROLL_CHANGE
+ * STRING e
+ *
+ * The save as vector v1/device-lock-save-restore writes it, the statement as
+ * in image_statement_red, the waits as in image_lock_waits.
+ */
+static const uint8_t image_lock_saved[] = {
+	/* The pool: the two ids as written. */
+	0xe8, 0xe8, 0x12, 0x09, 0x00, 0x01, 0xe8, 0xe8,
+	0x04, 0x00, 0x03, 0xea, 0x05, 0x00,
+	0xea, 0xeb,
+	0x06, 0x00,
+	0xf1, 0xf1, 0xf5, 0xf5, 0x00, 0x01, 0xf6, 0xf6, 0x00, 0x02, 0xf1, 0xf1,
+	0x07, 0x00, 0x09, 0xea, 0x08, 0x00,
+};
+
+/*
+ * SAVE_HOST_KEYBOARD_LOCK_STATE
+ * STRING a
+ * WAIT_FOR_CAPS_CHANGE
+ * RESTORE_HOST_KEYBOARD_LOCK_STATE
+ * STRING b
+ *
+ * The save and the restore as vector v1/device-lock-save-restore writes
+ * them, the wait as in image_lock_waits.
+ */
+static const uint8_t image_lock_save_zeros[] = {
+	0xea, 0xeb,
+	0x04, 0x00, 0x03, 0xea,
+	0xeb, 0xeb, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x05, 0x00,
+};
+
+/*
+ * STRING a
+ * WAIT_FOR_CAPS_ON
+ * SAVE_HOST_KEYBOARD_LOCK_STATE
+ * DELAY 500
+ * RESTORE_HOST_KEYBOARD_LOCK_STATE
+ * STRING b
+ *
+ * As image_lock_save_zeros, the delay as in image_delay.
+ */
+static const uint8_t image_lock_restore[] = {
+	0x04, 0x00, 0x01, 0xea,
+	0xea, 0xeb,
+	0x00, 0xff, 0x00, 0xf5,
+	0xeb, 0xeb, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x05, 0x00,
+};
+
+/* The keys of Num Lock and of Scroll Lock that a restore strikes, then b. */
+static const uint8_t reports_num_scroll_b[][REPORT_SIZE] = {
+	{0x00, 0x00, 0x53}, {0x00},
+	{0x00, 0x00, 0x47}, {0x00},
+	{0x00, 0x00, 0x05}, {0x00},
+};
+
+/*
+ * ATTACKMODE STORAGE
+ * WAIT_FOR_CAPS_ON
+ *
+ * The statement as in image_storage_red, the wait as in image_lock_waits.
+ */
+static const uint8_t image_lock_no_keyboard[] = {
+	0xf2, 0xf2, 0xf2, 0xf2, 0x01, 0xea,
+};
+
+/*
+ * BUTTON_DEF
+ *     STRING b
+ * END_BUTTON
+ * STRING a
+ * DELAY 500
+ * WAIT_FOR_BUTTON_PRESS
+ * STRING c
+ *
+ * The handler's definition as in image_button_cooldown, the delay as in
+ * image_delay, the wait as vector first/wait-button writes it.
+ */
+static const uint8_t image_wait_button_before[] = {
+	0xea, 0xee, 0x00, 0x01, 0x05, 0x00, 0xeb, 0xf4, 0x00, 0x01,
+	0x04, 0x00, 0x00, 0xff, 0x00, 0xf5, 0xea, 0xea, 0x06, 0x00,
+};
+
+/*
+ * STRING a
+ * WAIT_FOR_BUTTON_PRESS
+ * STRING b
+ * WAIT_FOR_BUTTON_PRESS
+ * STRING c
+ *
+ * As image_wait_button_before.
+ */
+static const uint8_t image_wait_button_twice[] = {
+	0x04, 0x00, 0xea, 0xea, 0x05, 0x00, 0xea, 0xea, 0x06, 0x00,
+};
+
+/*
+ * DISABLE_BUTTON
+ * STRING a
+ * WAIT_FOR_BUTTON_PRESS
+ * STRING b
+ *
+ * DISABLE_BUTTON as in image_button_push, the wait as in
+ * image_wait_button_before.
+ */
+static const uint8_t image_wait_button_disabled[] = {
+	0xeb, 0xee, 0x04, 0x00, 0xea, 0xea, 0x05, 0x00,
+};
+
+/*
+ * BUTTON_DEF
+ *     STRING b
+ *     WAIT_FOR_BUTTON_PRESS
+ *     STRING c
+ * END_BUTTON
+ * STRING a
+ *
+ * As image_wait_button_before.
+ */
+static const uint8_t image_wait_button_handler[] = {
+	0xea, 0xee, 0x00, 0x01, 0x05, 0x00, 0xea, 0xea, 0x06, 0x00, 0xeb, 0xf4, 0x00, 0x01,
+	0x04, 0x00,
+};
+
+/*
+ * ATTACKMODE HID STORAGE
+ * STRING a
+ * DELAY 500
+ * WAIT_FOR_STORAGE_ACTIVITY
+ * STRING b
+ *
+ * The statement as vector first/mode-hid-storage writes it, the delay as in
+ * image_delay, the wait as vector v1/device-storage-payload writes it.
+ */
+static const uint8_t image_wait_active[] = {
+	0xf3, 0xf3, 0xf3, 0xf3, 0x04, 0x00, 0x00, 0xff, 0x00, 0xf5, 0xee, 0xea, 0x05, 0x00,
+};
+
+/*
+ * ATTACKMODE HID STORAGE
+ * STRING a
+ * WAIT_FOR_STORAGE_INACTIVITY
+ * STRING b
+ *
+ * As image_wait_active.
+ */
+static const uint8_t image_wait_idle[] = {
+	0xf3, 0xf3, 0xf3, 0xf3, 0x04, 0x00, 0xef, 0xea, 0x05, 0x00,
+};
+
+/*
+ * VAR $D = 1500
+ * STRING a
+ * WAIT_FOR_STORAGE_INACTIVITY
+ * STRING b
+ * ATTACKMODE HID STORAGE
+ * STRING c
+ * DELAY $D
+ * WAIT_FOR_STORAGE_INACTIVITY
+ * STRING d
+ *
+ * The delay as in image_button_cooldown, the rest as in image_wait_active.
+ */
+static const uint8_t image_wait_idle_over[] = {
+	/* The pool: $D, then the constant. */
+	0xe8, 0xe8, 0x00, 0x00, 0xdc, 0x05, 0xe8, 0xe8,
+	0xe8, 0x01, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00,
+	0x04, 0x00, 0xef, 0xea, 0x05, 0x00,
+	0xf3, 0xf3, 0xf3, 0xf3,
+	0x06, 0x00, 0xe7, 0xe9, 0x00, 0x01, 0xef, 0xea, 0x07, 0x00,
 };
 /* clang-format on */
 
@@ -3409,9 +3740,10 @@ ZTEST(start, test_hid_storage)
 }
 
 /*
- * The host turns Caps Lock on inside the payload's delay, with SET_REPORT and
- * with an output report: the keyboard keeps the LED byte, the payload still
- * reads the lock key as 0, and its next key goes out at the delay's end.
+ * The host reports Caps Lock on inside the payload's delay, with SET_REPORT,
+ * then Num Lock on as well, with an output report: the keyboard keeps the LED
+ * byte, the payload reads Caps Lock as 1, so its next key is the key 2, and
+ * that key goes out at the delay's end.
  */
 ZTEST(start, test_output_report)
 {
@@ -3439,11 +3771,11 @@ ZTEST(start, test_output_report)
 	zassert_true(k_uptime_get() < (released + DELAY_MS - HOST_LAG_MS),
 		     "the LEDs were sent after the delay");
 
-	check_typed(reports_1, ARRAY_SIZE(reports_1));
+	check_typed(reports_2, ARRAY_SIZE(reports_2));
 	(void)host_reports(&reports);
-	TC_PRINT("a up at %lld ms, the key 1 at %lld ms\n", released, reports[0].ms);
+	TC_PRINT("a up at %lld ms, the key 2 at %lld ms\n", released, reports[0].ms);
 	zassert_between_inclusive(reports[0].ms - released, DELAY_MS - HOST_LAG_MS,
-				  DELAY_MS + LATE_MS, "the key 1 came %lld ms after a",
+				  DELAY_MS + LATE_MS, "the key 2 came %lld ms after a",
 				  reports[0].ms - released);
 	check_complete(0U, 0U);
 }
@@ -3523,7 +3855,7 @@ ZTEST(start, test_storage_reports)
 	check_complete(0U, 2U);
 }
 
-/* A payload types, then reaches an instruction that this firmware lacks: the early end. */
+/* A payload types, then reaches a statement that this firmware cannot carry out: the early end. */
 ZTEST(start, test_unsupported_end)
 {
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_UNSUPPORTED_END);
@@ -3569,10 +3901,10 @@ ZTEST(start, test_truncated_unpolled)
 }
 
 /*
- * The instruction that this firmware lacks, and a host that does not take the
- * machine's empty report at once: the report waits inside the faulting step,
- * so the payload runs, with nothing latched, until the host takes it. Only
- * then does the payload end early.
+ * The statement that this firmware cannot carry out, and a host that does not
+ * take the machine's empty report at once: the report waits inside the
+ * faulting step, so the payload runs, with nothing latched, until the host
+ * takes it. Only then does the payload end early.
  */
 ZTEST(start, test_unsupported_unpolled)
 {
@@ -8151,12 +8483,13 @@ static int64_t check_button_armed(enum pnp_start_error error, uint32_t disables)
 
 /*
  * The waits of the drive alone slept from @p from_ms to @p to_ms, in which
- * the test pressed @p presses times: a look at least once in each period of
- * the drive's look, and only a few more, one at each press.
+ * the test pressed @p presses times and the host sent @p commands commands to
+ * the drive: a look at least once in each period of the drive's look, and
+ * only a few more, one at each press and at each command.
  */
-static void check_looks_sleep(int64_t from_ms, int64_t to_ms, size_t presses)
+static void check_looks_sleep(int64_t from_ms, int64_t to_ms, size_t presses, size_t commands)
 {
-	const size_t most = (size_t)((to_ms - from_ms) / DRIVE_LOOK_MS) + 2U + presses;
+	const size_t most = (size_t)((to_ms - from_ms) / DRIVE_LOOK_MS) + 2U + presses + commands;
 	int64_t gap;
 	const size_t n = host_looks(from_ms, to_ms, &gap);
 
@@ -8243,7 +8576,7 @@ ZTEST(start, test_button_refused)
 	check_medium();
 	quiet = k_uptime_get();
 	k_sleep(K_TIMEOUT_ABS_MS(quiet + SLEEP_WATCH_MS));
-	check_looks_sleep(quiet, k_uptime_get(), 0U);
+	check_looks_sleep(quiet, k_uptime_get(), 0U, 0U);
 	zassert_equal(push_read(), 0U, "the press counted");
 	check_state(PNP_START_ARMING, PNP_START_ERROR_INVALID, 0);
 	check_led_invalid(presented + LATE_MS);
@@ -8964,7 +9297,7 @@ ZTEST(start, test_button_arming)
 	(void)press_at(quiet + 300);
 	(void)press_at(quiet + 300 + COOLDOWN_MS + 100);
 	k_sleep(K_TIMEOUT_ABS_MS(quiet + SLEEP_WATCH_MS));
-	check_looks_sleep(quiet, k_uptime_get(), 2U);
+	check_looks_sleep(quiet, k_uptime_get(), 2U, 0U);
 	zassert_equal(push_read(), 0U, "a press counted");
 	zassert_equal(host_calls(HOST_CALL_PRESENT, NULL, 0U), 1U, "the drive was presented again");
 	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 1U, "the card was lent again");
@@ -9232,6 +9565,879 @@ ZTEST(start, test_button_full)
 	check_typed(reports_b, ARRAY_SIZE(reports_b));
 	(void)check_complete(0U, 0U);
 	reporter_stack_print();
+}
+
+/*
+ * The host's lock keys and the payload's waits. The host reports its lock
+ * keys with SET_REPORT, whose listener has run when the request ends, or
+ * with an output report. The key that the payload types after a wait tells
+ * that the wait ended, and when: within LATE_MS of the event. A wait that
+ * does not end leaves the payload silent for QUIET_MS. An event meant to end
+ * a wait comes after that silence, in the wait: a wait takes no event that
+ * came before it began.
+ */
+
+/* The variables of the lock keys: their state, their saved state, and the reply. */
+#define ID_LOCKS 0x4290U
+#define ID_REPLY 0x4296U
+
+/* The usage of a letter key. */
+#define KEY(c) ((uint8_t)(0x04 + ((c) - 'a')))
+
+/* The lock keys in a report, in the order of their variables. */
+static const uint8_t lock_bits[] = {
+	HID_KBD_LED_CAPS_LOCK,
+	HID_KBD_LED_NUM_LOCK,
+	HID_KBD_LED_SCROLL_LOCK,
+};
+
+#define LOCKS_ALL (HID_KBD_LED_CAPS_LOCK | HID_KBD_LED_NUM_LOCK | HID_KBD_LED_SCROLL_LOCK)
+
+/* The seven variables as the port answers them now: bit n is the variable ID_LOCKS + n. */
+static uint8_t locks_now(void)
+{
+	uint8_t bits = 0U;
+
+	for (uint16_t id = ID_LOCKS; id <= ID_REPLY; id++) {
+		uint16_t value = UINT16_MAX;
+
+		zassert_true(start_port.reserved_get(NULL, id, &value),
+			     "the port does not answer 0x%04x", id);
+		zassert_true(value <= 1U, "0x%04x reads %u", id, value);
+		bits |= (uint8_t)(value << (id - ID_LOCKS));
+	}
+
+	return bits;
+}
+
+/*
+ * The variables read @p present and @p saved, each given as the lock keys of
+ * a report, and @p replied, within LATE_MS: the listener of an output report
+ * runs once the host's transfer has ended.
+ */
+static void check_locks(uint8_t present, uint8_t saved, bool replied)
+{
+	uint8_t expected = replied ? (uint8_t)BIT(ID_REPLY - ID_LOCKS) : 0U;
+
+	for (size_t i = 0U; i < ARRAY_SIZE(lock_bits); i++) {
+		if ((present & lock_bits[i]) != 0U) {
+			expected |= (uint8_t)BIT(i);
+		}
+
+		if ((saved & lock_bits[i]) != 0U) {
+			expected |= (uint8_t)BIT(i + ARRAY_SIZE(lock_bits));
+		}
+	}
+
+	(void)WAIT_FOR(locks_now() == expected, LATE_MS * USEC_PER_MSEC, k_msleep(1));
+	zassert_equal(locks_now(), expected, "the lock variables read 0x%02x, not 0x%02x",
+		      locks_now(), expected);
+}
+
+/* No wait ends: the payload types nothing for QUIET_MS. */
+static void check_still_waits(void)
+{
+	host_clear_reports();
+	check_no_more_reports(0U);
+}
+
+/*
+ * The wait ended at the event at @p event_ms: the payload typed @p expected
+ * next, and submitted its first report within LATE_MS of the event.
+ */
+static void check_went_on(const uint8_t (*expected)[REPORT_SIZE], size_t count, int64_t event_ms)
+{
+	int64_t submitted;
+
+	check_typed(expected, count);
+	submitted = host_first_submit_ms(event_ms);
+	TC_PRINT("the event at %lld ms, the next report submitted at %lld ms\n", event_ms,
+		 submitted);
+	zassert_between_inclusive(submitted - event_ms, 0, LATE_MS,
+				  "the next report submitted %lld ms after the event",
+				  submitted - event_ms);
+}
+
+/* As check_went_on(), for the one key of @p usage. */
+static void check_went_on_key(uint8_t usage, int64_t event_ms)
+{
+	const uint8_t expected[][REPORT_SIZE] = {{0x00, 0x00, usage}, {0x00}};
+
+	check_went_on(expected, ARRAY_SIZE(expected), event_ms);
+}
+
+/* The payload typed the one key of @p usage. */
+static void check_key(uint8_t usage)
+{
+	const uint8_t expected[][REPORT_SIZE] = {{0x00, 0x00, usage}, {0x00}};
+
+	check_typed(expected, ARRAY_SIZE(expected));
+}
+
+/* The keyboard with the ids of the test, presented once the set before has left the bus. */
+static void check_test_keyboard(void)
+{
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the set did not leave");
+	host_attach(&desc);
+	check_desc(TEST_VID, TEST_PID, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+	host_configure();
+}
+
+/*
+ * Three presentations: the default keyboard, the keyboard with the ids of the
+ * test, and the default keyboard again. The host's first report to each set
+ * has one lock key on, and is no change: the payload's wait for a change of
+ * that key goes on. The variables read three locks off from each presentation
+ * until that report, and that key on after it; only the first report since
+ * the start fills the saved state, and the reply stays 1. The key going off
+ * ends the wait.
+ */
+ZTEST(start, test_lock_first)
+{
+	static const uint8_t firsts[] = {
+		HID_KBD_LED_NUM_LOCK,
+		HID_KBD_LED_CAPS_LOCK,
+		HID_KBD_LED_SCROLL_LOCK,
+	};
+	int64_t at;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_FIRST);
+
+	disk_prepare_volume(true, image_lock_first, sizeof(image_lock_first));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	for (size_t i = 0U; i < ARRAY_SIZE(firsts); i++) {
+		if (i == 1U) {
+			check_test_keyboard();
+		} else if (i == 2U) {
+			zassert_ok(host_wait_removed(K_SECONDS(3)), "the keyboard did not leave");
+			host_attach(&desc);
+			check_desc_default();
+			host_configure();
+		} else {
+			/* The default keyboard of the start. */
+		}
+
+		check_typed(reports_a, ARRAY_SIZE(reports_a));
+		check_locks(0U, (i == 0U) ? 0U : HID_KBD_LED_NUM_LOCK, i > 0U);
+		host_set_leds(firsts[i]);
+		check_locks(firsts[i], HID_KBD_LED_NUM_LOCK, true);
+		check_still_waits();
+		at = k_uptime_get();
+		host_set_leds(0U);
+		check_went_on(reports_b, ARRAY_SIZE(reports_b), at);
+		check_locks(0U, HID_KBD_LED_NUM_LOCK, true);
+	}
+
+	check_complete(0U, 2U);
+}
+
+/*
+ * The nine waits for a lock key, in turn, from a first report with all three
+ * on. Before the report that ends each wait, changes of the other lock keys,
+ * and for a wait for Caps or Scroll Lock "on" the key going off, end nothing.
+ */
+ZTEST(start, test_lock_waits)
+{
+	static const struct {
+		/* The reports that end nothing, then the one that ends the wait. */
+		uint8_t before[3];
+		size_t count;
+		uint8_t ending;
+	} steps[] = {
+		/* Caps Lock on, off, either way. */
+		{{0x05, 0x04, 0x00}, 3U, 0x02},
+		{{0x03, 0x07}, 2U, 0x05},
+		{{0x04, 0x00}, 2U, 0x02},
+		/* Num Lock. */
+		{{0x00, 0x04}, 2U, 0x05},
+		{{0x07, 0x03}, 2U, 0x02},
+		{{0x06, 0x04}, 2U, 0x05},
+		/* Scroll Lock. */
+		{{0x01, 0x03, 0x02}, 3U, 0x06},
+		{{0x07, 0x05}, 2U, 0x01},
+		{{0x03, 0x02}, 2U, 0x06},
+	};
+	int64_t at;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_WAITS);
+
+	disk_prepare_volume(true, image_lock_waits, sizeof(image_lock_waits));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	host_set_leds(LOCKS_ALL);
+	for (size_t i = 0U; i < ARRAY_SIZE(steps); i++) {
+		for (size_t j = 0U; j < steps[i].count; j++) {
+			host_set_leds(steps[i].before[j]);
+		}
+
+		check_still_waits();
+		at = k_uptime_get();
+		host_set_leds(steps[i].ending);
+		check_went_on_key((uint8_t)(KEY('c') + i), at);
+	}
+
+	check_complete(0U, 0U);
+}
+
+/*
+ * The first report as an output report on the interrupt OUT endpoint, then a
+ * change by SET_REPORT and a change by an output report: each change ends a
+ * wait, and the first report does not.
+ */
+ZTEST(start, test_lock_ways)
+{
+	int64_t at;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_WAYS);
+
+	disk_prepare_volume(true, image_lock_ways, sizeof(image_lock_ways));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	host_send_leds(HID_KBD_LED_CAPS_LOCK);
+	check_locks(HID_KBD_LED_CAPS_LOCK, HID_KBD_LED_CAPS_LOCK, true);
+	check_still_waits();
+
+	at = k_uptime_get();
+	host_set_leds(0U);
+	check_went_on(reports_b, ARRAY_SIZE(reports_b), at);
+	check_locks(0U, HID_KBD_LED_CAPS_LOCK, true);
+	check_still_waits();
+
+	at = k_uptime_get();
+	host_send_leds(HID_KBD_LED_CAPS_LOCK);
+	check_went_on(reports_c, ARRAY_SIZE(reports_c), at);
+	check_locks(HID_KBD_LED_CAPS_LOCK, HID_KBD_LED_CAPS_LOCK, true);
+	check_complete(0U, 0U);
+}
+
+/*
+ * Reports that change no lock key: the same report again, and a report whose
+ * bits 3 to 7 alone differ. Neither ends a wait, and the variables read the
+ * three lock keys alone.
+ */
+ZTEST(start, test_lock_no_change)
+{
+	const uint8_t others = 0xf8;
+	int64_t at;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_NO_CHANGE);
+
+	disk_prepare_volume(true, image_lock_no_change, sizeof(image_lock_no_change));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	host_set_leds(others | HID_KBD_LED_CAPS_LOCK);
+	check_locks(HID_KBD_LED_CAPS_LOCK, HID_KBD_LED_CAPS_LOCK, true);
+	host_set_leds(others | HID_KBD_LED_CAPS_LOCK);
+	host_set_leds(HID_KBD_LED_CAPS_LOCK);
+	check_locks(HID_KBD_LED_CAPS_LOCK, HID_KBD_LED_CAPS_LOCK, true);
+	check_still_waits();
+
+	at = k_uptime_get();
+	host_set_leds(HID_KBD_LED_CAPS_LOCK | HID_KBD_LED_NUM_LOCK);
+	check_went_on(reports_b, ARRAY_SIZE(reports_b), at);
+	host_set_leds(others | HID_KBD_LED_CAPS_LOCK | HID_KBD_LED_NUM_LOCK);
+	check_locks(HID_KBD_LED_CAPS_LOCK | HID_KBD_LED_NUM_LOCK, HID_KBD_LED_CAPS_LOCK, true);
+	check_still_waits();
+
+	at = k_uptime_get();
+	host_set_leds(LOCKS_ALL);
+	check_went_on(reports_c, ARRAY_SIZE(reports_c), at);
+	check_complete(0U, 0U);
+}
+
+/*
+ * Caps Lock on and off again while the flow's thread is held: the look after
+ * the thread is let go delivers both changes, and the one into "on" ends the
+ * wait, although the key is off by then.
+ */
+ZTEST(start, test_lock_two_changes)
+{
+	int64_t resumed;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_TWO_CHANGES);
+
+	disk_prepare_volume(true, image_lock_caps_on, sizeof(image_lock_caps_on));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	host_set_leds(0U);
+	check_locks(0U, 0U, true);
+	check_still_waits();
+
+	k_thread_suspend(&flow_thread);
+	host_set_leds(HID_KBD_LED_CAPS_LOCK);
+	host_set_leds(0U);
+	check_locks(0U, 0U, true);
+	k_msleep(LATE_MS);
+	zassert_equal(host_submit_count(), ARRAY_SIZE(reports_a),
+		      "a report while the thread was held");
+	resumed = k_uptime_get();
+	k_thread_resume(&flow_thread);
+	check_went_on(reports_b, ARRAY_SIZE(reports_b), resumed);
+	check_complete(0U, 0U);
+}
+
+/* One report turns Caps Lock and Num Lock on: the wait of @p image for either ends. */
+static void check_both_on(const uint8_t *image, size_t size)
+{
+	int64_t at;
+
+	disk_prepare_volume(true, image, size);
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	host_set_leds(0U);
+	check_still_waits();
+	at = k_uptime_get();
+	host_set_leds(HID_KBD_LED_CAPS_LOCK | HID_KBD_LED_NUM_LOCK);
+	check_went_on(reports_b, ARRAY_SIZE(reports_b), at);
+	check_complete(0U, 0U);
+}
+
+/* The report that turns two lock keys on ends a wait for Caps Lock on. */
+ZTEST(start, test_lock_both_caps)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_BOTH_CAPS);
+
+	check_both_on(image_lock_caps_on, sizeof(image_lock_caps_on));
+}
+
+/* The same report ends a wait for Num Lock on. */
+ZTEST(start, test_lock_both_num)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_BOTH_NUM);
+
+	check_both_on(image_lock_num_on, sizeof(image_lock_num_on));
+}
+
+/*
+ * Caps Lock turns on inside the delay before the wait for it: the change is
+ * dropped, and the wait goes on. Caps Lock going off does not end it either;
+ * going on again does.
+ */
+ZTEST(start, test_lock_before_wait)
+{
+	const struct host_report *reports;
+	int64_t released;
+	int64_t at;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_BEFORE_WAIT);
+
+	disk_prepare_volume(true, image_lock_before_wait, sizeof(image_lock_before_wait));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	released = reports[ARRAY_SIZE(reports_a) - 1U].ms;
+	host_set_leds(0U);
+	host_set_leds(HID_KBD_LED_CAPS_LOCK);
+	zassert_true(k_uptime_get() < (released + DELAY_MS - HOST_LAG_MS),
+		     "the change came after the delay");
+
+	k_sleep(K_TIMEOUT_ABS_MS(released + DELAY_MS + LATE_MS));
+	check_still_waits();
+	host_set_leds(0U);
+	check_still_waits();
+	at = k_uptime_get();
+	host_set_leds(HID_KBD_LED_CAPS_LOCK);
+	check_went_on(reports_b, ARRAY_SIZE(reports_b), at);
+	check_complete(0U, 0U);
+}
+
+/*
+ * A bus reset and a new configuration while the payload waits: the set stays
+ * presented, so the variables keep the lock keys, and the same state reported
+ * again is no change. Caps Lock going off ends the wait.
+ */
+ZTEST(start, test_lock_bus_reset)
+{
+	int64_t at;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_BUS_RESET);
+
+	disk_prepare_volume(true, image_lock_caps_change, sizeof(image_lock_caps_change));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	host_set_leds(HID_KBD_LED_CAPS_LOCK);
+	check_locks(HID_KBD_LED_CAPS_LOCK, HID_KBD_LED_CAPS_LOCK, true);
+
+	host_enumerate(&desc);
+	host_configure();
+	check_locks(HID_KBD_LED_CAPS_LOCK, HID_KBD_LED_CAPS_LOCK, true);
+	host_set_leds(HID_KBD_LED_CAPS_LOCK);
+	check_still_waits();
+	at = k_uptime_get();
+	host_set_leds(0U);
+	check_went_on(reports_b, ARRAY_SIZE(reports_b), at);
+	check_complete(0U, 0U);
+}
+
+/*
+ * A press runs the handler out of the wait for Caps Lock on, and Caps Lock
+ * turns on inside the handler's delay: the wait is over, so the payload goes
+ * on with its next key at once after the handler's last one.
+ */
+ZTEST(start, test_lock_handler)
+{
+	const struct host_report *reports;
+	int64_t released;
+	int64_t closed;
+	int64_t pressed;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_HANDLER);
+
+	disk_prepare_volume(true, image_lock_handler, sizeof(image_lock_handler));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	host_set_leds(0U);
+	check_still_waits();
+	pressed = press();
+	check_handler_typed(pressed);
+	(void)host_reports(&reports);
+	released = reports[ARRAY_SIZE(reports_b) - 1U].ms;
+	host_set_leds(HID_KBD_LED_CAPS_LOCK);
+	zassert_true(k_uptime_get() < (released + DELAY_MS - HOST_LAG_MS),
+		     "the change came after the handler's delay");
+
+	check_typed(reports_c, ARRAY_SIZE(reports_c));
+	(void)host_reports(&reports);
+	closed = reports[ARRAY_SIZE(reports_c) - 1U].ms;
+	check_went_on(reports_a, ARRAY_SIZE(reports_a), closed);
+	check_complete(0U, 0U);
+}
+
+/*
+ * The saved state. The first report since the start fills it, a later report
+ * does not; the payload's save copies the state; a new presentation and the
+ * first report to it leave it as it is.
+ */
+ZTEST(start, test_lock_saved)
+{
+	const uint8_t num_scroll = HID_KBD_LED_NUM_LOCK | HID_KBD_LED_SCROLL_LOCK;
+	int64_t at;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_SAVED);
+
+	disk_prepare_volume(true, image_lock_saved, sizeof(image_lock_saved));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	host_set_leds(HID_KBD_LED_NUM_LOCK);
+	check_locks(HID_KBD_LED_NUM_LOCK, HID_KBD_LED_NUM_LOCK, true);
+	host_set_leds(num_scroll);
+	check_locks(num_scroll, HID_KBD_LED_NUM_LOCK, true);
+	check_still_waits();
+	at = k_uptime_get();
+	host_set_leds(LOCKS_ALL);
+	check_went_on(reports_b, ARRAY_SIZE(reports_b), at);
+	check_typed(reports_c, ARRAY_SIZE(reports_c));
+	check_locks(LOCKS_ALL, LOCKS_ALL, true);
+
+	check_test_keyboard();
+	check_key(KEY('d'));
+	check_locks(0U, LOCKS_ALL, true);
+	host_set_leds(HID_KBD_LED_SCROLL_LOCK);
+	check_locks(HID_KBD_LED_SCROLL_LOCK, LOCKS_ALL, true);
+	check_still_waits();
+	at = k_uptime_get();
+	host_set_leds(0U);
+	check_went_on_key(KEY('e'), at);
+	check_complete(0U, 1U);
+}
+
+/*
+ * A save before the host's first report saves three locks off, and that
+ * report then leaves the saved state as it is. The restore strikes the key
+ * of each lock key that is on, then b.
+ */
+ZTEST(start, test_lock_save_zeros)
+{
+	int64_t at;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_SAVE_ZEROS);
+
+	disk_prepare_volume(true, image_lock_save_zeros, sizeof(image_lock_save_zeros));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	check_locks(0U, 0U, false);
+	host_set_leds(LOCKS_ALL);
+	check_locks(LOCKS_ALL, 0U, true);
+	check_still_waits();
+	at = k_uptime_get();
+	host_set_leds(HID_KBD_LED_NUM_LOCK | HID_KBD_LED_SCROLL_LOCK);
+	check_went_on(reports_num_scroll_b, ARRAY_SIZE(reports_num_scroll_b), at);
+	check_complete(0U, 0U);
+}
+
+/*
+ * The save copies Caps Lock and Num Lock on; inside the delay after it Num
+ * Lock goes off and Scroll Lock on. The restore strikes the keys of Num Lock
+ * and of Scroll Lock, which differ from the saved state, and not that of Caps
+ * Lock, which does not.
+ */
+ZTEST(start, test_lock_restore)
+{
+	const uint8_t caps_num = HID_KBD_LED_CAPS_LOCK | HID_KBD_LED_NUM_LOCK;
+	int64_t at;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_RESTORE);
+
+	disk_prepare_volume(true, image_lock_restore, sizeof(image_lock_restore));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	host_set_leds(HID_KBD_LED_NUM_LOCK);
+	check_locks(HID_KBD_LED_NUM_LOCK, HID_KBD_LED_NUM_LOCK, true);
+	at = k_uptime_get();
+	host_set_leds(caps_num);
+	check_locks(caps_num, caps_num, true);
+	host_set_leds(HID_KBD_LED_CAPS_LOCK | HID_KBD_LED_SCROLL_LOCK);
+	zassert_true(k_uptime_get() < (at + DELAY_MS - HOST_LAG_MS),
+		     "the change came after the delay");
+	check_typed(reports_num_scroll_b, ARRAY_SIZE(reports_num_scroll_b));
+	check_complete(0U, 0U);
+}
+
+/*
+ * A wait for Caps Lock under the drive alone, where no report of the host can
+ * come: the payload stays RUNNING. A press arms the device, and the drive,
+ * which arming presents as well, stays on the bus.
+ */
+ZTEST(start, test_lock_no_keyboard)
+{
+	int64_t configured;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_NO_KEYBOARD);
+
+	disk_prepare_volume(true, image_lock_no_keyboard, sizeof(image_lock_no_keyboard));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	configured = k_uptime_get();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	check_first_lend();
+	host_drive_lun(&lun);
+	check_medium();
+
+	k_sleep(K_TIMEOUT_ABS_MS(configured + SLEEP_WATCH_MS));
+	check_running();
+	(void)press();
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	k_msleep(DRIVE_LOOK_MS + LATE_MS);
+	zassert_equal(host_calls(HOST_CALL_REMOVE, NULL, 0U), 0U, "the drive left the bus");
+	zassert_equal(host_calls(HOST_CALL_PRESENT, NULL, 0U), 1U, "the drive was presented again");
+	check_medium();
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+	check_drive_down(0U, 0U, 1U);
+	reporter_stack_print();
+}
+
+/*
+ * A press inside the delay before the wait for the button runs the handler,
+ * and the wait does not take it. The next press that counts ends the wait,
+ * and the handler does not run for it.
+ */
+ZTEST(start, test_wait_button_before)
+{
+	const struct host_report *reports;
+	int64_t pressed[2];
+	int64_t released;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WAIT_BUTTON_BEFORE);
+
+	disk_prepare_volume(true, image_wait_button_before, sizeof(image_wait_button_before));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	released = reports[ARRAY_SIZE(reports_a) - 1U].ms;
+	pressed[0] = press_at(released + 100);
+	check_handler_typed(pressed[0]);
+
+	/* The rest of the delay, which the handler interrupted, then the wait. */
+	k_sleep(K_TIMEOUT_ABS_MS(released + DELAY_MS + (2 * LATE_MS)));
+	check_still_waits();
+	pressed[1] = press_at(pressed[0] + COOLDOWN_MS + 100);
+	check_went_on(reports_c, ARRAY_SIZE(reports_c), pressed[1]);
+	check_complete(0U, 0U);
+	reporter_stack_print();
+}
+
+/*
+ * Two waits for the button, with no handler defined: a press that counts ends
+ * the first and arms nothing; a press inside the cooldown does not end the
+ * second, and the next press past the cooldown does.
+ */
+ZTEST(start, test_wait_button_cooldown)
+{
+	int64_t pressed[3];
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WAIT_BUTTON_COOLDOWN);
+
+	disk_prepare_volume(true, image_wait_button_twice, sizeof(image_wait_button_twice));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	check_still_waits();
+	pressed[0] = press();
+	check_went_on(reports_b, ARRAY_SIZE(reports_b), pressed[0]);
+	check_running();
+
+	pressed[1] = press_at(pressed[0] + 400);
+	check_still_waits();
+	pressed[2] = press_at(pressed[0] + COOLDOWN_MS + 100);
+	zassert_true(pressed[2] < (pressed[1] + COOLDOWN_MS), "pressed %lld ms after the second",
+		     pressed[2] - pressed[1]);
+	check_went_on(reports_c, ARRAY_SIZE(reports_c), pressed[2]);
+	check_complete(0U, 0U);
+	reporter_stack_print();
+}
+
+/* The button disabled by the payload: a press that counts still ends the wait for it. */
+ZTEST(start, test_wait_button_disabled)
+{
+	int64_t pressed;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WAIT_BUTTON_DISABLED);
+
+	disk_prepare_volume(true, image_wait_button_disabled, sizeof(image_wait_button_disabled));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	check_still_waits();
+	pressed = press();
+	check_went_on(reports_b, ARRAY_SIZE(reports_b), pressed);
+	zassert_equal(push_read(), 1U, "the press did not set the press variable");
+	check_complete(0U, 0U);
+	reporter_stack_print();
+}
+
+/*
+ * A handler that waits for the button, after the payload's end: a press runs
+ * the handler, which types b and waits, RUNNING; the next press that counts
+ * ends that wait, so the handler types c and ends.
+ */
+ZTEST(start, test_wait_button_handler)
+{
+	int64_t pressed[2];
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WAIT_BUTTON_HANDLER);
+
+	disk_prepare_volume(true, image_wait_button_handler, sizeof(image_wait_button_handler));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	pressed[0] = press();
+	check_handler_typed(pressed[0]);
+	check_running();
+	check_still_waits();
+	pressed[1] = press_at(pressed[0] + COOLDOWN_MS + 100);
+	check_went_on(reports_c, ARRAY_SIZE(reports_c), pressed[1]);
+	check_complete(0U, 0U);
+	reporter_stack_print();
+}
+
+/*
+ * A command of the host inside the delay before the wait for the host's
+ * activity does not end the wait; the next command does.
+ */
+ZTEST(start, test_wait_storage_active)
+{
+	const struct host_report *reports;
+	int64_t released;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WAIT_STORAGE_ACTIVE);
+
+	disk_prepare_volume(true, image_wait_active, sizeof(image_wait_active));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_first_lend();
+	host_drive_lun(&lun);
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	released = reports[ARRAY_SIZE(reports_a) - 1U].ms;
+	zassert_equal(storage_test_unit_ready(), BOT_STATUS_PASSED, "TEST UNIT READY failed");
+	zassert_true(host_drive_done_ms() < (released + DELAY_MS - HOST_LAG_MS),
+		     "the command came after the delay");
+
+	k_sleep(K_TIMEOUT_ABS_MS(released + DELAY_MS + LATE_MS));
+	check_still_waits();
+	zassert_equal(storage_test_unit_ready(), BOT_STATUS_PASSED, "TEST UNIT READY failed");
+	check_went_on(reports_b, ARRAY_SIZE(reports_b), host_drive_sent_ms());
+	check_complete(0U, 0U);
+}
+
+/*
+ * A command of the host while the key before the wait for the end of its
+ * activity waits for the host: the countdown starts again, and the wait ends
+ * when it runs out, one time-out after the command.
+ */
+ZTEST(start, test_wait_storage_idle)
+{
+	const struct host_report *reports;
+	int64_t released;
+	int64_t submitted;
+	int64_t sent;
+	int64_t done;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WAIT_STORAGE_IDLE);
+
+	disk_prepare_volume(true, image_wait_idle, sizeof(image_wait_idle));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_first_lend();
+	host_drive_lun(&lun);
+	zassert_true(WAIT_FOR(host_submit_count() >= 1U, 3 * USEC_PER_SEC, k_msleep(1)),
+		     "a was not submitted");
+	zassert_equal(storage_test_unit_ready(), BOT_STATUS_PASSED, "TEST UNIT READY failed");
+	sent = host_drive_sent_ms();
+	done = host_drive_done_ms();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	released = reports[ARRAY_SIZE(reports_a) - 1U].ms;
+
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	submitted = host_first_submit_ms(released + 1);
+	TC_PRINT("command from %lld to %lld ms, a up at %lld ms, b submitted at %lld ms\n", sent,
+		 done, released, submitted);
+	zassert_between_inclusive(submitted, sent + STORAGE_TIMEOUT_MS - HOST_LAG_MS,
+				  done + STORAGE_TIMEOUT_MS + LATE_MS,
+				  "b submitted %lld ms after the command", submitted - sent);
+	check_complete(0U, 0U);
+}
+
+/*
+ * A wait for the end of the host's activity where it is over: under the
+ * keyboard alone, with no drive, and under the set of both once the countdown
+ * has run out inside a delay. Each passes at once.
+ */
+ZTEST(start, test_wait_storage_at_once)
+{
+	const struct host_report *reports;
+	const int64_t delay_ms = 1500;
+	int64_t released;
+	int64_t submitted;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WAIT_STORAGE_AT_ONCE);
+
+	disk_prepare_volume(true, image_wait_idle_over, sizeof(image_wait_idle_over));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_ab, ARRAY_SIZE(reports_ab));
+	(void)host_reports(&reports);
+	submitted = host_first_submit_ms(reports[1].ms + 1);
+	TC_PRINT("a up at %lld ms, b submitted at %lld ms\n", reports[1].ms, submitted);
+	zassert_between_inclusive(submitted - reports[1].ms, 0, STROKE_NEXT_MS,
+				  "b submitted %lld ms after a", submitted - reports[1].ms);
+
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the keyboard did not leave");
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	host_drive_lun(&lun);
+	check_typed(reports_c, ARRAY_SIZE(reports_c));
+	(void)host_reports(&reports);
+	released = reports[ARRAY_SIZE(reports_c) - 1U].ms;
+	zassert_true((host_configured_look_ms() + STORAGE_TIMEOUT_MS + LATE_MS) <
+			     (released + delay_ms),
+		     "the countdown runs out after the delay");
+
+	check_key(KEY('d'));
+	submitted = host_first_submit_ms(released + 1);
+	TC_PRINT("c up at %lld ms, d submitted at %lld ms\n", released, submitted);
+	zassert_between_inclusive(submitted - released, delay_ms - HOST_LAG_MS, delay_ms + LATE_MS,
+				  "d submitted %lld ms after c", submitted - released);
+	check_complete(0U, 1U);
+}
+
+/*
+ * Commands of the host to an armed device: each wakes the runner at most
+ * once, and the waits still sleep between them.
+ */
+ZTEST(start, test_wait_armed)
+{
+	struct host_call lend;
+	size_t commands = 0U;
+	int64_t quiet;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WAIT_ARMED);
+
+	disk_prepare_volume(true, image_hello, sizeof(image_hello));
+	disk_set_init(0, 0, true);
+	flow_start_cause(PNP_START_CAUSE_OTHER);
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	disk_open_gate();
+
+	zassert_ok(host_kept_result(&desc, K_SECONDS(1)), "the kept request was not answered");
+	check_desc_default();
+	lend_wait(1U, 1000, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+	check_medium();
+
+	quiet = k_uptime_get();
+	while (k_uptime_get() < (quiet + SLEEP_WATCH_MS)) {
+		zassert_equal(storage_test_unit_ready(), BOT_STATUS_PASSED,
+			      "TEST UNIT READY failed");
+		commands++;
+		k_msleep(100);
+	}
+
+	check_looks_sleep(quiet, k_uptime_get(), 0U, commands);
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+	check_drive_down(0U, 0U, 0U);
 }
 
 static void *start_setup(void)

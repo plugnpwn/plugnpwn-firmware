@@ -70,7 +70,7 @@ config TEST_START_STORAGE_REPORTS
 	bool "Keys before, under and after the drive alone"
 
 config TEST_START_UNSUPPORTED_END
-	bool "A payload that types, then reaches an instruction it lacks"
+	bool "A payload that types, then a statement that it cannot carry out"
 
 config TEST_START_TRUNCATED_HOLD
 	bool "A HOLD, then a HOLD that the end of the image cuts off"
@@ -79,7 +79,7 @@ config TEST_START_TRUNCATED_UNPOLLED
 	bool "The cut HOLD, and a release that the host takes late"
 
 config TEST_START_UNSUPPORTED_UNPOLLED
-	bool "The lacking instruction, and the machine's report taken late"
+	bool "The statement that cannot be carried out, and the report taken late"
 
 config TEST_START_RUNNING_COMPLETE
 	bool "The state while a payload runs, and at its end"
@@ -464,6 +464,72 @@ config TEST_START_BUTTON_PRESSES
 
 config TEST_START_BUTTON_FULL
 	bool "A press that finds the record of the presses full"
+
+config TEST_START_LOCK_FIRST
+	bool "The host's first report to each of three sets"
+
+config TEST_START_LOCK_WAITS
+	bool "The nine waits for a lock key"
+
+config TEST_START_LOCK_WAYS
+	bool "Lock keys by output report and by SET_REPORT"
+
+config TEST_START_LOCK_NO_CHANGE
+	bool "Reports that change no lock key"
+
+config TEST_START_LOCK_TWO_CHANGES
+	bool "Caps Lock on and off while the flow's thread is held"
+
+config TEST_START_LOCK_BOTH_CAPS
+	bool "Two lock keys on in one report, and a wait for Caps Lock"
+
+config TEST_START_LOCK_BOTH_NUM
+	bool "Two lock keys on in one report, and a wait for Num Lock"
+
+config TEST_START_LOCK_BEFORE_WAIT
+	bool "Caps Lock on before the wait for it"
+
+config TEST_START_LOCK_BUS_RESET
+	bool "The lock keys across a bus reset"
+
+config TEST_START_LOCK_HANDLER
+	bool "Caps Lock on while the handler interrupts the wait"
+
+config TEST_START_LOCK_SAVED
+	bool "The saved lock keys across reports, a save and a presentation"
+
+config TEST_START_LOCK_SAVE_ZEROS
+	bool "A save before the host's first report, then a restore"
+
+config TEST_START_LOCK_RESTORE
+	bool "A restore of the lock keys that differ"
+
+config TEST_START_LOCK_NO_KEYBOARD
+	bool "A wait for Caps Lock under the drive alone"
+
+config TEST_START_WAIT_BUTTON_BEFORE
+	bool "A press before the wait for the button, and one in it"
+
+config TEST_START_WAIT_BUTTON_COOLDOWN
+	bool "Waits for the button, and a press inside the cooldown"
+
+config TEST_START_WAIT_BUTTON_DISABLED
+	bool "A wait for the button with the button disabled"
+
+config TEST_START_WAIT_BUTTON_HANDLER
+	bool "A handler that waits for the button, after the end"
+
+config TEST_START_WAIT_STORAGE_ACTIVE
+	bool "A wait for the host's activity on the drive"
+
+config TEST_START_WAIT_STORAGE_IDLE
+	bool "A wait for the end of the host's activity"
+
+config TEST_START_WAIT_STORAGE_AT_ONCE
+	bool "Waits for the end of an activity that is over"
+
+config TEST_START_WAIT_ARMED
+	bool "Commands of the host to an armed device"
 
 endchoice
 

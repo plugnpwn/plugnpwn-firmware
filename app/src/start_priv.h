@@ -16,6 +16,8 @@
  * counts down the host's activity on the drive while a set with the drive is
  * configured, for the payload and the LED. button.c records the presses of
  * the device's button and keeps the payload's press variable.
+ * locks.c keeps the host's lock keys as the host reports them, and their
+ * saved state.
  */
 
 #ifndef PLUGNPWN_APP_START_PRIV_H_
@@ -174,6 +176,21 @@ uint32_t start_button_dropped(void);
 uint16_t start_button_push(void);
 void start_button_push_set(uint16_t value);
 
+/* locks.c */
+
+/* The listener of the host's output reports, in the device stack's thread. */
+void start_locks_report(uint8_t leds, void *user_data);
+/* Once a removal of a set has returned: three locks off until the next set's first report. */
+void start_locks_reset(void);
+/*
+ * The variables of the lock keys by their offset from the first: Caps Lock,
+ * Num Lock and Scroll Lock, the same three saved, then whether the host has
+ * reported them since the chip's start. Each reads 0 or 1.
+ */
+uint16_t start_locks_read(uint16_t offset);
+/* Copies the state to the saved state: three locks off while the set has no report. */
+void start_locks_save(void);
+
 /* start.c */
 
 /* The deadline of a wait that only a wake ends. */
@@ -202,6 +219,8 @@ void start_post_card(void);
 void start_post_button(void);
 void start_wait(int64_t deadline_ms);
 void start_look(void);
+/* Adds an event of a listener to the runner's pending set, for the next look. */
+void start_event_add(enum pnp_vm_event event);
 
 /*
  * The record of a card write, in RAM that the start of the chip neither

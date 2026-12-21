@@ -52,18 +52,18 @@ or as they stand at the write when the payload is too long to keep a copy of the
 to the card only while a host has the device configured and the bus is not suspended, and
 only while the host does not have the card: at once when it can, and otherwise as soon as it
 can, before the host gets the card again. When the host has the card, the application takes
-the drive off the bus for the write and presents it again. A statement made while the host
-has the card, but the bus is suspended or the device is not configured, waits until the
-drive leaves the bus: at a later attack mode statement of the payload or of its button
-handler, also after the payload's end, or when the device arms. The leave writes it while a
-host has the device configured and the bus is not suspended; otherwise the first look that
-finds the set presented next configured, with the bus awake, writes it, before the host gets
-the card again. Arming keeps the drive alone with the default ids and strings on the bus
-where it is presented: under it the drive leaves the bus for a waiting statement and comes
-back while a host has the device configured and the bus is not suspended, and otherwise the
-statement is dropped and the host keeps the drive. A statement that waits while no set is on
-the bus is written once a later attack mode statement, the button's handler or arming
-presents a set and a host configures it with the bus awake. A statement still waiting when
+the drive off the bus for the write and presents it again. The write of a statement made
+while the host has the card, but the bus is suspended or the device is not configured, waits
+until the drive leaves the bus: at a later attack mode statement of the payload or of its
+button handler, also after the payload's end, or when the device arms. The leave makes it
+while a host has the device configured and the bus is not suspended; otherwise the first look
+that finds the set presented next configured, with the bus awake, makes it, before the host
+gets the card again. Arming keeps the drive alone with the default ids and strings on the bus
+where it is presented: under it the drive leaves the bus for a waiting write and comes back
+while a host has the device configured and the bus is not suspended, and otherwise the write
+is dropped and the host keeps the drive. A statement's write that waits while no set is on
+the bus is made once a later attack mode statement, the button's handler or arming presents
+a set and a host configures it with the bus awake. A statement's write still waiting when
 the power goes is lost. A write that fails is not made again. An armed device with a write
 pending lends the card only after the write.
 
@@ -78,14 +78,31 @@ also sets the time left.
 
 A press of the device's button counts unless it comes within the cooldown, 1000 ms unless
 the payload sets another, of the last press that counted. A press that counts sets the
-payload's press variable, which keeps its value until the payload writes it. While the
-payload has the button enabled, the press then runs the payload's button handler, also after
-the payload's end, or arms the device, the button's default action: it arms while the
-variable that a handler's definition sets, and that the payload can write, is 0, and once
-the payload has ended with a fault. A press for the handler has no further effect while the
-handler runs or waits to run already, or where the payload set that variable without a
-definition. A payload can disable the button and enable it again. An armed device takes no
-press.
+payload's press variable, which keeps its value until the payload writes it. A press that
+counts while the payload or its button handler waits for the button ends that wait, also
+while the payload has the button disabled, and does nothing more. Otherwise, while the
+payload has the button enabled, the press runs the payload's button handler, also after the
+payload's end, or arms the device, the button's default action: it arms while the variable
+that a handler's definition sets, and that the payload can write, is 0, and once the payload
+has ended with a fault. A press for the handler has no further effect while the handler runs
+or waits to run already, or where the payload set that variable without a definition. A
+payload can disable the button and enable it again. An armed device takes no press.
+
+A payload reads the host's lock keys, Caps Lock, Num Lock and Scroll Lock, as the host
+reported them to the set presented, their saved state, and whether the host has reported
+them since the device started. Until the host's first report to a set, and again from the
+moment a set leaves the bus until the host's first report to the next one, the three read as
+off, also for a restore, which then compares the saved state with three locks off. The
+host's first report since the device started saves the state, unless the payload has saved
+it before. The payload's save copies the state to the saved state, also before the host's
+first report, and its restore strikes the key of each lock whose state differs from the
+saved one. A payload waits for a lock key to go on, to go off or to change, for a press of
+the button, for the host's next command to the drive and for the end of its activity there;
+a wait for the end passes at once while the host is inactive. The host's first report to a
+set is no change of a lock, and a change or a press during the statements before the wait,
+or a press within the cooldown, ends no wait. While the payload waits for anything but the
+button, a press can run its button handler, and an event of the wait during the handler ends
+the wait once the handler is over.
 
 So far the repository has the board definition of the device, `plugnpwn/rp2350a/m33_0`
 (see [its page](boards/plugnpwn/plugnpwn/README.md)). The application builds for it; it has

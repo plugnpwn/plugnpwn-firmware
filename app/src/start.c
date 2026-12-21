@@ -24,33 +24,48 @@
  * indication for an error.
  *
  * The runner waits on one event object, which the device stack's messages,
- * the keyboard's changes, the end of the card worker's lend and the button's
- * presses post to, until an optional deadline; after each wake it looks at
- * the sources again. Under the drive alone, and once the device is armed,
- * every wait ends within half a second and looks again: the configuration
- * reaches the runner only as a message of the stack, which can drop it. Some
- * pauses are not waits on the event object: the card read of the start and
- * the wait for the worker's lend before the first presentation, which have
- * their own wait, the wait for the end of the worker's lend before a set
- * leaves the bus and before a statement on the payload's file, the time off
- * the bus before a presentation, the one tick that the run loop leaves the
- * other threads after a burst of steps, the lend, the withdraw and the wait
- * for a pause of the host, which the drive library ends by itself, and a
- * write of the card writer, which the card library ends by itself.
+ * the keyboard's changes, the end of the card worker's lend, the button's
+ * presses and the listeners of the host's lock keys and of the drive post to,
+ * until an optional deadline; after each wake it looks at the sources again.
+ * Under the drive alone, and once the device is armed, every wait ends within
+ * half a second and looks again: the configuration reaches the runner only as
+ * a message of the stack, which can drop it. Some pauses are not waits on the
+ * event object: the card read of the start and the wait for the worker's lend
+ * before the first presentation, which have their own wait, the wait for the
+ * end of the worker's lend before a set leaves the bus and before a statement
+ * on the payload's file, the time off the bus before a presentation, the one
+ * tick that the run loop leaves the other threads after a burst of steps, the
+ * lend, the withdraw and the wait for a pause of the host, which the drive
+ * library ends by itself, and a write of the card writer, which the card
+ * library ends by itself.
+ *
+ * The payload's events reach the machine at the looks. The listeners of the
+ * host's lock keys and of the drive's commands add each event to a pending
+ * set, and post the runner when the set gains it. Every look delivers the
+ * pending events in the order of their enumeration, then takes the button's
+ * presses, then reads whether the host is active on the drive, and delivers
+ * storage idle at each look that finds it inactive; the machine drops an
+ * event that no wait of the payload waits for. A wait of the payload blocks
+ * the machine until its event, the handler or a request for an end. While the
+ * last look found the host active, no wait of the runner outlasts the host's
+ * countdown, so that a look follows the countdown's end.
  *
  * Every look takes the button's presses, oldest first; a press during a pause
  * waits for the next look. The first look of a start comes once the payload
  * has passed its checks, before its first presentation. A press counts unless
  * it came within the payload's cooldown of the last press that counted, and
- * one that counts sets the payload's press variable. It then does nothing
- * more while the payload has the button disabled; it asks the machine for the
- * payload's handler while the variable that a handler's definition sets is
- * not 0 and the payload did not end with a fault; otherwise it requests
- * arming, the button's default action. Once an end is requested, and once the
- * device is armed, the look drops the presses unread. The machine enters a
- * handler that it took at a step of its own, and after the payload's end the
- * runner steps the machine again for it: the state is RUNNING while the
- * machine is stepped, and COMPLETE once it is done again.
+ * one that counts sets the payload's press variable. It first ends a wait of
+ * the payload for the button, also while the payload has the button disabled,
+ * and is then used up. Otherwise it does nothing more while the payload has
+ * the button disabled; it asks the machine for the payload's handler while
+ * the variable that a handler's definition sets is not 0 and the payload did
+ * not end with a fault; otherwise it requests arming, the button's default
+ * action. Once an end is requested, and once the device is armed, the look
+ * drops the presses and the pending events unread and delivers nothing, and
+ * no wait ends at the host's countdown. The machine enters a handler that it
+ * took at a step of its own, and after the payload's end the runner steps the
+ * machine again for it: the state is RUNNING while the machine is stepped,
+ * and COMPLETE once it is done again.
  *
  * A wait, the port or a look can request an end, which the run loop carries
  * out before the machine's next step, and after a step that ended the payload
@@ -95,6 +110,8 @@ LOG_MODULE_REGISTER(app, CONFIG_APP_LOG_LEVEL);
 #define EVENT_CARD BIT(1)
 /* The button was pressed. */
 #define EVENT_BUTTON BIT(2)
+/* A listener of the lock keys or of the drive has something for the next look. */
+#define EVENT_EVENTS BIT(3)
 
 /* Under the drive alone, the longest wait before the runner looks again. */
 #define DRIVE_LOOK_MS 500
@@ -126,6 +143,15 @@ static bool handler_taken;
 
 /* The presses that found the button's record full, as the look last told of them. */
 static uint32_t presses_dropped;
+
+/*
+ * The pending set: the bit BIT(event) of each event of enum pnp_vm_event that a
+ * listener added since a look last took the set.
+ */
+static atomic_t pending;
+
+/* The host is active on the drive, as the last look found it: the waits' second deadline. */
+static bool storage_kept;
 
 /* The controller's errors so far, counted on the system work queue. */
 static unsigned int udc_errors;
@@ -281,9 +307,39 @@ void start_post_button(void)
 	(void)k_event_post(&events, EVENT_BUTTON);
 }
 
+/*
+ * Runs in a listener's thread: the device stack's for the lock keys, the mass
+ * storage class's for the drive's commands. It takes no lock and never blocks.
+ * The bit is posted only when the set gains the event, so a transfer of the
+ * host wakes the runner once for each time that a look took the set, not once
+ * for each command.
+ */
+void start_event_add(enum pnp_vm_event event)
+{
+	const atomic_val_t bit = (atomic_val_t)BIT(event);
+
+	if ((atomic_or(&pending, bit) & bit) == 0) {
+		(void)k_event_post(&events, EVENT_EVENTS);
+	}
+}
+
+/* An end requested, also once taken up, or the device armed: the look reads no machine. */
+static bool look_drops(void)
+{
+	return (request != START_REQUEST_NONE) || (pnp_start_state() == PNP_START_ARMING);
+}
+
 /* A press that counted, by the first rule that applies, against the machine's kept values. */
 static void button_route(void)
 {
+	/*
+	 * A wait of the payload for the button takes the press first, also while
+	 * the payload has the button disabled, and uses it up.
+	 */
+	if (pnp_vm_event(&vm, PNP_VM_EVENT_BUTTON)) {
+		return;
+	}
+
 	if (pnp_vm_reserved(&vm, PNP_VM_ID_BUTTON_ENABLED) == 0U) {
 		return;
 	}
@@ -315,8 +371,7 @@ static void button_look(void)
 		LOG_WRN("%u presses found the button's record full since the start", dropped);
 	}
 
-	/* An end requested, also once taken up, or the device armed. */
-	if ((request != START_REQUEST_NONE) || (pnp_start_state() == PNP_START_ARMING)) {
+	if (look_drops()) {
 		start_button_drop();
 		return;
 	}
@@ -331,10 +386,54 @@ static void button_look(void)
 	}
 }
 
+/*
+ * The pending set's part of the look: it takes the set, and delivers each
+ * event in it in the order of the enumeration. The machine tests each open
+ * wait on its own, so the order decides nothing.
+ */
+static void events_look(void)
+{
+	const atomic_val_t taken = atomic_clear(&pending);
+
+	/* The events taken go unread. */
+	if (look_drops()) {
+		return;
+	}
+
+	for (int event = PNP_VM_EVENT_BUTTON; event <= PNP_VM_EVENT_SCROLL_OFF; event++) {
+		if ((taken & BIT(event)) != 0U) {
+			(void)pnp_vm_event(&vm, (enum pnp_vm_event)event);
+		}
+	}
+}
+
+/*
+ * The drive's part of the look. Each look that finds the host inactive gives
+ * the machine storage idle, whatever the look before found: a wait for
+ * inactivity is over while the host is inactive, and a rise and a fall can
+ * both pass between two looks. The machine drops the event where no wait
+ * waits for it.
+ */
+static void storage_look(void)
+{
+	/* The machine is not stepped again: no wait takes a deadline from the countdown. */
+	if (look_drops()) {
+		storage_kept = false;
+		return;
+	}
+
+	storage_kept = start_storage_active();
+	if (!storage_kept) {
+		(void)pnp_vm_event(&vm, PNP_VM_EVENT_STORAGE_IDLE);
+	}
+}
+
 void start_look(void)
 {
 	start_usb_look();
+	events_look();
 	button_look();
+	storage_look();
 }
 
 void start_wait(int64_t deadline_ms)
@@ -349,6 +448,16 @@ void start_wait(int64_t deadline_ms)
 		deadline_ms = MIN(deadline_ms, k_uptime_get() + DRIVE_LOOK_MS);
 	}
 
+	/*
+	 * While the last look found the host active, no wait outlasts the host's
+	 * countdown, and none starts once it has run out: the look after its end
+	 * delivers storage idle. The value that the look kept decides, not a new
+	 * reading, which would sleep over a fall since that look.
+	 */
+	if (storage_kept) {
+		deadline_ms = MIN(deadline_ms, k_uptime_get() + start_storage_left());
+	}
+
 	/* From a request until the runner takes it up, every wait returns at once. */
 	if (!start_requested()) {
 		if (deadline_ms != START_NO_DEADLINE) {
@@ -360,7 +469,8 @@ void start_wait(int64_t deadline_ms)
 		 * The bits that the wait returns are cleared with it, and only
 		 * those: a bit posted since then ends the next wait at once.
 		 */
-		(void)k_event_wait_safe(&events, EVENT_USB | EVENT_CARD | EVENT_BUTTON, false,
+		(void)k_event_wait_safe(&events,
+					EVENT_USB | EVENT_CARD | EVENT_BUTTON | EVENT_EVENTS, false,
 					timeout);
 	}
 
@@ -468,7 +578,10 @@ static void run(void)
 			start_wait(pnp_vm_deadline(&vm));
 			break;
 		case PNP_VM_BLOCKED:
-			/* The port has no wait member, so no statement of a payload blocks it. */
+			/*
+			 * A wait of the payload: it blocks the machine until its event,
+			 * which a look delivers, the handler or a request.
+			 */
 			burst = 0U;
 			start_wait(START_NO_DEADLINE);
 			break;
@@ -571,6 +684,9 @@ static void flow(pnp_start_led_output_t led_output)
 	bool marked;
 	bool read;
 	int err;
+
+	/* Every output report of the host reaches the lock state, from before the first set on. */
+	pnp_usb_keyboard_leds_listener(start_locks_report, NULL);
 
 	/* Every message of the stack and every change of the keyboard wakes the runner. */
 	pnp_usb_device_set_listener(usb_message);

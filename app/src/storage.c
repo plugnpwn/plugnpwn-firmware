@@ -13,6 +13,9 @@
  * the card send no command and change nothing. Outside a countdown the time
  * left stays as it was at its end, or as the payload last wrote it.
  *
+ * Each command of the host is also the payload's event, in a countdown or
+ * outside one: it joins the runner's pending set.
+ *
  * The payload reads the time left and whether the host is active: counting,
  * with time left. The LED shows the countdown, red while time is left and
  * green once it has run out, and blinks red and green from each read or write
@@ -128,6 +131,9 @@ void start_storage_command(bool read_write)
 
 	show_locked(now);
 	k_spin_unlock(&lock, key);
+
+	/* Every command is the payload's event, in a countdown or outside one. */
+	start_event_add(PNP_VM_EVENT_STORAGE_ACTIVE);
 }
 
 void start_storage_configured(bool configured)

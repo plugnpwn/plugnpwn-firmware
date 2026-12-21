@@ -396,6 +396,24 @@ tests:
   app.start.storage_armed:
     extra_configs:
       - CONFIG_TEST_START_STORAGE_ARMED=y
+  app.start.storage_data_read:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_DATA_READ=y
+  app.start.storage_data_blink:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_DATA_BLINK=y
+  app.start.storage_data_write:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_DATA_WRITE=y
+  app.start.storage_data_wait:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_DATA_WAIT=y
+  app.start.storage_data_raise:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_DATA_RAISE=y
+  app.start.storage_data_zero:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_DATA_ZERO=y
   app.start.button_card_read:
     extra_configs:
       - CONFIG_TEST_START_BUTTON_CARD_READ=y

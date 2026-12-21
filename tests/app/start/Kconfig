@@ -384,6 +384,24 @@ config TEST_START_STORAGE_LEAVE_READING
 config TEST_START_STORAGE_ARMED
 	bool "The storage categories of an armed device"
 
+config TEST_START_STORAGE_DATA_READ
+	bool "The storage countdown through a read taken a piece at a time"
+
+config TEST_START_STORAGE_DATA_BLINK
+	bool "The transfer blink through a read taken piece after piece"
+
+config TEST_START_STORAGE_DATA_WRITE
+	bool "The storage countdown through a write sent a piece at a time"
+
+config TEST_START_STORAGE_DATA_WAIT
+	bool "A wait for the end of the host's activity through a long read"
+
+config TEST_START_STORAGE_DATA_RAISE
+	bool "A piece of a read once the countdown has run out"
+
+config TEST_START_STORAGE_DATA_ZERO
+	bool "The pieces of a read under a storage time-out of 0"
+
 config TEST_START_BUTTON_CARD_READ
 	bool "A press during the card read of the start"
 

@@ -1323,6 +1323,19 @@ static const uint8_t image_storage_zero[] = {
 #define ZERO_WRITTEN_MS 2000
 
 /*
+ * ATTACKMODE HID STORAGE
+ * $_STORAGE_ACTIVITY_TIMEOUT = FALSE
+ * STRING b
+ *
+ * The statement as in image_hid_storage_b, the write as in image_storage_zero.
+ */
+static const uint8_t image_storage_data_zero[] = {
+	0xf3, 0xf3, 0xf3, 0xf3,
+	0xe8, 0x01, 0x98, 0x42, 0x67, 0x42, 0x00, 0x00,
+	0x05, 0x00,
+};
+
+/*
  * VAR $D = 1000
  * ATTACKMODE STORAGE
  * $_STORAGE_ACTIVITY_TIMEOUT = 3000
@@ -2559,7 +2572,8 @@ static uint32_t writes_released(void)
 /*
  * The host's storage countdown under the set with the drive that the host
  * configured last, as the host's records tell it: from the first look after
- * the configuration, and again from each command of the host to the drive.
+ * the configuration, and again from each command of the host to the drive
+ * and from each piece of its data, which comes before the command's status.
  * With nothing latched and nothing above the storage categories open from
  * @p from_ms on, the LED shows red, once the transfer blink of the last read
  * has passed, until the time-out has passed since the configuration and since
@@ -7608,8 +7622,9 @@ static int64_t looks_wait(int64_t from_ms)
 }
 
 /*
- * The transfer blink of a read that went from @p sent_ms to @p done_ms, over a
- * layer that is not red: red at once, and green half a blink period later.
+ * The transfer blink of data that moved from @p sent_ms to @p done_ms, a read
+ * or a piece of a write, over a layer that is not red: red at once, and green
+ * half a blink period later.
  */
 static void check_transfer_blink(int64_t sent_ms, int64_t done_ms)
 {
@@ -7622,7 +7637,7 @@ static void check_transfer_blink(int64_t sent_ms, int64_t done_ms)
 		green = fake_led_first_on(PNP_STATUS_LED_GREEN, red);
 	}
 
-	TC_PRINT("read from %lld to %lld ms: red at %lld ms, green at %lld ms\n", sent_ms, done_ms,
+	TC_PRINT("data from %lld to %lld ms: red at %lld ms, green at %lld ms\n", sent_ms, done_ms,
 		 red, green);
 	zassert_between_inclusive(red, sent_ms, done_ms + LATE_MS, "red at %lld ms", red);
 	zassert_within(green - red, LED_5HZ_MS / 2, LED_REFRESH_MS, "green %lld ms after red",
@@ -8358,6 +8373,502 @@ ZTEST(start, test_storage_armed)
 	check_led_solid(PNP_STATUS_LED_GREEN, done + STORAGE_TIMEOUT_MS + LATE_MS);
 	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
 	check_drive_down(0U, 4U, 1U);
+}
+
+/*
+ * The pieces of a read or a write of the host: the mass storage class moves
+ * the data one buffer at a time, through one buffer, so it reads the first
+ * piece of a read at the command and each next one once the host has taken
+ * the one before, and hands on each piece of a write once the host has sent
+ * all of it. The host pauses between two pieces for less than the storage
+ * time-out, and two pauses outlast it.
+ */
+#define PIECE_SIZE     CONFIG_USBD_MSC_SCSI_BUFFER_SIZE
+#define PIECE_BLOCKS   (PIECE_SIZE / DISK_SECTOR_SIZE)
+#define PIECE_PAUSE_MS 700
+
+BUILD_ASSERT(!IS_ENABLED(CONFIG_USBD_MSC_DOUBLE_BUFFERING), "the cases count on one buffer");
+BUILD_ASSERT(((PIECE_PAUSE_MS + LATE_MS) < STORAGE_TIMEOUT_MS) &&
+		     ((2 * PIECE_PAUSE_MS) > (STORAGE_TIMEOUT_MS + LATE_MS)),
+	     "one pause within the time-out, two beyond it");
+
+/* The last two pieces of the disk, which the write of the host covers. */
+#define PIECE_WRITE_LBA (DISK_SECTOR_COUNT - (2U * PIECE_BLOCKS))
+
+/* Sends the command block of a read, or with @p read false of a write, of @p pieces from @p lba. */
+static void piece_command(bool read, uint32_t lba, size_t pieces)
+{
+	const uint16_t blocks = (uint16_t)(pieces * PIECE_BLOCKS);
+	uint8_t cb[BOT_CB_MAX];
+	size_t len;
+
+	len = read ? bot_cb_read(cb, lba, blocks) : bot_cb_write(cb, lba, blocks);
+	zassert_ok(bot_send_cbw(&lun, cb, len, read ? BOT_DIR_IN : BOT_DIR_OUT,
+				(uint32_t)(pieces * PIECE_SIZE)),
+		   "the command block was not sent");
+}
+
+/* Takes the next piece of a read, in transfers of the host's largest; with @p zeros, all zeros. */
+static void piece_in(bool zeros)
+{
+	uint8_t data[HOST_XFER_MAX];
+	size_t moved;
+
+	for (size_t done = 0U; done < PIECE_SIZE; done += sizeof(data)) {
+		zassert_ok(bot_data_in(&lun, data, sizeof(data), &moved),
+			   "the piece was not taken");
+		zassert_equal(moved, sizeof(data), "%zu bytes of the piece came", moved);
+		for (size_t i = 0U; zeros && (i < sizeof(data)); i++) {
+			zassert_equal(data[i], 0U, "byte %zu of the piece is 0x%02x", done + i,
+				      data[i]);
+		}
+	}
+}
+
+/* Sends the next piece of a write, of zeros, in transfers of the host's largest. */
+static void piece_out(void)
+{
+	const uint8_t data[HOST_XFER_MAX] = {0};
+	size_t moved;
+
+	for (size_t done = 0U; done < PIECE_SIZE; done += sizeof(data)) {
+		zassert_ok(bot_data_out(&lun, data, sizeof(data), &moved),
+			   "the piece was not sent");
+	}
+}
+
+/* The status that ends a read or a write of pieces: it passed, and moved every byte. */
+static void piece_status(void)
+{
+	struct bot_result res;
+
+	zassert_ok(bot_receive_csw(&lun, &res), "no valid status");
+	zassert_equal(res.status, BOT_STATUS_PASSED, "status %u", res.status);
+	zassert_equal(res.residue, 0U, "residue %u", (unsigned int)res.residue);
+}
+
+/*
+ * The LED from the command of a read until its countdown has run out, with
+ * the activity's categories shown and no time left at the command. The class
+ * read piece i of @p reads between the uptimes read_from[i] and read_to[i],
+ * more than the blink's tail after the piece before. Each piece opens the
+ * transfer blink for its tail, whose first half is red like the activity
+ * under it: green shows once for each piece, as the blink's second half, half
+ * a period after the piece and for half a period. Red holds between the
+ * blinks and after the last one, and green comes back at the countdown's end,
+ * one time-out after the last piece, and stays.
+ */
+static void check_pieces_led(const int64_t *read_from, const int64_t *read_to, size_t reads)
+{
+	const int64_t end_from = read_from[reads - 1U] + STORAGE_TIMEOUT_MS;
+	const int64_t end_to = read_to[reads - 1U] + STORAGE_TIMEOUT_MS + LATE_MS;
+	int64_t green;
+	int64_t red;
+
+	k_sleep(K_TIMEOUT_ABS_MS(end_to + LATE_MS));
+
+	/* The command ends the green of the countdown before it: red, as the blink begins. */
+	red = fake_led_first_on(PNP_STATUS_LED_RED, read_from[0]);
+	zassert_between_inclusive(red, read_from[0], read_to[0] + LED_REFRESH_MS,
+				  "red at %lld ms, the command from %lld ms", red, read_from[0]);
+	for (size_t i = 0U; i < reads; i++) {
+		green = fake_led_first_on(PNP_STATUS_LED_GREEN, red);
+		zassert_between_inclusive(green, read_from[i] + (LED_5HZ_MS / 2),
+					  read_to[i] + (LED_5HZ_MS / 2) + LED_REFRESH_MS,
+					  "green at %lld ms, the piece from %lld to %lld ms", green,
+					  read_from[i], read_to[i]);
+		check_led_steady(PNP_STATUS_LED_RED, red, green);
+		red = fake_led_first_on(PNP_STATUS_LED_RED, green);
+		TC_PRINT("piece read from %lld to %lld ms: green from %lld to %lld ms\n",
+			 read_from[i], read_to[i], green, red);
+		zassert_within(red - green, LED_5HZ_MS / 2, LED_REFRESH_MS, "green for %lld ms",
+			       red - green);
+		check_led_steady(PNP_STATUS_LED_GREEN, green, red);
+	}
+
+	green = fake_led_first_on(PNP_STATUS_LED_GREEN, red);
+	TC_PRINT("the countdown's green at %lld ms\n", green);
+	zassert_between_inclusive(green, end_from, end_to, "the countdown's green at %lld ms",
+				  green);
+	check_led_steady(PNP_STATUS_LED_RED, red, green);
+	check_led_steady(PNP_STATUS_LED_GREEN, green, k_uptime_get());
+	zassert_equal(fake_led_violations(), 0U, "both halves were lit");
+	zassert_equal(fake_led_overflows(), 0U, "the record of the LED is full");
+}
+
+/*
+ * The drive alone, with the activity's categories shown, and a read of three
+ * pieces that the host takes after a pause each, once the countdown of the
+ * configuration has run out. The countdown and the transfer blink start again
+ * at the command and at each piece that the class reads: the host stays
+ * active through pauses that together outlast the time-out, and the LED shows
+ * the activity's red, with the blink's green half after each piece. The class
+ * has read the last piece when the host takes it, which starts nothing, and
+ * the countdown runs out, with green, one time-out after the take of the
+ * piece before.
+ */
+ZTEST(start, test_storage_data_read)
+{
+	int64_t read_from[3];
+	int64_t read_to[3];
+	int64_t from;
+	int64_t idle;
+	int64_t to;
+	int64_t end;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_DATA_READ);
+
+	disk_prepare_volume(true, image_storage, sizeof(image_storage));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	check_first_lend();
+	host_drive_lun(&lun);
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	idle = check_storage_red(end + LATE_MS);
+	k_sleep(K_TIMEOUT_ABS_MS(idle + QUIET_MS));
+	check_led_steady(PNP_STATUS_LED_GREEN, idle, k_uptime_get());
+
+	piece_command(true, 0U, 3U);
+	from = host_drive_sent_ms();
+	to = k_uptime_get() + LATE_MS;
+	read_from[0] = from;
+	read_to[0] = to;
+	for (size_t piece = 1U; piece < 3U; piece++) {
+		k_sleep(K_TIMEOUT_ABS_MS(from + PIECE_PAUSE_MS));
+		zassert_true(storage_active(), "no storage activity before piece %zu", piece + 1U);
+		(void)check_left(STORAGE_TIMEOUT_MS, from, to);
+		from = k_uptime_get();
+		piece_in(false);
+		/* The class reads the next piece once its thread runs. */
+		to = k_uptime_get() + LATE_MS;
+		k_sleep(K_TIMEOUT_ABS_MS(to));
+		(void)check_left(STORAGE_TIMEOUT_MS, from, to);
+		read_from[piece] = from;
+		read_to[piece] = to;
+	}
+
+	k_sleep(K_TIMEOUT_ABS_MS(from + PIECE_PAUSE_MS));
+	zassert_true(storage_active(), "no storage activity before the last piece");
+	end = k_uptime_get();
+	piece_in(false);
+	piece_status();
+	(void)check_left(STORAGE_TIMEOUT_MS, from, to);
+	TC_PRINT("the piece before the last taken from %lld ms, the last from %lld ms\n", from,
+		 end);
+
+	k_sleep(K_TIMEOUT_ABS_MS(to + STORAGE_TIMEOUT_MS));
+	zassert_false(storage_active(), "storage activity after the countdown ran out");
+	zassert_equal(storage_left(), 0U, "time left after the countdown ran out");
+	check_pieces_led(read_from, read_to, ARRAY_SIZE(read_from));
+	check_drive_down(0U, 0U, 1U);
+}
+
+/*
+ * The read of test_storage_data_blink: enough pieces that the class reads the
+ * last one later than the blink's tail and the lateness that the cases allow
+ * after the command, which the case asserts.
+ */
+#define BLINK_PIECES 8U
+
+/*
+ * The drive alone, with the activity's categories hidden by their flag, under
+ * the idle green, and a read of eight pieces that the host takes back to
+ * back. The class reads each piece once the host has taken the one before, so
+ * the blink that the command opens runs on at its period, as under commands
+ * that follow each other, until 200 ms after the class read the last piece:
+ * after the end of the blink of the command alone.
+ */
+ZTEST(start, test_storage_data_blink)
+{
+	struct fake_led_event events[32];
+	int64_t from[BLINK_PIECES];
+	int64_t to[BLINK_PIECES];
+	int64_t last_on = -1;
+	int64_t command_to;
+	int64_t read_from;
+	int64_t read_to;
+	int64_t sent;
+	int64_t end;
+	size_t on = 0U;
+	size_t n;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_DATA_BLINK);
+
+	disk_prepare_volume(true, image_storage_activity_off, sizeof(image_storage_activity_off));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	check_first_lend();
+	host_drive_lun(&lun);
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	k_sleep(K_TIMEOUT_ABS_MS(end + QUIET_MS));
+	check_led_steady(PNP_STATUS_LED_GREEN, end + LATE_MS, k_uptime_get());
+
+	piece_command(true, 0U, BLINK_PIECES);
+	sent = host_drive_sent_ms();
+	command_to = k_uptime_get() + LATE_MS;
+	for (size_t piece = 0U; piece < BLINK_PIECES; piece++) {
+		from[piece] = k_uptime_get();
+		piece_in(false);
+		to[piece] = k_uptime_get();
+		TC_PRINT("piece %zu taken from %lld to %lld ms\n", piece + 1U, from[piece],
+			 to[piece]);
+	}
+
+	piece_status();
+
+	/* The class read the last piece once the host had taken the one before it. */
+	read_from = from[BLINK_PIECES - 2U];
+	read_to = to[BLINK_PIECES - 2U] + LATE_MS;
+	zassert_true(read_from >= (sent + STORAGE_TAIL_MS + LATE_MS),
+		     "the last piece read from %lld ms, the command at %lld ms", read_from, sent);
+	check_led_solid(PNP_STATUS_LED_GREEN, read_to + STORAGE_TAIL_MS + LATE_MS);
+	n = fake_led_events(sent, events, ARRAY_SIZE(events));
+	for (size_t i = 0U; i < n; i++) {
+		if ((events[i].colour != PNP_STATUS_LED_RED) || !events[i].on) {
+			continue;
+		}
+
+		if (last_on >= 0) {
+			zassert_within(events[i].ms - last_on, LED_5HZ_MS, LED_REFRESH_MS,
+				       "red on after %lld ms", events[i].ms - last_on);
+		} else {
+			zassert_between_inclusive(events[i].ms, sent, command_to + LED_REFRESH_MS,
+						  "the blink began at %lld ms", events[i].ms);
+		}
+
+		last_on = events[i].ms;
+		on++;
+	}
+
+	TC_PRINT("command at %lld ms, the last piece read from %lld to %lld ms: red on %zu times, "
+		 "last at %lld ms, last change at %lld ms\n",
+		 sent, read_from, read_to, on, last_on, (n > 0U) ? events[n - 1U].ms : -1);
+	zassert_true(on >= ((read_from - sent) / LED_5HZ_MS), "red turned on %zu times", on);
+	/* The last half of the blink began at least half a period after the last piece. */
+	zassert_true((n > 0U) && (events[n - 1U].ms >= (read_from + (STORAGE_TAIL_MS / 2))),
+		     "the blink ended before %lld ms", read_from + (STORAGE_TAIL_MS / 2));
+	check_drive_down(0U, 0U, 1U);
+}
+
+/*
+ * The drive alone, as in test_storage_data_read, and a write of two pieces of
+ * zeros over blocks that hold zeros, which the host sends after a pause each.
+ * The countdown and the transfer blink start again at the command and at each
+ * piece that the class hands on: the last piece as well, whose write ends the
+ * command.
+ */
+ZTEST(start, test_storage_data_write)
+{
+	int64_t from;
+	int64_t to;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_DATA_WRITE);
+
+	disk_prepare_volume(true, image_storage_activity_off, sizeof(image_storage_activity_off));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	check_first_lend();
+	host_drive_lun(&lun);
+	check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+
+	/* The blocks hold zeros, so the write leaves the volume as it was. */
+	piece_command(true, PIECE_WRITE_LBA, 2U);
+	piece_in(true);
+	piece_in(true);
+	piece_status();
+
+	piece_command(false, PIECE_WRITE_LBA, 2U);
+	from = host_drive_sent_ms();
+	to = k_uptime_get() + LATE_MS;
+	for (size_t piece = 0U; piece < 2U; piece++) {
+		k_sleep(K_TIMEOUT_ABS_MS(from + PIECE_PAUSE_MS));
+		zassert_true(storage_active(), "no storage activity before piece %zu", piece + 1U);
+		(void)check_left(STORAGE_TIMEOUT_MS, from, to);
+		from = k_uptime_get();
+		piece_out();
+		/* The class hands on the piece once its thread runs. */
+		to = k_uptime_get() + LATE_MS;
+		k_sleep(K_TIMEOUT_ABS_MS(to));
+		(void)check_left(STORAGE_TIMEOUT_MS, from, to);
+		check_transfer_blink(from, to - LATE_MS);
+	}
+
+	piece_status();
+	zassert_equal(disk_writes(), 2U, "%u writes of the disk", disk_writes());
+	k_sleep(K_TIMEOUT_ABS_MS(from + PIECE_PAUSE_MS));
+	zassert_true(storage_active(), "no storage activity after the last piece");
+	(void)check_left(STORAGE_TIMEOUT_MS, from, to);
+
+	k_sleep(K_TIMEOUT_ABS_MS(to + STORAGE_TIMEOUT_MS));
+	zassert_false(storage_active(), "storage activity after the countdown ran out");
+	zassert_equal(storage_left(), 0U, "time left after the countdown ran out");
+	check_drive_down(0U, 0U, 1U);
+}
+
+/*
+ * A read of three pieces that the host starts while the key before the wait
+ * for the end of its activity waits for the host, and takes after a pause
+ * each. The wait lasts through the read, and ends one time-out after the take
+ * of the piece before the last, when the class read the last piece.
+ */
+ZTEST(start, test_storage_data_wait)
+{
+	const struct host_report *reports;
+	int64_t released;
+	int64_t submitted;
+	int64_t from;
+	int64_t to;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_DATA_WAIT);
+
+	disk_prepare_volume(true, image_wait_idle, sizeof(image_wait_idle));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_first_lend();
+	host_drive_lun(&lun);
+	zassert_true(WAIT_FOR(host_submit_count() >= 1U, 3 * USEC_PER_SEC, k_msleep(1)),
+		     "a was not submitted");
+	piece_command(true, 0U, 3U);
+	from = host_drive_sent_ms();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	released = reports[ARRAY_SIZE(reports_a) - 1U].ms;
+
+	k_sleep(K_TIMEOUT_ABS_MS(from + PIECE_PAUSE_MS));
+	from = k_uptime_get();
+	piece_in(false);
+	k_sleep(K_TIMEOUT_ABS_MS(from + PIECE_PAUSE_MS));
+	from = k_uptime_get();
+	piece_in(false);
+	to = k_uptime_get();
+	k_sleep(K_TIMEOUT_ABS_MS(from + PIECE_PAUSE_MS));
+	piece_in(false);
+	piece_status();
+
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	submitted = host_first_submit_ms(released + 1);
+	TC_PRINT("a up at %lld ms, the piece before the last taken from %lld to %lld ms, b "
+		 "submitted at %lld ms\n",
+		 released, from, to, submitted);
+	zassert_between_inclusive(submitted, from + STORAGE_TIMEOUT_MS - HOST_LAG_MS,
+				  to + STORAGE_TIMEOUT_MS + LATE_MS,
+				  "b submitted %lld ms after the take", submitted - from);
+	check_complete(0U, 0U);
+}
+
+/*
+ * The set of both after the payload's end, where only the host wakes the
+ * runner, and a read of two pieces that the host takes once the countdown of
+ * its command has run out. The take of the first makes the class read the
+ * second, which raises the activity again with no command: the runner looks
+ * at once, and again when that countdown runs out. The take of the last piece
+ * reads nothing, and wakes no one.
+ */
+ZTEST(start, test_storage_data_raise)
+{
+	int64_t sent;
+	int64_t from;
+	int64_t to;
+	int64_t end;
+	int64_t gap;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_DATA_RAISE);
+
+	disk_prepare_volume(true, image_hid_storage_b, sizeof(image_hid_storage_b));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_first_lend();
+	host_drive_lun(&lun);
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	k_sleep(K_TIMEOUT_ABS_MS(end + STORAGE_TIMEOUT_MS + LATE_MS));
+	zassert_false(storage_active(), "storage activity before the read");
+
+	piece_command(true, 0U, 2U);
+	sent = host_drive_sent_ms();
+	k_sleep(K_TIMEOUT_ABS_MS(sent + STORAGE_TIMEOUT_MS + QUIET_MS));
+	zassert_false(storage_active(), "storage activity after the countdown ran out");
+	from = k_uptime_get();
+	zassert_equal(host_looks(sent + STORAGE_TIMEOUT_MS + LATE_MS, from, &gap), 0U,
+		      "a look once the countdown had run out");
+	piece_in(false);
+	/* The class reads the next piece once its thread runs, and the runner looks then. */
+	to = k_uptime_get() + LATE_MS;
+	k_sleep(K_TIMEOUT_ABS_MS(to));
+	zassert_true(storage_active(), "no storage activity after the first piece");
+	(void)check_left(STORAGE_TIMEOUT_MS, from, to);
+	zassert_true(host_looks(from, to, &gap) > 0U, "no look at the piece that raised it");
+
+	k_sleep(K_TIMEOUT_ABS_MS(to + STORAGE_TIMEOUT_MS));
+	zassert_false(storage_active(), "storage activity after the second countdown");
+	zassert_true(host_looks(from + STORAGE_TIMEOUT_MS, to + STORAGE_TIMEOUT_MS, &gap) > 0U,
+		     "no look when the second countdown ran out");
+	TC_PRINT("command at %lld ms, the first piece taken from %lld ms\n", sent, from);
+
+	from = k_uptime_get();
+	piece_in(false);
+	piece_status();
+	k_sleep(K_TIMEOUT_ABS_MS(k_uptime_get() + QUIET_MS));
+	zassert_equal(host_looks(from, k_uptime_get(), &gap), 0U, "a look at the last piece");
+	zassert_false(storage_active(), "storage activity after the last piece");
+	check_complete(0U, 0U);
+}
+
+/*
+ * As test_storage_data_raise, with a storage time-out of 0: the command still
+ * wakes the runner for its event, but the pieces start no activity, and wake
+ * no one.
+ */
+ZTEST(start, test_storage_data_zero)
+{
+	int64_t sent;
+	int64_t from;
+	int64_t end;
+	int64_t gap;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_DATA_ZERO);
+
+	disk_prepare_volume(true, image_storage_data_zero, sizeof(image_storage_data_zero));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_first_lend();
+	host_drive_lun(&lun);
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	k_sleep(K_TIMEOUT_ABS_MS(end + QUIET_MS));
+
+	piece_command(true, 0U, 2U);
+	sent = host_drive_sent_ms();
+	k_sleep(K_TIMEOUT_ABS_MS(sent + STORAGE_TIMEOUT_MS + QUIET_MS));
+	zassert_true(host_looks(sent, sent + LATE_MS, &gap) > 0U, "no look at the command");
+	zassert_false(storage_active(), "storage activity under a time-out of 0");
+	from = k_uptime_get();
+	piece_in(false);
+	piece_in(false);
+	piece_status();
+	k_sleep(K_TIMEOUT_ABS_MS(k_uptime_get() + QUIET_MS));
+	zassert_equal(host_looks(from, k_uptime_get(), &gap), 0U, "a look at a piece");
+	zassert_false(storage_active(), "storage activity under a time-out of 0");
+	zassert_equal(storage_left(), 0U, "time left under a time-out of 0");
+	check_complete(0U, 0U);
 }
 
 /*

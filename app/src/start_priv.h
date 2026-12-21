@@ -156,6 +156,7 @@ void start_release_keys(void);
 /* storage.c */
 
 void start_storage_command(bool read_write);
+void start_storage_data(void);
 void start_storage_configured(bool configured);
 void start_storage_timeout(uint16_t ms);
 uint16_t start_storage_left(void);
@@ -216,6 +217,8 @@ bool start_requested(void);
 void start_running(void);
 void start_latch(enum pnp_start_error err);
 void start_post_card(void);
+/* After a piece of data that raised the host's activity: the runner's bit alone, with no event. */
+void start_post_events(void);
 void start_post_button(void);
 void start_wait(int64_t deadline_ms);
 void start_look(void);

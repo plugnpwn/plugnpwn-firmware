@@ -11,7 +11,10 @@
  * run step by step on the caller's thread, after its first persona is
  * presented: the default keyboard, or the set that the payload's leading
  * attack mode statement asks for. From the start on, every command that the
- * host sends to the drive reaches the storage state.
+ * host sends to the drive reaches the storage state, and so does every piece
+ * of data that a read or a write moves; a piece that raises the host's
+ * activity again posts the runner, with no event, so that its next look
+ * reads the activity.
  *
  * The flow reports its state and latches the first error. Any other start
  * cause, a power-on after a restart during a card write, an error of the
@@ -299,6 +302,16 @@ static void keyboard_wake(void *user_data)
 void start_post_card(void)
 {
 	(void)k_event_post(&events, EVENT_CARD);
+}
+
+/*
+ * Runs in the mass storage class's thread, after a piece of data that raised
+ * the host's activity on the drive: the bit alone, with no event, so that the
+ * next look reads the activity.
+ */
+void start_post_events(void)
+{
+	(void)k_event_post(&events, EVENT_EVENTS);
 }
 
 /* Runs where the button's driver reports, for each press. */
@@ -693,6 +706,8 @@ static void flow(pnp_start_led_output_t led_output)
 	pnp_usb_keyboard_wake_listener(keyboard_wake, NULL);
 	/* Every command of the host to the drive reaches the storage state. */
 	pnp_usb_device_storage_listener(start_storage_command);
+	/* And so does every piece of data of a read or a write. */
+	pnp_usb_device_storage_data_listener(start_storage_data);
 
 	/* On the bus before anything else; on an error the stack connects later. */
 	err = pnp_usb_early_connect(udc);

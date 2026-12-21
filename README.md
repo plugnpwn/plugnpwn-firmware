@@ -69,12 +69,12 @@ pending lends the card only after the write.
 
 While a host has a set with the drive configured, the application counts down the host's
 activity on the drive: from the storage time-out, 1000 ms unless the payload sets another,
-at the configuration and again at each command of the host. The status LED shows red while
-time is left and green once it has run out, and blinks red and green from each read or
-write until 200 ms after it, below the indications of a higher rank and unless the payload
-hides these with its storage flags; an armed device shows them as well. A payload reads the
-time left and whether the countdown runs with time left, and can write the time-out, which
-also sets the time left.
+at the configuration, at each command of the host and at each piece of data that a read or
+write moves. The status LED shows red while time is left and green once it has run out, and
+blinks red and green for 200 ms from each read or write and from each of its pieces of data,
+below the indications of a higher rank and unless the payload hides these with its storage
+flags; an armed device shows them as well. A payload reads the time left and whether the
+countdown runs with time left, and can write the time-out, which also sets the time left.
 
 A press of the device's button counts unless it comes within the cooldown, 1000 ms unless
 the payload sets another, of the last press that counted. A press that counts sets the

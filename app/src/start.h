@@ -42,9 +42,10 @@
  * or ended early, or when no card could be lent to the host. While a host has
  * a set with the drive configured, the LED also shows the host's activity on
  * the drive: red until the storage time-out has passed since the latest of
- * the configuration, the host's last command and the payload's last write of
- * the time-out, then green, and a red and green blink for 200 ms from each
- * read or write of the host.
+ * the configuration, the host's last command, the last piece of data that a
+ * read or write of the host moved and the payload's last write of the
+ * time-out, then green, and a red and green blink for 200 ms from each read
+ * or write of the host and from each piece of data that it moves.
  */
 
 #ifndef PLUGNPWN_APP_START_H_

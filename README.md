@@ -29,20 +29,22 @@ runs as a default keyboard. Before the drive leaves the bus, the application wai
 limited time, for a pause in the host's reads and writes. Every other start, such as one
 after a reset by the watchdog, after a fatal error or after a restart during a write to the
 card, which the chip can report as a power-on, an error of the start, a payload that fails
-at its first choice, and a host that never configures what the device presents arm the
-device: no payload runs until the power goes, and the device presents the drive alone with
-the default ids and strings, with the card lent to the host whenever it can be. The
+at its first choice, a host that never configures what the device presents, and the
+button's default action, described below, arm the device: no payload runs until the power
+goes, and the device presents the drive alone with the default ids and strings, with the
+card lent to the host whenever it can be. The
 application recognises a restart during a write to the card by a record that it keeps in
 RAM, and so only where the RAM keeps its content through that restart: elsewhere such a
-start is a power-on like any other, and the payload runs. The status LED shows each stage.
+start is a power-on like any other, and the application runs the payload that it finds on
+the card. The status LED shows each stage.
 A payload reads how many requests for the configuration descriptor the host has made since
 the device started, and can set that count, which then goes on from the value set, up to
 65535.
 It uses the libraries below. It has run only in emulation, in QEMU on
 Zephyr's virtual USB controllers against a disk in RAM. It builds for the device's board but
-has not run there. Later steps add the use of the button and the payload features that the
-application does not cover yet, and at each step this section will say what works and
-whether it ran on the device or only in emulation.
+has not run there. Later steps add the payload features that the application does not cover
+yet, and at each step this section will say what works and whether it ran on the device or
+only in emulation.
 
 The payload can hide its file on the card and restore it: the application then removes
 `inject.bin`, or writes the payload back with its variables as they stand at that statement,
@@ -52,9 +54,18 @@ only while the host does not have the card: at once when it can, and otherwise a
 can, before the host gets the card again. When the host has the card, the application takes
 the drive off the bus for the write and presents it again. A statement made while the host
 has the card, but the bus is suspended or the device is not configured, waits until the
-drive leaves the bus: if the payload ends before that, the statement is lost when the power
-goes. A write that fails is not made again. An armed device with a write pending lends the
-card only after the write.
+drive leaves the bus: at a later attack mode statement of the payload or of its button
+handler, also after the payload's end, or when the device arms. The leave writes it while a
+host has the device configured and the bus is not suspended; otherwise the first look that
+finds the set presented next configured, with the bus awake, writes it, before the host gets
+the card again. Arming keeps the drive alone with the default ids and strings on the bus
+where it is presented: under it the drive leaves the bus for a waiting statement and comes
+back while a host has the device configured and the bus is not suspended, and otherwise the
+statement is dropped and the host keeps the drive. A statement that waits while no set is on
+the bus is written once a later attack mode statement, the button's handler or arming
+presents a set and a host configures it with the bus awake. A statement still waiting when
+the power goes is lost. A write that fails is not made again. An armed device with a write
+pending lends the card only after the write.
 
 While a host has a set with the drive configured, the application counts down the host's
 activity on the drive: from the storage time-out, 1000 ms unless the payload sets another,
@@ -64,6 +75,17 @@ write until 200 ms after it, below the indications of a higher rank and unless t
 hides these with its storage flags; an armed device shows them as well. A payload reads the
 time left and whether the countdown runs with time left, and can write the time-out, which
 also sets the time left.
+
+A press of the device's button counts unless it comes within the cooldown, 1000 ms unless
+the payload sets another, of the last press that counted. A press that counts sets the
+payload's press variable, which keeps its value until the payload writes it. While the
+payload has the button enabled, the press then runs the payload's button handler, also after
+the payload's end, or arms the device, the button's default action: it arms while the
+variable that a handler's definition sets, and that the payload can write, is 0, and once
+the payload has ended with a fault. A press for the handler has no further effect while the
+handler runs or waits to run already, or where the payload set that variable without a
+definition. A payload can disable the button and enable it again. An armed device takes no
+press.
 
 So far the repository has the board definition of the device, `plugnpwn/rp2350a/m33_0`
 (see [its page](boards/plugnpwn/plugnpwn/README.md)). The application builds for it; it has

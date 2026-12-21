@@ -16,7 +16,18 @@
  * during a card write, and a payload that cannot run or finds no host arm the
  * device. The flow recognises a restart during a card write by a record in
  * RAM, and so only where the RAM keeps its content through that restart:
- * elsewhere such a start is a power-on like any other, and the payload runs.
+ * elsewhere such a start is a power-on like any other, and the flow runs the
+ * payload that it finds on the card.
+ * A press of the button counts unless it comes within the payload's cooldown
+ * of the last press that counted, and one that counts sets the payload's
+ * press variable. While the payload has the button enabled, the press then
+ * asks for the payload's handler, also after the payload's end, or, while
+ * the variable that a handler's definition sets is 0 or after a fault, takes
+ * the button's default action: it arms the device as well.
+ * The flow answers the payload's reads of the variables that describe the
+ * current persona, of the host's request count, of the storage time-out, with
+ * the time left, of the storage activity and of the press variable, and reads
+ * the host's lock keys as off.
  * The flow reports its state and the error that it latched. The status LED
  * shows each stage, and a terminal indication when the payload could not run
  * or ended early, or when no card could be lent to the host. While a host has
@@ -38,25 +49,33 @@
 enum pnp_start_state {
 	/** From the start until the payload's first identity is decided. */
 	PNP_START_BOOT,
-	/** The payload runs: its first identity is decided. */
+	/**
+	 * The payload runs: its first identity is decided, and the runner steps
+	 * the machine. After the payload's end, the state comes back while the
+	 * runner steps the machine again for the payload's button handler.
+	 */
 	PNP_START_RUNNING,
 	/**
 	 * The payload has ended after its first identity: at its end, or by a
-	 * fault, such as a statement that this firmware cannot carry out.
+	 * fault, such as a statement that this firmware cannot carry out. The
+	 * runner does not step the machine. A press that runs the payload's
+	 * button handler turns the state back to #PNP_START_RUNNING until the
+	 * payload has ended again.
 	 */
 	PNP_START_COMPLETE,
 	/**
 	 * The device is armed: the start was not a power-on, the power-on
 	 * followed a restart during a card write, the start found an error, the
-	 * payload ended before its first identity, or no host configured the
-	 * set presented three times in a row. The payload does not run again.
+	 * payload ended before its first identity, no host configured the set
+	 * presented three times in a row, or a press of the button took its
+	 * default action. The payload does not run again.
 	 * The flow recognises a restart during a card write by a record in RAM,
 	 * and so only where the RAM keeps its content through that restart:
-	 * elsewhere a power-on after it is one like any other, and the payload
-	 * runs. An armed device presents the drive alone with the
-	 * default identity, with the card lent to the host whenever it can be
-	 * lent, until the power goes; when that presentation fails, it presents
-	 * nothing. A lend that fails in this state latches
+	 * elsewhere a power-on after it is one like any other, and the flow runs
+	 * the payload that it finds on the card. An armed device presents the
+	 * drive alone with the default identity, with the card lent to the host
+	 * whenever it can be lent, until the power goes; when that presentation
+	 * fails, it presents nothing. A lend that fails in this state latches
 	 * #PNP_START_ERROR_NO_CARD when it ends, so a reader that finds the state
 	 * with no error may find that error later.
 	 */
@@ -119,8 +138,10 @@ enum pnp_start_error pnp_start_error(void);
  * back from the host where the drive holds it, and keeps the request
  * otherwise. It never returns: once the payload has ended or the device has
  * armed, the thread goes on following the bus for the status LED, writes what
- * the payload left pending when it may, and in arming lends the card to the
- * host, for as long as the device is powered.
+ * the payload left pending when it may, after the payload's end takes the
+ * presses of the button, which run the payload's handler or arm the device,
+ * and in arming lends the card to the host, for as long as the device is
+ * powered.
  *
  * @param led_output Makes the output of the status LED, after the early
  *                   connect.

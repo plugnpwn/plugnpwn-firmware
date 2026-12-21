@@ -18,7 +18,9 @@
  * The image holds no supervisor library: the test gives the flow its start
  * cause, a power-on unless the case sets another. The flow's thread and the
  * card worker both lend the card, and the record of each card call names the
- * thread that made it.
+ * thread that made it. The device's button is a device of the test, which
+ * reports its key events itself: the flow's callback runs in the test's
+ * thread, which preempts the flow's.
  *
  * Where a test vector of the interpreter has the payload's source, the image
  * is that vector's; the others follow the interpreter's image format, with
@@ -52,6 +54,7 @@
 
 #include "bot.h"
 #include "disk.h"
+#include "fake_button.h"
 #include "fake_led.h"
 #include "host.h"
 #include "start.h"
@@ -216,6 +219,9 @@ BUILD_ASSERT(((SLOW_INIT_MS / DRIVE_LOOK_MS) + 2) <= LEND_RECORDS,
 /* $_STORAGE_ACTIVITY_TIMEOUT and $_STORAGE_ACTIVE. */
 #define ID_STORAGE_TIMEOUT 0x4298U
 #define ID_STORAGE_ACTIVE  0x42A4U
+
+/* $_BUTTON_PUSH_RECEIVED. */
+#define ID_BUTTON_PUSH 0x4284U
 
 /*
  * While a set with the drive is configured, the host's storage countdown runs
@@ -1472,6 +1478,334 @@ static const uint8_t image_storage_armed[] = {
 	0xe8, 0x01, 0x85, 0x42, 0x67, 0x42, 0x00, 0x00,
 	0xe8, 0x01, 0x87, 0x42, 0x67, 0x42, 0x00, 0x00,
 	0xf1, 0xf1, 0xf5, 0xf5, 0x00, 0x01, 0xf6, 0xf6, 0x00, 0x02, 0xf1, 0xf1,
+};
+
+/*
+ * VAR $D = 1500
+ * BUTTON_DEF
+ *     STRING b
+ * END_BUTTON
+ * STRING a
+ * DELAY $D
+ * $_BUTTON_TIMEOUT = 300
+ * STRING c
+ * DELAY $D
+ * $_BUTTON_TIMEOUT = FALSE
+ * STRING a
+ * DELAY $D
+ *
+ * The handler's definition as vector handler/out-of-a-delay writes it, the
+ * delay as in image_red_long_delay, and the reserved variable by its id,
+ * 0x4299.
+ */
+static const uint8_t image_button_cooldown[] = {
+	/* The pool: $D, then the constants. */
+	0xe8, 0xe8, 0x00, 0x00, 0xdc, 0x05, 0x2c, 0x01, 0xe8, 0xe8,
+	0xe8, 0x01, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00,
+	0xea, 0xee, 0x00, 0x01, 0x05, 0x00, 0xeb, 0xf4, 0x00, 0x01,
+	0x04, 0x00,
+	0xe7, 0xe9, 0x00, 0x01,
+	0xe8, 0x01, 0x99, 0x42, 0x00, 0x03, 0x00, 0x00,
+	0x06, 0x00,
+	0xe7, 0xe9, 0x00, 0x01,
+	0xe8, 0x01, 0x99, 0x42, 0x67, 0x42, 0x00, 0x00,
+	0x04, 0x00,
+	0xe7, 0xe9, 0x00, 0x01,
+};
+
+/*
+ * DISABLE_BUTTON
+ * STRING a
+ * DELAY 500
+ * $_BUTTON_PUSH_RECEIVED = FALSE
+ * STRING b
+ * VAR $D = 1500
+ * DELAY $D
+ * ATTACKMODE HID VID_1209 PID_0001
+ * STRING c
+ * DELAY 500
+ * RESTART_PAYLOAD
+ *
+ * DISABLE_BUTTON as vector v1/device-buttons-leds writes it, the reserved
+ * variable by its id, 0x4284, the delays as in image_delay and
+ * image_red_long_delay, the statement as in image_statement_red.
+ */
+static const uint8_t image_button_push[] = {
+	/* The pool: the two ids as written, $D, then the constant. */
+	0xe8, 0xe8, 0x12, 0x09, 0x00, 0x01, 0x00, 0x00, 0xdc, 0x05, 0xe8, 0xe8,
+	0xeb, 0xee,
+	0x04, 0x00,
+	0x00, 0xff, 0x00, 0xf5,
+	0xe8, 0x01, 0x84, 0x42, 0x67, 0x42, 0x00, 0x00,
+	0x05, 0x00,
+	0xe8, 0x01, 0x00, 0x03, 0x00, 0x04, 0x00, 0x00,
+	0xe7, 0xe9, 0x00, 0x03,
+	0xf1, 0xf1, 0xf5, 0xf5, 0x00, 0x01, 0xf6, 0xf6, 0x00, 0x02, 0xf1, 0xf1,
+	0x06, 0x00,
+	0x00, 0xff, 0x00, 0xf5,
+	0xea, 0xf1,
+};
+
+/*
+ * DISABLE_BUTTON
+ * STRING a
+ * DELAY 500
+ * $_BUTTON_PUSH_RECEIVED = FALSE
+ * STRING b
+ *
+ * As image_button_push.
+ */
+static const uint8_t image_button_disabled[] = {
+	0xeb, 0xee,
+	0x04, 0x00,
+	0x00, 0xff, 0x00, 0xf5,
+	0xe8, 0x01, 0x84, 0x42, 0x67, 0x42, 0x00, 0x00,
+	0x05, 0x00,
+};
+
+/*
+ * VAR $D = 1500
+ * VAR $E = 1000
+ * BUTTON_DEF
+ *     STRING b
+ *     DELAY $D
+ *     STRING c
+ * END_BUTTON
+ * STRING a
+ * DELAY $E
+ * STRING a
+ *
+ * As image_button_cooldown.
+ */
+static const uint8_t image_button_delay[] = {
+	/* The pool: $D, $E, then the constants. */
+	0xe8, 0xe8, 0x00, 0x00, 0x00, 0x00, 0xdc, 0x05, 0xe8, 0x03, 0xe8, 0xe8,
+	0xe8, 0x01, 0x00, 0x01, 0x00, 0x03, 0x00, 0x00,
+	0xe8, 0x01, 0x00, 0x02, 0x00, 0x04, 0x00, 0x00,
+	0xea, 0xee, 0x00, 0x01,
+	0x05, 0x00,
+	0xe7, 0xe9, 0x00, 0x01,
+	0x06, 0x00,
+	0xeb, 0xf4, 0x00, 0x01,
+	0x04, 0x00,
+	0xe7, 0xe9, 0x00, 0x02,
+	0x04, 0x00,
+};
+
+/*
+ * VAR $A = FALSE
+ * BUTTON_DEF
+ *     STRING b
+ * END_BUTTON
+ * STRING a
+ * WHILE TRUE
+ *     $A = FALSE
+ * END_WHILE
+ *
+ * The loop as vector v1/while-bare-var lays it out, with TRUE as its
+ * condition: it runs instructions without a wait for ever. The rest as in
+ * image_button_cooldown.
+ */
+static const uint8_t image_button_loop[] = {
+	/* The pool: $A. */
+	0xe8, 0xe8, 0x00, 0x00, 0xe8, 0xe8,
+	0xe8, 0x01, 0x00, 0x01, 0x67, 0x42, 0x00, 0x00,
+	0xea, 0xee, 0x00, 0x01, 0x05, 0x00, 0xeb, 0xf4, 0x00, 0x01,
+	0x04, 0x00,
+	0xef, 0xef, 0x68, 0x42, 0x00, 0x02,
+	0xe8, 0x01, 0x00, 0x01, 0x67, 0x42, 0x00, 0x00,
+	/* Back to the WHILE, word 13. */
+	0xf8, 0xf8, 0x0d, 0x00,
+	0x1f, 0xf4, 0x00, 0x02,
+};
+
+/*
+ * VAR $A = FALSE
+ * STRING a
+ * WHILE TRUE
+ *     $A = FALSE
+ * END_WHILE
+ *
+ * As image_button_loop.
+ */
+static const uint8_t image_button_steps[] = {
+	/* The pool: $A. */
+	0xe8, 0xe8, 0x00, 0x00, 0xe8, 0xe8,
+	0xe8, 0x01, 0x00, 0x01, 0x67, 0x42, 0x00, 0x00,
+	0x04, 0x00,
+	0xef, 0xef, 0x68, 0x42, 0x00, 0x01,
+	0xe8, 0x01, 0x00, 0x01, 0x67, 0x42, 0x00, 0x00,
+	/* Back to the WHILE, word 8. */
+	0xf8, 0xf8, 0x08, 0x00,
+	0x1f, 0xf4, 0x00, 0x01,
+};
+
+/*
+ * BUTTON_DEF
+ *     LED_R
+ *     STRING b
+ * END_BUTTON
+ * STRING a
+ * ATTACKMODE HID VID_1209 PID_0001
+ * STRING c
+ *
+ * LED_R as in image_red_strokes, the statement as in image_statement_red, the
+ * rest as in image_button_cooldown.
+ */
+static const uint8_t image_button_statement[] = {
+	/* The pool: the two ids as written. */
+	0xe8, 0xe8, 0x12, 0x09, 0x00, 0x01, 0xe8, 0xe8,
+	0xea, 0xee, 0x00, 0x01, 0xec, 0xed, 0x05, 0x00, 0xeb, 0xf4, 0x00, 0x01,
+	0x04, 0x00,
+	0xf1, 0xf1, 0xf5, 0xf5, 0x00, 0x01, 0xf6, 0xf6, 0x00, 0x02, 0xf1, 0xf1,
+	0x06, 0x00,
+};
+
+static const uint8_t reports_bc[][REPORT_SIZE] = {
+	{0x00, 0x00, 0x05}, {0x00},
+	{0x00, 0x00, 0x06}, {0x00},
+};
+
+/*
+ * BUTTON_DEF
+ *     STRING b
+ * END_BUTTON
+ * $_BUTTON_USER_DEFINED = FALSE
+ * STRING a
+ * DELAY 500
+ * STRING c
+ *
+ * The reserved variable by its id, 0x4281, the delay as in image_delay, the
+ * rest as in image_button_cooldown.
+ */
+static const uint8_t image_button_cleared[] = {
+	0xea, 0xee, 0x00, 0x01, 0x05, 0x00, 0xeb, 0xf4, 0x00, 0x01,
+	0xe8, 0x01, 0x81, 0x42, 0x67, 0x42, 0x00, 0x00,
+	0x04, 0x00,
+	0x00, 0xff, 0x00, 0xf5,
+	0x06, 0x00,
+};
+
+/*
+ * BUTTON_DEF
+ *     STRING b
+ * END_BUTTON
+ * STRING a
+ *
+ * Vector handler/after-the-end.
+ */
+static const uint8_t image_button_end[] = {
+	0xea, 0xee, 0x00, 0x01, 0x05, 0x00, 0xeb, 0xf4, 0x00, 0x01, 0x04, 0x00,
+};
+
+/*
+ * BUTTON_DEF
+ *     RESTART_PAYLOAD
+ * END_BUTTON
+ * STRING a
+ *
+ * Vector handler/restart-inside.
+ */
+static const uint8_t image_button_restart[] = {
+	0xea, 0xee, 0x00, 0x01, 0xea, 0xf1, 0xeb, 0xf4, 0x00, 0x01, 0x04, 0x00,
+};
+
+/*
+ * BUTTON_DEF
+ *     a call beyond the image
+ * END_BUTTON
+ * STRING a
+ *
+ * The call as vector handler/refused-after-a-fault writes it: a fault in the
+ * handler.
+ */
+static const uint8_t image_button_fault_inside[] = {
+	0xea, 0xee, 0x00, 0x01, 0xf7, 0xf7, 0xff, 0xff, 0xeb, 0xf4, 0x00, 0x01, 0x04, 0x00,
+};
+
+/*
+ * BUTTON_DEF
+ *     STRING b
+ * END_BUTTON
+ * STRING a
+ * a call beyond the image
+ *
+ * Vector handler/refused-after-a-fault, with a key before the fault.
+ */
+static const uint8_t image_button_fault[] = {
+	0xea, 0xee, 0x00, 0x01, 0x05, 0x00, 0xeb, 0xf4, 0x00, 0x01,
+	0x04, 0x00,
+	0xf7, 0xf7, 0xff, 0xff,
+};
+
+/*
+ * VAR $D = 3000
+ * STRING a
+ * ATTACKMODE OFF
+ * DELAY $D
+ * STRING b
+ *
+ * OFF as in image_mid_off, the delay as in image_red_long_delay.
+ */
+static const uint8_t image_button_off[] = {
+	/* The pool: $D, then the constant. */
+	0xe8, 0xe8, 0x00, 0x00, 0xb8, 0x0b, 0xe8, 0xe8,
+	0xe8, 0x01, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00,
+	0x04, 0x00,
+	0xf0, 0xf0, 0xf0, 0xf0,
+	0xe7, 0xe9, 0x00, 0x01,
+	0x05, 0x00,
+};
+
+/*
+ * ATTACKMODE STORAGE
+ * DELAY 500
+ * HIDE_PAYLOAD
+ *
+ * As image_storage_hide, with the delay of image_delay between.
+ */
+static const uint8_t image_button_lent_hide[] = {
+	0xf2, 0xf2, 0xf2, 0xf2, 0x00, 0xff, 0x00, 0xf5, 0xf8, 0xe9,
+};
+
+/*
+ * VAR $D = 3000
+ * BUTTON_DEF
+ *     STRING b
+ * END_BUTTON
+ * STRING a
+ * DELAY $D
+ * STRING c
+ *
+ * As image_button_cooldown.
+ */
+static const uint8_t image_button_presses[] = {
+	/* The pool: $D, then the constant. */
+	0xe8, 0xe8, 0x00, 0x00, 0xb8, 0x0b, 0xe8, 0xe8,
+	0xe8, 0x01, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00,
+	0xea, 0xee, 0x00, 0x01, 0x05, 0x00, 0xeb, 0xf4, 0x00, 0x01,
+	0x04, 0x00,
+	0xe7, 0xe9, 0x00, 0x01,
+	0x06, 0x00,
+};
+
+/*
+ * VAR $D = 3000
+ * DISABLE_BUTTON
+ * STRING a
+ * DELAY $D
+ * STRING b
+ *
+ * As image_button_push.
+ */
+static const uint8_t image_button_full[] = {
+	/* The pool: $D, then the constant. */
+	0xe8, 0xe8, 0x00, 0x00, 0xb8, 0x0b, 0xe8, 0xe8,
+	0xe8, 0x01, 0x00, 0x01, 0x00, 0x02, 0x00, 0x00,
+	0xeb, 0xee,
+	0x04, 0x00,
+	0xe7, 0xe9, 0x00, 0x01,
+	0x05, 0x00,
 };
 /* clang-format on */
 
@@ -7692,6 +8026,1212 @@ ZTEST(start, test_storage_armed)
 	check_led_solid(PNP_STATUS_LED_GREEN, done + STORAGE_TIMEOUT_MS + LATE_MS);
 	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
 	check_drive_down(0U, 4U, 1U);
+}
+
+/*
+ * The button. The test presses it by reporting a key event of its button
+ * with the value 1, and releases it with the value 0; the flow's callback
+ * records a press, with its uptime, in the test's thread.
+ */
+
+/* The button's cooldown at the start, and the one that image_button_cooldown writes first. */
+#define COOLDOWN_MS       1000
+#define COOLDOWN_SHORT_MS 300
+
+/* The delay of image_button_delay around its handler. */
+#define AROUND_DELAY_MS 1000
+
+/* How long the test watches the waits of an armed device. */
+#define SLEEP_WATCH_MS 2000
+
+/* The presses that the flow's record keeps until the runner takes them. */
+#define PRESS_RECORD 4U
+
+/* $_BUTTON_PUSH_RECEIVED, as the port answers it now. */
+static uint16_t push_read(void)
+{
+	uint16_t value = UINT16_MAX;
+
+	zassert_true(start_port.reserved_get(NULL, ID_BUTTON_PUSH, &value),
+		     "the port does not answer the press variable");
+
+	return value;
+}
+
+/* A press of the button and its release. Returns the uptime of the press. */
+static int64_t press(void)
+{
+	const int64_t at = k_uptime_get();
+
+	fake_button_press();
+	fake_button_release();
+
+	return at;
+}
+
+/* A press at @p at_ms, or at once when that has passed. Returns the uptime of the press. */
+static int64_t press_at(int64_t at_ms)
+{
+	k_sleep(K_TIMEOUT_ABS_MS(at_ms));
+
+	return press();
+}
+
+/* The flow's callback runs on the stack of the test's thread, which reports the presses. */
+static void reporter_stack_print(void)
+{
+	stack_print(k_current_get(), NULL);
+}
+
+/*
+ * The handler typed b after the press at @p from_ms, or after the flow's
+ * thread was let go then: the machine entered the handler at its next step,
+ * so its first report was submitted within LATE_MS.
+ */
+static void check_handler_typed(int64_t from_ms)
+{
+	int64_t submitted;
+
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	submitted = host_first_submit_ms(from_ms);
+	TC_PRINT("the handler's first report submitted at %lld ms, from %lld ms\n", submitted,
+		 from_ms);
+	zassert_between_inclusive(submitted - from_ms, 0, LATE_MS,
+				  "the handler's first report submitted %lld ms after %lld ms",
+				  submitted - from_ms, from_ms);
+}
+
+/* Arming followed the press at @p pressed_ms at once: the set left the bus at @p removed_ms. */
+static void check_armed_at_once(int64_t pressed_ms, int64_t removed_ms)
+{
+	TC_PRINT("pressed at %lld ms, the set removed at %lld ms\n", pressed_ms, removed_ms);
+	zassert_between_inclusive(removed_ms - pressed_ms, 0, LATE_MS,
+				  "the set left the bus %lld ms after the press",
+				  removed_ms - pressed_ms);
+}
+
+/*
+ * The button's default action armed the device, with @p error latched
+ * before, if any, which can only be the early end's "invalid": arming took
+ * the set presented off the bus, and presents the drive alone with the
+ * default identity once the detach time has passed, with the card lent first.
+ * The host configures the drive and finds the medium, and the test then takes
+ * the drive off. The flow disabled the stack @p disables times, at the
+ * arming's removal included. Returns the uptime of the arming's removal.
+ */
+static int64_t check_button_armed(enum pnp_start_error error, uint32_t disables)
+{
+	struct host_disconnects d;
+	struct host_call lend;
+
+	check_state(PNP_START_ARMING, error, STATE_WAIT_MS);
+	host_attach(&desc);
+	check_desc_default();
+	host_disconnects(&d);
+	check_disconnects(0U, disables);
+	zassert_true(lend_latest(&lend), "no lend");
+	check_lend_first(&lend, host_removed_ms());
+	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
+
+	if (error == PNP_START_ERROR_NONE) {
+		check_armed_idle(host_connect_ms());
+	} else {
+		host_configure();
+		check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+		host_drive_lun(&lun);
+		check_led_invalid(host_connect_ms());
+	}
+
+	check_medium();
+	check_state(PNP_START_ARMING, error, 0);
+	check_drive_down(0U, disables, 1U);
+
+	return d.called_ms;
+}
+
+/*
+ * The waits of the drive alone slept from @p from_ms to @p to_ms, in which
+ * the test pressed @p presses times: a look at least once in each period of
+ * the drive's look, and only a few more, one at each press.
+ */
+static void check_looks_sleep(int64_t from_ms, int64_t to_ms, size_t presses)
+{
+	const size_t most = (size_t)((to_ms - from_ms) / DRIVE_LOOK_MS) + 2U + presses;
+	int64_t gap;
+	const size_t n = host_looks(from_ms, to_ms, &gap);
+
+	TC_PRINT("%zu looks from %lld to %lld ms, at most %lld ms without one\n", n, from_ms, to_ms,
+		 gap);
+	zassert_true(n <= most, "%zu looks in %lld ms", n, to_ms - from_ms);
+	zassert_true(gap <= (DRIVE_LOOK_MS + LATE_MS), "%lld ms without a look", gap);
+}
+
+/* The green half went dark at least once from @p from_ms to @p to_ms. */
+static void check_green_dark(int64_t from_ms, int64_t to_ms)
+{
+	struct fake_led_event events[16];
+	const size_t n = fake_led_events(from_ms, events, ARRAY_SIZE(events));
+	bool dark = false;
+
+	for (size_t i = 0U; (i < n) && (events[i].ms < to_ms); i++) {
+		if ((events[i].colour == PNP_STATUS_LED_GREEN) && !events[i].on) {
+			dark = true;
+		}
+	}
+
+	zassert_true(dark, "the green half stayed lit from %lld to %lld ms", from_ms, to_ms);
+}
+
+/*
+ * A press during the card read of the start waits in the record: the first
+ * look, once the payload has passed its checks, counts it and arms the
+ * device. The payload does not run and no keyboard reaches the bus: the drive
+ * alone with the default identity answers the kept request, as at an error of
+ * the start, with nothing latched.
+ */
+ZTEST(start, test_button_card_read)
+{
+	struct host_call lend;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_CARD_READ);
+
+	disk_prepare_volume(true, image_hello, sizeof(image_hello));
+	disk_set_init(0, 0, true);
+	zassert_equal(push_read(), 0U, "the press variable is not 0 at the start");
+	flow_start();
+	host_keep_request();
+	kept_note();
+	zassert_equal(pnp_start_state(), PNP_START_BOOT, "state %d while the card is read",
+		      pnp_start_state());
+	(void)press();
+	disk_open_gate();
+
+	(void)check_error(PNP_START_ERROR_NONE, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_equal(host_calls(HOST_CALL_PRESENT, NULL, 0U), 1U, "%zu presentations",
+		      host_calls(HOST_CALL_PRESENT, NULL, 0U));
+	zassert_equal(host_submit_count(), 0U, "a report was submitted");
+	zassert_equal(push_read(), 1U, "the press did not count");
+	check_medium();
+	check_drive_down(0U, 0U, 1U);
+	reporter_stack_print();
+}
+
+/*
+ * A press during the card read of a payload that the start refuses: the
+ * device arms with the error before any look, and its first look drops the
+ * press unread. The armed device's waits sleep.
+ */
+ZTEST(start, test_button_refused)
+{
+	struct host_call lend;
+	int64_t presented;
+	int64_t quiet;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_REFUSED);
+
+	disk_prepare_volume(true, image_statement, UNCLOSED_LEN);
+	disk_set_init(0, 0, true);
+	flow_start();
+	host_keep_request();
+	kept_note();
+	(void)press();
+	disk_open_gate();
+
+	presented = check_error(PNP_START_ERROR_INVALID, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	check_medium();
+	quiet = k_uptime_get();
+	k_sleep(K_TIMEOUT_ABS_MS(quiet + SLEEP_WATCH_MS));
+	check_looks_sleep(quiet, k_uptime_get(), 0U);
+	zassert_equal(push_read(), 0U, "the press counted");
+	check_state(PNP_START_ARMING, PNP_START_ERROR_INVALID, 0);
+	check_led_invalid(presented + LATE_MS);
+	check_drive_down(0U, 0U, 1U);
+	reporter_stack_print();
+}
+
+/*
+ * A press inside the wait for the host of the first presentation: the wait
+ * returns, and the run loop arms the device before the payload's first step.
+ */
+ZTEST(start, test_button_first_wait)
+{
+	int64_t pressed;
+	int64_t removed;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_FIRST_WAIT);
+
+	disk_prepare_volume(true, image_hello, sizeof(image_hello));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	zassert_ok(host_kept_result(&desc, K_SECONDS(1)), "the kept request was not answered");
+	check_desc_default();
+	check_running();
+	pressed = press();
+	removed = check_button_armed(PNP_START_ERROR_NONE, 1U);
+	check_armed_at_once(pressed, removed);
+	zassert_equal(host_submit_count(), 0U, "a report was submitted");
+	reporter_stack_print();
+}
+
+/*
+ * The cooldown, with the handler's text to tell each press that counted. A
+ * second press inside the cooldown has no effect at all, and the cooldown
+ * runs from the press that counted, not from the one dropped. The cooldown
+ * that the payload writes holds from the next look, and a cooldown of 0
+ * counts every press.
+ */
+ZTEST(start, test_button_cooldown)
+{
+	const struct host_report *reports;
+	int64_t pressed[6];
+	int64_t released;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_COOLDOWN);
+
+	disk_prepare_volume(true, image_button_cooldown, sizeof(image_button_cooldown));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	released = reports[ARRAY_SIZE(reports_a) - 1U].ms;
+
+	/* Inside the first delay, with the cooldown of the start. */
+	pressed[0] = press_at(released + 100);
+	check_handler_typed(pressed[0]);
+	pressed[1] = press_at(pressed[0] + 400);
+	host_clear_reports();
+	check_no_more_reports(0U);
+	/* Inside the cooldown of the press dropped, past that of the one that counted. */
+	pressed[2] = press_at(pressed[0] + COOLDOWN_MS + 100);
+	zassert_true(pressed[2] < (pressed[1] + COOLDOWN_MS), "pressed %lld ms after the second",
+		     pressed[2] - pressed[1]);
+	check_handler_typed(pressed[2]);
+
+	/* The first delay's end: the shorter cooldown is written before c. */
+	check_typed(reports_c, ARRAY_SIZE(reports_c));
+	(void)host_reports(&reports);
+	released = reports[ARRAY_SIZE(reports_c) - 1U].ms;
+	pressed[3] = press_at(MAX(released, pressed[2] + COOLDOWN_SHORT_MS) + 200);
+	zassert_true(pressed[3] < (pressed[2] + COOLDOWN_MS - LATE_MS),
+		     "pressed %lld ms after the press before", pressed[3] - pressed[2]);
+	check_handler_typed(pressed[3]);
+
+	/* The second delay's end: a cooldown of 0 is written before a. */
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	released = reports[ARRAY_SIZE(reports_a) - 1U].ms;
+	pressed[4] = press_at(released + 100);
+	check_handler_typed(pressed[4]);
+	pressed[5] = press_at(pressed[4] + (COOLDOWN_SHORT_MS / 3));
+	check_handler_typed(pressed[5]);
+
+	check_complete(0U, 0U);
+	reporter_stack_print();
+}
+
+/*
+ * The press variable, with the button disabled: 0 at the start, and 1 after a
+ * press that counts, whatever the button does with it. The payload's write
+ * clears it, and a press dropped inside the cooldown does not set it. A
+ * release is no press: it neither sets it nor starts a cooldown. The variable
+ * keeps its value across a change of persona and across a restart of the
+ * payload.
+ */
+ZTEST(start, test_button_push)
+{
+	const struct host_report *reports;
+	int64_t released;
+	int64_t pressed;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_PUSH);
+
+	disk_prepare_volume(true, image_button_push, sizeof(image_button_push));
+	disk_set_init(0, 0, true);
+	zassert_equal(push_read(), 0U, "the press variable is not 0 at the start");
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	released = reports[ARRAY_SIZE(reports_a) - 1U].ms;
+	zassert_equal(push_read(), 0U, "the press variable is not 0 at the payload's start");
+
+	/* Inside the first delay. */
+	pressed = press_at(released + 100);
+	k_msleep(LATE_MS);
+	zassert_equal(push_read(), 1U, "the press did not set the press variable");
+
+	/* The payload's write before b clears it; a press inside the cooldown leaves it. */
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	zassert_equal(push_read(), 0U, "the payload's write did not clear the press variable");
+	(void)press_at(pressed + 600);
+	k_msleep(LATE_MS);
+	zassert_equal(push_read(), 0U, "a press inside the cooldown set the press variable");
+
+	/*
+	 * A release past the cooldown, then a press that counts only if the
+	 * release was no press, and if the cooldown ran from the press that
+	 * counted.
+	 */
+	k_sleep(K_TIMEOUT_ABS_MS(pressed + COOLDOWN_MS + 100));
+	fake_button_release();
+	k_msleep(LATE_MS);
+	zassert_equal(push_read(), 0U, "the release set the press variable");
+	(void)press_at(pressed + COOLDOWN_MS + 400);
+	k_msleep(LATE_MS);
+	zassert_equal(push_read(), 1U, "the press after the release did not count");
+
+	/* The statement after the second delay. */
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the default keyboard did not leave");
+	host_attach(&desc);
+	check_desc(TEST_VID, TEST_PID, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+	host_configure();
+	check_typed(reports_c, ARRAY_SIZE(reports_c));
+	zassert_equal(push_read(), 1U, "the change of persona changed the press variable");
+
+	/* The restart presents the default keyboard again. */
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the keyboard did not leave");
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	zassert_equal(push_read(), 1U, "the restart changed the press variable");
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	zassert_equal(push_read(), 0U, "the payload's write did not clear the press variable");
+	check_running();
+	reporter_stack_print();
+}
+
+/*
+ * The button disabled by the payload: a press that counts sets the press
+ * variable and does nothing more, while the payload runs and after its end.
+ */
+ZTEST(start, test_button_disabled)
+{
+	const struct host_report *reports;
+	int64_t released;
+	int64_t pressed;
+	int64_t end;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_DISABLED);
+
+	disk_prepare_volume(true, image_button_disabled, sizeof(image_button_disabled));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	released = reports[ARRAY_SIZE(reports_a) - 1U].ms;
+
+	/* Inside the delay, which runs on to its end. */
+	pressed = press_at(released + 100);
+	k_msleep(LATE_MS);
+	zassert_equal(push_read(), 1U, "the press did not count");
+	check_running();
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	(void)host_reports(&reports);
+	zassert_between_inclusive(reports[0].ms - released, DELAY_MS - HOST_LAG_MS,
+				  DELAY_MS + LATE_MS, "b came %lld ms after a",
+				  reports[0].ms - released);
+	zassert_equal(push_read(), 0U, "the payload's write did not clear the press variable");
+
+	/* After the end, past the cooldown. */
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	pressed = press_at(MAX(end, pressed + COOLDOWN_MS) + 100);
+	k_sleep(K_TIMEOUT_ABS_MS(pressed + QUIET_MS));
+	zassert_equal(push_read(), 1U, "the press after the end did not count");
+	check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, 0);
+	zassert_equal(host_calls(HOST_CALL_REMOVE, NULL, 0U), 0U, "a set was removed");
+	check_complete(0U, 0U);
+	reporter_stack_print();
+}
+
+/*
+ * The handler out of a delay: a press inside the payload's delay runs the
+ * handler at once, and the delay goes on after the handler for the time that
+ * it had left. A second press, past the cooldown while the handler runs, is
+ * dropped: the handler does not run again.
+ */
+ZTEST(start, test_button_handler_delay)
+{
+	const struct host_report *reports;
+	int64_t released;
+	int64_t pressed;
+	int64_t closed;
+	int64_t left;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_HANDLER_DELAY);
+
+	disk_prepare_volume(true, image_button_delay, sizeof(image_button_delay));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	released = reports[ARRAY_SIZE(reports_a) - 1U].ms;
+
+	pressed = press_at(released + 300);
+	left = released + AROUND_DELAY_MS - pressed;
+	check_handler_typed(pressed);
+
+	/* Inside the handler's own delay. */
+	(void)press_at(pressed + COOLDOWN_MS + 100);
+	check_typed(reports_c, ARRAY_SIZE(reports_c));
+	(void)host_reports(&reports);
+	closed = reports[ARRAY_SIZE(reports_c) - 1U].ms;
+
+	/* The rest of the payload's delay, then a, and no b before it. */
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	TC_PRINT("pressed at %lld ms, %lld ms left, closed at %lld ms, a at %lld ms\n", pressed,
+		 left, closed, reports[0].ms);
+	zassert_between_inclusive(reports[0].ms - closed, left - HOST_LAG_MS, left + LATE_MS,
+				  "a came %lld ms after the close", reports[0].ms - closed);
+	check_complete(0U, 0U);
+	reporter_stack_print();
+}
+
+/*
+ * The handler inside a run of instructions without a wait: a press runs it at
+ * the next step, and the payload's loop goes on after it, where a later press
+ * runs it again.
+ */
+ZTEST(start, test_button_handler_loop)
+{
+	const struct host_report *reports;
+	int64_t pressed;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_HANDLER_LOOP);
+
+	disk_prepare_volume(true, image_button_loop, sizeof(image_button_loop));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+
+	pressed = press_at(reports[ARRAY_SIZE(reports_a) - 1U].ms + 200);
+	check_handler_typed(pressed);
+	pressed = press_at(pressed + COOLDOWN_MS + 100);
+	check_handler_typed(pressed);
+	check_running();
+	reporter_stack_print();
+}
+
+/*
+ * The handler after a statement of the port during which the press came: a
+ * press while the statement's keyboard waits for the host runs the handler
+ * once the statement has returned, before the payload's next instruction.
+ */
+ZTEST(start, test_button_handler_statement)
+{
+	int64_t joined;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_HANDLER_STATEMENT);
+
+	disk_prepare_volume(true, image_button_statement, sizeof(image_button_statement));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the default keyboard did not leave");
+	host_attach(&desc);
+	check_desc(TEST_VID, TEST_PID, DEFAULT_NAME, DEFAULT_NAME, DEFAULT_SERIAL);
+
+	(void)press();
+	k_msleep(QUIET_MS);
+	check_running();
+	zassert_false(start_led_commanded(), "the handler ran inside the statement");
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+	check_typed(reports_bc, ARRAY_SIZE(reports_bc));
+	check_prompt(joined);
+	zassert_true(start_led_commanded(), "the handler's LED command did not run");
+	(void)check_end(PNP_STATUS_LED_RED, 0U, 1U);
+	reporter_stack_print();
+}
+
+/*
+ * A press after the payload cleared the flag of its handler: the default
+ * action arms the device, and the handler does not run.
+ */
+ZTEST(start, test_button_handler_cleared)
+{
+	const struct host_report *reports;
+	int64_t pressed;
+	int64_t removed;
+	size_t count;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_HANDLER_CLEARED);
+
+	disk_prepare_volume(true, image_button_cleared, sizeof(image_button_cleared));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	count = host_submit_count();
+
+	pressed = press_at(reports[ARRAY_SIZE(reports_a) - 1U].ms + 100);
+	removed = check_button_armed(PNP_START_ERROR_NONE, 1U);
+	check_armed_at_once(pressed, removed);
+	zassert_equal(host_submit_count(), count, "a report was submitted after the press");
+	reporter_stack_print();
+}
+
+/*
+ * The handler after the payload's end: a press in COMPLETE runs it. The
+ * state reads RUNNING while the runner steps the machine, and the LED leaves
+ * the idle green for a running payload's; both come back once the handler
+ * has ended.
+ */
+ZTEST(start, test_button_handler_end)
+{
+	int64_t pressed;
+	int64_t end;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_HANDLER_END);
+
+	disk_prepare_volume(true, image_button_end, sizeof(image_button_end));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	check_led_solid(PNP_STATUS_LED_GREEN, end + LED_TAIL_MS + LATE_MS);
+
+	/* The handler's first report waits for the host meanwhile. */
+	pressed = press();
+	check_state(PNP_START_RUNNING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	k_sleep(K_TIMEOUT_ABS_MS(pressed + UNTAKEN_MS));
+	check_running();
+	check_green_dark(pressed, k_uptime_get());
+	check_handler_typed(pressed);
+	(void)check_complete(0U, 0U);
+	reporter_stack_print();
+}
+
+/*
+ * A restart in the handler after the payload's end: the payload runs again
+ * from its start, and ends again.
+ */
+ZTEST(start, test_button_handler_restart)
+{
+	int64_t end;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_HANDLER_RESTART);
+
+	disk_prepare_volume(true, image_button_restart, sizeof(image_button_restart));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+
+	(void)press_at(end + 100);
+	check_state(PNP_START_RUNNING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	zassert_equal(host_calls(HOST_CALL_REMOVE, NULL, 0U), 0U, "a set was removed");
+	(void)check_complete(0U, 0U);
+	reporter_stack_print();
+}
+
+/* A fault in the handler after the payload's end: the early end, as for a fault in the payload. */
+ZTEST(start, test_button_handler_fault)
+{
+	int64_t end;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_HANDLER_FAULT);
+
+	disk_prepare_volume(true, image_button_fault_inside, sizeof(image_button_fault_inside));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+
+	(void)press_at(end + 100);
+	zassert_true(WAIT_FOR(pnp_start_error() == PNP_START_ERROR_INVALID,
+			      STATE_WAIT_MS * USEC_PER_MSEC, k_msleep(1)),
+		     "the fault in the handler latched no error");
+	host_clear_reports();
+	check_no_more_reports(0U);
+	(void)check_early_end();
+	reporter_stack_print();
+}
+
+/*
+ * A press that the handler takes inside the wait for the host of a statement,
+ * then arming by the third time-out of that wait: the armed device never
+ * steps the machine, so the handler's LED command never runs and its text
+ * never goes out.
+ */
+ZTEST(start, test_button_handler_armed)
+{
+	size_t count;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_HANDLER_ARMED);
+
+	disk_prepare_volume(true, image_button_statement, sizeof(image_button_statement));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	count = host_submit_count();
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the default keyboard did not leave");
+	check_presented_again(TEST_VID, TEST_PID, false);
+	(void)press();
+	check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
+	for (int i = 0; i < 2; i++) {
+		check_presented_again(TEST_VID, TEST_PID, false);
+		check_removed_after(host_connect_ms(), CONFIG_PNP_START_ENUM_TIMEOUT_MS);
+	}
+
+	/* The default keyboard's removal, two presentations again, and the arming's removal. */
+	(void)check_no_host(4U);
+	zassert_equal(push_read(), 1U, "the press did not count");
+	zassert_false(start_led_commanded(), "the handler ran");
+	zassert_equal(host_submit_count(), count, "a report was submitted after the statement");
+	reporter_stack_print();
+}
+
+/*
+ * The default action between two steps of a run of instructions without a
+ * wait: the look before the next step requests it, and the run loop arms the
+ * device at once.
+ */
+ZTEST(start, test_button_arm_steps)
+{
+	const struct host_report *reports;
+	int64_t pressed;
+	int64_t removed;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_ARM_STEPS);
+
+	disk_prepare_volume(true, image_button_steps, sizeof(image_button_steps));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	k_sleep(K_TIMEOUT_ABS_MS(reports[ARRAY_SIZE(reports_a) - 1U].ms + 200));
+	check_running();
+
+	pressed = press();
+	removed = check_button_armed(PNP_START_ERROR_NONE, 1U);
+	check_armed_at_once(pressed, removed);
+	reporter_stack_print();
+}
+
+/* The default action inside a delay: the rest of the payload never runs. */
+ZTEST(start, test_button_arm_delay)
+{
+	const struct host_report *reports;
+	int64_t pressed;
+	int64_t removed;
+	size_t count;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_ARM_DELAY);
+
+	disk_prepare_volume(true, image_delay, sizeof(image_delay));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	count = host_submit_count();
+
+	pressed = press_at(reports[ARRAY_SIZE(reports_a) - 1U].ms + 100);
+	removed = check_button_armed(PNP_START_ERROR_NONE, 1U);
+	check_armed_at_once(pressed, removed);
+	zassert_equal(host_submit_count(), count, "b was submitted");
+	reporter_stack_print();
+}
+
+/*
+ * The default action inside the wait for the host of a statement: the wait
+ * is abandoned, and the payload's next instruction, an LED command, never
+ * runs.
+ */
+ZTEST(start, test_button_arm_statement)
+{
+	int64_t pressed;
+	int64_t removed;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_ARM_STATEMENT);
+
+	disk_prepare_volume(true, image_statement_red, sizeof(image_statement_red));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the default keyboard did not leave");
+	check_presented_again(TEST_VID, TEST_PID, false);
+
+	pressed = press();
+	/* The default keyboard's removal and the arming's. */
+	removed = check_button_armed(PNP_START_ERROR_NONE, 2U);
+	check_armed_at_once(pressed, removed);
+	zassert_false(start_led_commanded(), "the LED command after the statement ran");
+	reporter_stack_print();
+}
+
+/* The default action after the payload's end. */
+ZTEST(start, test_button_arm_complete)
+{
+	int64_t pressed;
+	int64_t removed;
+	int64_t end;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_ARM_COMPLETE);
+
+	disk_prepare_volume(true, image_hello, sizeof(image_hello));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_hello, ARRAY_SIZE(reports_hello));
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+
+	pressed = press_at(end + 100);
+	removed = check_button_armed(PNP_START_ERROR_NONE, 1U);
+	check_armed_at_once(pressed, removed);
+	reporter_stack_print();
+}
+
+/*
+ * The default action after a fault ended the payload, with a handler defined:
+ * the handler is passed over, and the device arms with the fault's error.
+ */
+ZTEST(start, test_button_arm_fault)
+{
+	int64_t pressed;
+	int64_t removed;
+	int64_t end;
+	size_t count;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_ARM_FAULT);
+
+	disk_prepare_volume(true, image_button_fault, sizeof(image_button_fault));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_INVALID, STATE_WAIT_MS);
+	count = host_submit_count();
+
+	pressed = press_at(end + 100);
+	removed = check_button_armed(PNP_START_ERROR_INVALID, 1U);
+	check_armed_at_once(pressed, removed);
+	zassert_equal(host_submit_count(), count, "the handler submitted a report");
+	reporter_stack_print();
+}
+
+/*
+ * The default action under ATTACKMODE OFF: with no set presented, arming
+ * lends the card at once, the detach time having passed since the keyboard
+ * left, and then presents the drive alone.
+ */
+ZTEST(start, test_button_arm_off)
+{
+	struct host_call lend;
+	int64_t removed;
+	int64_t pressed;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_ARM_OFF);
+
+	disk_prepare_volume(true, image_button_off, sizeof(image_button_off));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the keyboard did not leave");
+	removed = host_removed_ms();
+
+	/* Inside the delay under OFF. */
+	pressed = press_at(removed + 500);
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	host_attach(&desc);
+	check_desc_default();
+	/* The keyboard's removal at OFF; arming removed nothing. */
+	check_disconnects(0U, 1U);
+	zassert_true(lend_latest(&lend), "no lend");
+	check_lend_first(&lend, removed);
+	TC_PRINT("the keyboard left at %lld ms, pressed at %lld ms, lent at %lld ms\n", removed,
+		 pressed, lend.called_ms);
+	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
+	zassert_between_inclusive(lend.called_ms - pressed, 0, LATE_MS,
+				  "lent %lld ms after the press", lend.called_ms - pressed);
+	check_armed_idle(host_connect_ms());
+	check_medium();
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+	check_drive_down(0U, 1U, 1U);
+	reporter_stack_print();
+}
+
+/*
+ * The default action while the card worker's lend runs: the device presents
+ * the drive alone with the default identity already, so arming keeps it on
+ * the bus with no new enumeration, and takes the lend's result up when the
+ * lend ends. No lend follows it.
+ */
+ZTEST(start, test_button_arm_lend)
+{
+	struct host_call present;
+	struct host_call lend;
+	int64_t pressed;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_ARM_LEND);
+
+	disk_prepare_volume(true, image_storage, sizeof(image_storage));
+	disk_set_init(0, 0, true);
+	disk_set_init_at(LEND_INIT, 0, LONG_LEND_MS);
+	flow_start_kept();
+
+	check_identity_default();
+	calls_get(HOST_CALL_PRESENT, &present, 1U);
+	check_kept_answered(&present);
+	zassert_false(present.lent, "the drive was lent at the presentation");
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+
+	check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 0U, "the lend returned too early");
+	pressed = press();
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+
+	lend_wait(1U, LONG_LEND_MS + 1000, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_equal(lend.caller, HOST_CALLER_WORKER, "the flow's thread lent");
+	zassert_true(lend.returned_ms > pressed, "the lend returned before the press");
+	check_medium();
+	k_msleep(DRIVE_LOOK_MS + LATE_MS);
+	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 1U, "the card was lent again");
+	zassert_equal(host_calls(HOST_CALL_PRESENT, NULL, 0U), 1U, "the drive was presented again");
+	zassert_equal(host_calls(HOST_CALL_REMOVE, NULL, 0U), 0U, "the drive left the bus");
+	check_disconnects(0U, 0U);
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+	check_drive_down(0U, 0U, 1U);
+	reporter_stack_print();
+}
+
+/*
+ * Presses of an armed device: each wakes the runner once, whose look drops it
+ * unread, and nothing changes. The waits sleep as without a press.
+ */
+ZTEST(start, test_button_arming)
+{
+	struct host_call lend;
+	int64_t quiet;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_ARMING);
+
+	disk_prepare_volume(true, image_hello, sizeof(image_hello));
+	disk_set_init(0, 0, true);
+	flow_start_cause(PNP_START_CAUSE_OTHER);
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	disk_open_gate();
+
+	zassert_ok(host_kept_result(&desc, K_SECONDS(1)), "the kept request was not answered");
+	check_desc_default();
+	lend_wait(1U, 1000, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+	check_medium();
+
+	quiet = k_uptime_get();
+	(void)press_at(quiet + 300);
+	(void)press_at(quiet + 300 + COOLDOWN_MS + 100);
+	k_sleep(K_TIMEOUT_ABS_MS(quiet + SLEEP_WATCH_MS));
+	check_looks_sleep(quiet, k_uptime_get(), 2U);
+	zassert_equal(push_read(), 0U, "a press counted");
+	zassert_equal(host_calls(HOST_CALL_PRESENT, NULL, 0U), 1U, "the drive was presented again");
+	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 1U, "the card was lent again");
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+	check_drive_down(0U, 0U, 0U);
+	reporter_stack_print();
+}
+
+/*
+ * A press during the report that resets the keyboard at a fault, with a host
+ * that does not take that report: the look inside the report requests the
+ * default action, the report is dropped, and the early end is decided first,
+ * so the device arms with the fault's error latched, as it does for the same
+ * press after the early end.
+ */
+ZTEST(start, test_button_reset_report)
+{
+	int64_t pressed;
+	int64_t removed;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_RESET_REPORT);
+
+	disk_prepare_volume(true, image_unsupported, sizeof(image_unsupported));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_unsupported, ARRAY_SIZE(reports_unsupported) - 1U);
+	zassert_true(WAIT_FOR(host_submit_count() == ARRAY_SIZE(reports_unsupported), USEC_PER_SEC,
+			      k_msleep(1)),
+		     "the machine's report was not submitted");
+	check_running();
+
+	pressed = press();
+	removed = check_button_armed(PNP_START_ERROR_INVALID, 1U);
+	check_armed_at_once(pressed, removed);
+	reporter_stack_print();
+}
+
+/*
+ * The drive alone with the default identity, which the card worker lent
+ * before its presentation, and a hide that the payload makes while the host
+ * has the bus suspended: the hide waits, and the payload ends with it pending
+ * under the lent drive. Returns the uptime at which the test found the end.
+ */
+static int64_t button_lent_hide_start(void)
+{
+	int64_t end;
+
+	disk_prepare_volume(true, image_button_lent_hide, sizeof(image_button_lent_hide));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	check_first_lend();
+	host_suspend();
+
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	zassert_true(pnp_drive_is_lent(), "the drive is not lent");
+	zassert_equal(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U), 0U, "the file was removed");
+	check_file(image_button_lent_hide, sizeof(image_button_lent_hide));
+
+	return end;
+}
+
+/*
+ * Arming by a press with that hide pending, once the host has resumed the
+ * bus: the same drive enters again, and its leave removes the file between
+ * the withdraw and the removal. The drive comes back, lent again.
+ */
+ZTEST(start, test_button_write_lent)
+{
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call quiet;
+	struct host_call card;
+	struct host_call lend;
+	int64_t resumed;
+	int64_t pressed;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_WRITE_LENT);
+
+	(void)button_lent_hide_start();
+	resumed = k_uptime_get();
+	host_resume();
+	/* No look writes under the lent drive. */
+	k_sleep(K_TIMEOUT_ABS_MS(resumed + DRIVE_LOOK_MS + LATE_MS));
+	zassert_equal(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U), 0U, "a look removed the file");
+
+	pressed = press();
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the drive did not leave");
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_CARD_REMOVE, &card, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	TC_PRINT("pressed at %lld ms\n", pressed);
+	zassert_between_inclusive(quiet.called_ms - pressed, 0, LATE_MS,
+				  "the pause began %lld ms late", quiet.called_ms - pressed);
+	check_leave(&quiet, &withdraw, &removal);
+	check_card_call(&card, PNP_CARD_OK);
+	zassert_true((card.called_ms >= withdraw.returned_ms) &&
+			     (removal.called_ms >= card.returned_ms),
+		     "the file was not removed between the withdraw and the removal");
+
+	host_attach(&desc);
+	check_desc_default();
+	lend_wait(2U, 1000, &lend);
+	check_lend_first(&lend, removal.returned_ms);
+	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+	check_medium();
+	check_no_file();
+	check_marked();
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+	check_drive_down(0U, 1U, 1U);
+	reporter_stack_print();
+}
+
+/*
+ * The same with the bus suspended at the press: arming drops the hide, and
+ * the host keeps the drive, lent, with the file in place, also after the
+ * resume.
+ */
+ZTEST(start, test_button_write_suspended)
+{
+	int64_t resumed;
+	int64_t pressed;
+	int64_t end;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_WRITE_SUSPENDED);
+
+	end = button_lent_hide_start();
+	pressed = press_at(end + 100);
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	zassert_equal(host_wait_removed(K_TIMEOUT_ABS_MS(pressed + QUIET_MS)), -EAGAIN,
+		      "the drive left the bus");
+	zassert_equal(host_calls(HOST_CALL_QUIET, NULL, 0U), 0U, "the flow waited for a pause");
+	zassert_equal(host_calls(HOST_CALL_WITHDRAW, NULL, 0U), 0U, "the drive was withdrawn");
+	zassert_true(pnp_drive_is_lent(), "the drive is not lent");
+
+	resumed = k_uptime_get();
+	host_resume();
+	k_sleep(K_TIMEOUT_ABS_MS(resumed + DRIVE_LOOK_MS + LATE_MS));
+	zassert_equal(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U), 0U, "the file was removed");
+	zassert_equal(disk_writes(), 0U, "%u writes", disk_writes());
+	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 1U, "the card was lent again");
+	check_file(image_button_lent_hide, sizeof(image_button_lent_hide));
+	host_drive_lun(&lun);
+	check_medium();
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+	check_drive_down(0U, 0U, 1U);
+	reporter_stack_print();
+}
+
+/*
+ * Four presses recorded before one look, while the flow's thread is held, all
+ * kept by the record: the look takes them in order, each against the cooldown
+ * of the last press that counted. The first counts. The second comes inside
+ * its cooldown and does not count. The third comes past it, inside the
+ * cooldown that the second would start, and counts: the cooldown runs from the
+ * press that counted. The fourth comes inside the cooldown of the third and
+ * does not count. The handler runs once, as the machine drops a request while
+ * one waits. A press right after the handler's run, inside the cooldown of the
+ * third, has no effect. A later press, past the cooldown of the third and
+ * inside the one that the fourth would start, runs the handler again: it does
+ * so only if the look dropped the fourth.
+ */
+ZTEST(start, test_button_presses)
+{
+	const struct host_report *reports;
+	int64_t pressed[4];
+	int64_t released;
+	int64_t resumed;
+	int64_t later;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_PRESSES);
+
+	disk_prepare_volume(true, image_button_presses, sizeof(image_button_presses));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	released = reports[ARRAY_SIZE(reports_a) - 1U].ms;
+
+	/* Inside the delay. */
+	k_sleep(K_TIMEOUT_ABS_MS(released + 100));
+	k_thread_suspend(&flow_thread);
+	pressed[0] = press_at(released + 200);
+	pressed[1] = press_at(pressed[0] + 600);
+	zassert_true(pressed[1] < (pressed[0] + COOLDOWN_MS - LATE_MS),
+		     "pressed %lld ms after the first press", pressed[1] - pressed[0]);
+	pressed[2] = press_at(pressed[0] + COOLDOWN_MS + 100);
+	zassert_true(pressed[2] < (pressed[1] + COOLDOWN_MS - LATE_MS),
+		     "pressed %lld ms after the second press", pressed[2] - pressed[1]);
+	pressed[3] = press_at(pressed[2] + (COOLDOWN_MS / 2));
+	zassert_true(pressed[3] < (pressed[2] + COOLDOWN_MS - LATE_MS),
+		     "pressed %lld ms after the third press", pressed[3] - pressed[2]);
+	zassert_equal(start_button_dropped(), 0U, "%u presses dropped", start_button_dropped());
+	k_sleep(K_TIMEOUT_ABS_MS(pressed[3] + 50));
+	resumed = k_uptime_get();
+	k_thread_resume(&flow_thread);
+	check_handler_typed(resumed);
+
+	later = press();
+	TC_PRINT("pressed at %lld, %lld, %lld, %lld and %lld ms, the flow held until %lld ms\n",
+		 pressed[0], pressed[1], pressed[2], pressed[3], later, resumed);
+	zassert_true(later < (pressed[2] + COOLDOWN_MS - LATE_MS),
+		     "pressed %lld ms after the third press", later - pressed[2]);
+	host_clear_reports();
+	check_no_more_reports(0U);
+
+	/* Halfway between the end of the third press's cooldown and the end of the fourth's. */
+	later = press_at(((pressed[2] + pressed[3]) / 2) + COOLDOWN_MS);
+	zassert_true(later < (pressed[3] + COOLDOWN_MS - LATE_MS),
+		     "pressed %lld ms after the fourth press", later - pressed[3]);
+	check_handler_typed(later);
+
+	check_typed(reports_c, ARRAY_SIZE(reports_c));
+	(void)check_complete(0U, 0U);
+	reporter_stack_print();
+}
+
+/*
+ * A press that finds the record of the presses full, while the flow's thread
+ * is held: it is dropped and counted, and the count holds after the look. The
+ * four presses recorded are taken in order, and the first counts.
+ */
+ZTEST(start, test_button_full)
+{
+	const struct host_report *reports;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_FULL);
+
+	disk_prepare_volume(true, image_button_full, sizeof(image_button_full));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+
+	/* Inside the delay. */
+	k_sleep(K_TIMEOUT_ABS_MS(reports[ARRAY_SIZE(reports_a) - 1U].ms + 100));
+	k_thread_suspend(&flow_thread);
+	for (size_t i = 0U; i < PRESS_RECORD; i++) {
+		(void)press();
+	}
+
+	zassert_equal(start_button_dropped(), 0U, "%u presses dropped", start_button_dropped());
+	(void)press();
+	zassert_equal(start_button_dropped(), 1U, "%u presses dropped", start_button_dropped());
+	zassert_equal(push_read(), 0U, "a press counted while the flow's thread was held");
+	k_thread_resume(&flow_thread);
+	k_msleep(LATE_MS);
+	zassert_equal(start_button_dropped(), 1U, "%u presses dropped", start_button_dropped());
+	zassert_equal(push_read(), 1U, "no press counted");
+	check_running();
+
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	(void)check_complete(0U, 0U);
+	reporter_stack_print();
 }
 
 static void *start_setup(void)

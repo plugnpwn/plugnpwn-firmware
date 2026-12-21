@@ -12,7 +12,10 @@ set(FLOW_DIR ${APP_DIR}/src)
 # The host's side of the drive's transport, which the drive's own test uses too.
 set(BOT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../lib/usb_device/src)
 
+# Beside them the test's disk, LED, host and button: the overlay chooses the
+# test's button as the device's, and the test reports its key events itself.
 target_sources(app PRIVATE
+  ${FLOW_DIR}/button.c
   ${FLOW_DIR}/card_read.c
   ${FLOW_DIR}/card_write.c
   ${FLOW_DIR}/keyboard.c
@@ -22,6 +25,7 @@ target_sources(app PRIVATE
   ${FLOW_DIR}/storage.c
   ${BOT_DIR}/bot.c
   src/disk.c
+  src/fake_button.c
   src/fake_led.c
   src/host.c
   src/main.c

@@ -24,6 +24,9 @@
  * The host's request count reads as the value the payload wrote last, plus the
  * host's requests for the configuration descriptor since, and stops at the
  * largest value of the variable.
+ *
+ * The button's press variable is the application's: every read answers it, a
+ * press that counts sets it, and the payload's write stores its value.
  */
 
 #include <errno.h>
@@ -58,6 +61,9 @@ LOG_MODULE_DECLARE(app, CONFIG_APP_LOG_LEVEL);
 /* $_STORAGE_ACTIVITY_TIMEOUT and $_STORAGE_ACTIVE. */
 #define RESERVED_STORAGE_TIMEOUT 0x4298U
 #define RESERVED_STORAGE_ACTIVE  0x42A4U
+
+/* $_BUTTON_PUSH_RECEIVED. */
+#define RESERVED_BUTTON_PUSH 0x4284U
 
 BUILD_ASSERT(PNP_VM_REPORT_SIZE == PNP_USB_KEYBOARD_REPORT_SIZE,
 	     "the machine's reports must be the keyboard's");
@@ -228,6 +234,9 @@ static bool port_reserved_get(void *ctx, uint16_t id, uint16_t *value)
 	case RESERVED_STORAGE_ACTIVE:
 		*value = start_storage_active() ? 1U : 0U;
 		return true;
+	case RESERVED_BUTTON_PUSH:
+		*value = start_button_push();
+		return true;
 	default:
 		break;
 	}
@@ -257,6 +266,10 @@ static void port_reserved_set(void *ctx, uint16_t id, uint16_t value)
 	if (id == RESERVED_STORAGE_TIMEOUT) {
 		/* Also a write of the value that the variable holds. */
 		start_storage_timeout(value);
+	}
+
+	if (id == RESERVED_BUTTON_PUSH) {
+		start_button_push_set(value);
 	}
 }
 

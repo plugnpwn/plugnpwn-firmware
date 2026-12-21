@@ -384,6 +384,87 @@ config TEST_START_STORAGE_LEAVE_READING
 config TEST_START_STORAGE_ARMED
 	bool "The storage categories of an armed device"
 
+config TEST_START_BUTTON_CARD_READ
+	bool "A press during the card read of the start"
+
+config TEST_START_BUTTON_REFUSED
+	bool "A press during the card read of a payload that is refused"
+
+config TEST_START_BUTTON_FIRST_WAIT
+	bool "A press in the wait for the host of the first presentation"
+
+config TEST_START_BUTTON_COOLDOWN
+	bool "The button's cooldown, as the payload writes it"
+
+config TEST_START_BUTTON_PUSH
+	bool "The press variable"
+
+config TEST_START_BUTTON_DISABLED
+	bool "Presses while the payload has the button disabled"
+
+config TEST_START_BUTTON_HANDLER_DELAY
+	bool "The handler out of a delay, and a press while it runs"
+
+config TEST_START_BUTTON_HANDLER_LOOP
+	bool "The handler inside a run of instructions"
+
+config TEST_START_BUTTON_HANDLER_STATEMENT
+	bool "The handler after a statement during which the press came"
+
+config TEST_START_BUTTON_HANDLER_CLEARED
+	bool "A press after the payload cleared the handler's flag"
+
+config TEST_START_BUTTON_HANDLER_END
+	bool "The handler after the payload's end"
+
+config TEST_START_BUTTON_HANDLER_RESTART
+	bool "A restart in the handler after the payload's end"
+
+config TEST_START_BUTTON_HANDLER_FAULT
+	bool "A fault in the handler after the payload's end"
+
+config TEST_START_BUTTON_HANDLER_ARMED
+	bool "A request for the handler, then arming for no host"
+
+config TEST_START_BUTTON_ARM_STEPS
+	bool "The default action between two steps"
+
+config TEST_START_BUTTON_ARM_DELAY
+	bool "The default action in a delay"
+
+config TEST_START_BUTTON_ARM_STATEMENT
+	bool "The default action in the wait for the host of a statement"
+
+config TEST_START_BUTTON_ARM_COMPLETE
+	bool "The default action after the payload's end"
+
+config TEST_START_BUTTON_ARM_FAULT
+	bool "The default action after a fault, with a handler defined"
+
+config TEST_START_BUTTON_ARM_OFF
+	bool "The default action under ATTACKMODE OFF"
+
+config TEST_START_BUTTON_ARM_LEND
+	bool "The default action while the card worker's lend runs"
+
+config TEST_START_BUTTON_ARMING
+	bool "Presses of an armed device"
+
+config TEST_START_BUTTON_RESET_REPORT
+	bool "A press during the report that resets the keyboard at a fault"
+
+config TEST_START_BUTTON_WRITE_LENT
+	bool "The default action with a hide pending under the lent drive"
+
+config TEST_START_BUTTON_WRITE_SUSPENDED
+	bool "The default action with that hide pending and the bus suspended"
+
+config TEST_START_BUTTON_PRESSES
+	bool "Presses recorded before one look"
+
+config TEST_START_BUTTON_FULL
+	bool "A press that finds the record of the presses full"
+
 endchoice
 
 rsource "../../../app/Kconfig.start"

@@ -45,10 +45,12 @@ program the PlugnPwn board.
 ## What to look at
 
 The console is UART0 at 115200 baud, as the board sets it. The first line names
-the commit that was built and the number of LEDs:
+the commit that was built, as `git describe` names it (where that gives no text,
+as outside a git repository, the version of the image's `VERSION` file), and the
+number of LEDs:
 
 ```text
-led_test: build=<git describe> leds=2
+led_test: build=<version> leds=2
 ```
 
 Then one line per step, printed as the step begins:

@@ -35,11 +35,12 @@ oscillator keeps running through that write.
 the green LED slowly, one second on and one second off:
 
 ```text
-xosc_marker: build=<describe> enabled_at_entry=<0|1> ctrl=0x<...> status=0x<...> startup=0x<...>
+xosc_marker: build=<version> enabled_at_entry=<0|1> ctrl=0x<...> status=0x<...> startup=0x<...>
 ```
 
 - `build`: the repository's `git describe` at build time, which names the
-  commit.
+  commit; where that gives no text, as outside a git repository, the version of
+  the image's `VERSION` file.
 - `enabled_at_entry`: `1` when the oscillator was already enabled as the init
   function ran, so that this start measured nothing; `0` when the image enabled
   it.

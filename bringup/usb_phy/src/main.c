@@ -25,7 +25,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <zephyr/app_version.h>
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/pwm.h>
@@ -40,6 +39,8 @@
 #include <hardware/regs/addressmap.h>
 #include <hardware/regs/usb.h>
 #include <hardware/structs/usb.h>
+
+#include <plugnpwn/build_text.h>
 
 #define USB_NODE     DT_NODELABEL(usbd)
 #define CONSOLE_NODE DT_CHOSEN(zephyr_console)
@@ -64,9 +65,6 @@ BUILD_ASSERT(DT_REG_ADDR(USB_NODE) == USBCTRL_REGS_BASE,
 #if !DT_NODE_HAS_STATUS_OKAY(DT_PWMS_CTLR(LED_NODE))
 #error "the PWM controller of the LED is disabled: the board overlay must enable it"
 #endif
-
-/* APP_BUILD_VERSION is a bare token: the line prints it as text. */
-#define BUILD_TEXT STRINGIFY(APP_BUILD_VERSION)
 
 #define HALF_PERIOD K_USEC(CONFIG_BRINGUP_USB_PHY_HALF_PERIOD_US)
 
@@ -272,8 +270,8 @@ int main(void)
 	enum phy_mode mode = START_MODE;
 	int ret;
 
-	printk("usb_phy: build=%s start_mode=%s half_period_us=%d\n", BUILD_TEXT, modes[mode].name,
-	       CONFIG_BRINGUP_USB_PHY_HALF_PERIOD_US);
+	printk("usb_phy: build=%s start_mode=%s half_period_us=%d\n", PNP_BUILD_TEXT,
+	       modes[mode].name, CONFIG_BRINGUP_USB_PHY_HALF_PERIOD_US);
 
 	/* Without the LED nothing would show a driven line: the image drives none. */
 	if (!pwm_is_ready_dt(&led)) {

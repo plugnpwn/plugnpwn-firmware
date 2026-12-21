@@ -14,12 +14,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <zephyr/app_version.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/pwm.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
 #include <zephyr/sys/util.h>
+
+#include <plugnpwn/build_text.h>
 
 /* The red half of the LED; on a board with one LED, that LED. */
 #define RED_NODE   DT_ALIAS(pwm_led0)
@@ -43,9 +44,6 @@
 #if HAS_GREEN && !PWM_LED_USABLE(GREEN_NODE)
 #error "pwm-led1 must name a PWM LED whose controller is enabled"
 #endif
-
-/* APP_BUILD_VERSION is a bare token: the line prints it as text. */
-#define BUILD_TEXT STRINGIFY(APP_BUILD_VERSION)
 
 #define LED_ON_MS  1000
 #define LED_OFF_MS 500
@@ -147,7 +145,7 @@ int main(void)
 	size_t pass = 0U;
 	int ret = 0;
 
-	printk("led_test: build=%s leds=%d\n", BUILD_TEXT, HAS_GREEN ? 2 : 1);
+	printk("led_test: build=%s leds=%d\n", PNP_BUILD_TEXT, HAS_GREEN ? 2 : 1);
 
 	if (!pwm_is_ready_dt(&red)) {
 		printk("led_test: led_error=%d alias=pwm-led0\n", -ENODEV);

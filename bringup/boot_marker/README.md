@@ -46,7 +46,7 @@ boot_marker: build=<version> chip_reset=0x<hex> cause=<names> bod=0x<hex> vreg_c
 
 | Field | Content |
 |---|---|
-| `build` | The commit that was built, as `git describe` names it |
+| `build` | The commit that was built, as `git describe` names it; where that gives no text, as outside a git repository, the version of the image's `VERSION` file |
 | `chip_reset`, `bod`, `vreg_ctrl`, `vreg`, `vreg_sts` | The power manager's registers of these names, read once and printed raw |
 | `cause` | The reset causes that the hwinfo driver decodes from the same reset register, joined by `+`; `none` when there is none |
 | `core_supply` | `ok` or `timeout`: the outcome of the board's core-supply sequence; `n/a` on a board without one |

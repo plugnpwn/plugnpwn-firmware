@@ -18,7 +18,6 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include <zephyr/app_version.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/pwm.h>
 #include <zephyr/init.h>
@@ -33,6 +32,8 @@
 #include <hardware/resets.h>
 #include <hardware/structs/sio.h>
 #include <hardware/structs/xosc.h>
+
+#include <plugnpwn/build_text.h>
 
 #define USER_NODE DT_PATH(zephyr_user)
 #define XOSC_NODE DT_NODELABEL(xosc)
@@ -75,9 +76,6 @@ BUILD_ASSERT(CRYSTAL_HZ == XOSC_HZ, "the xosc node's frequency differs from the 
 #if !DT_NODE_HAS_STATUS_OKAY(DT_PWMS_CTLR(LED_NODE))
 #error "the PWM controller of the LED is disabled: the board overlay must enable it"
 #endif
-
-/* APP_BUILD_VERSION is a bare token: the line prints it as text. */
-#define BUILD_TEXT STRINGIFY(APP_BUILD_VERSION)
 
 /* Slow, a second on and a second off: it only says that the image runs. */
 #define BLINK_HALF_PERIOD_MS 1000
@@ -144,7 +142,7 @@ int main(void)
 	 */
 	printk("\nxosc_marker: build=%s enabled_at_entry=%d ctrl=0x%08x status=0x%08x "
 	       "startup=0x%08x\n",
-	       BUILD_TEXT, enabled_at_entry ? 1 : 0, ctrl, status, startup);
+	       PNP_BUILD_TEXT, enabled_at_entry ? 1 : 0, ctrl, status, startup);
 
 	if (!pwm_is_ready_dt(&led)) {
 		printk("xosc_marker: led_error=%d\n", -ENODEV);

@@ -9,11 +9,37 @@
  * the file present, and the last request holds. Only the runner's thread
  * calls it, so it needs no lock.
  *
- * The firmware writes to the card only while a host has the device configured
- * and the bus is not suspended, and only while it owns the card: the drive is
- * not lent and no lend of the card worker runs. Nothing else holds the card
- * then, so a write does not wait for it. A write is made once, whatever it
- * returns: a failure is logged and dropped, and the payload goes on.
+ * The seed file has an intent of its own. A hide and a restore of the
+ * payload's file set it as well, to the file absent or present, where the
+ * seed is the file's: the start read the seed from the seed file, or a write
+ * of the seed file has succeeded since. Only such a file can the restore put
+ * back, with the seed that the firmware holds. Both are a statement's work,
+ * as the payload file's intent is, and count as pending. The third is a first
+ * seed: a use that made the seed hands it over where the start found no seed
+ * file or an empty one. It is no statement's work and counts as nothing
+ * pending, so nothing waits for it: no lend, no set entered again. A hide
+ * gives it up and holds until a restore, which decides afresh. Arming gives it
+ * up as well, after the flush of any leave that arming makes.
+ *
+ * The writer starts a card call only while a host has the device configured
+ * and the bus is not suspended, and only while the firmware owns the card:
+ * the drive is not lent and no lend of the card worker runs. Nothing else
+ * holds the card then, so a write does not wait for it. A write is made once,
+ * whatever it returns: a failure is logged and dropped, and the payload goes
+ * on. A flush writes the payload's file first, then the seed file, each in a
+ * card call of its own; after a call that found no card or no volume, the
+ * seed file's work is dropped, as its call would only fail the same way.
+ * Before a card call that follows another of the same flush, the seed file's
+ * after the payload file's or a first seed's write after its read, the flush
+ * asks again whether it may write, as the host may have suspended the bus or
+ * taken the configuration back during the call before; where it may not, the
+ * seed file's work stays pending as it was.
+ *
+ * A first seed is written only while no key is down at the host, as the
+ * port's last report tells: the card calls hold the runner long enough for
+ * the host to repeat a key that is down. It never replaces a seed: directly
+ * before its write a read of one byte looks at the seed file, and a byte
+ * found, or a failure otherwise than with no such file, drops the first seed.
  *
  * A restore writes the payload as the image holds it at the statement. A step
  * of the machine changes no byte of the image but the registers of its pool,
@@ -21,9 +47,10 @@
  * the head in the buffer behind the payload, which nothing else uses, and its
  * write puts the copy in place for its duration.
  *
- * The record of a card write is valid from directly before each card call
- * until it has returned: a start that finds it valid follows a restart during
- * a write.
+ * The record of a card write is valid from directly before each write or
+ * removal until it has returned: a start that finds it valid follows a
+ * restart during a write. The read of one byte writes nothing and goes
+ * without it.
  */
 
 #include <stdbool.h>
@@ -46,9 +73,21 @@ enum write_intent {
 	WRITE_NONE,
 	WRITE_ABSENT,
 	WRITE_PRESENT,
+	/*
+	 * The seed file's only: the seed that a use made, where the start found no
+	 * seed file or an empty one.
+	 */
+	WRITE_FIRST,
 };
 
 static enum write_intent intent = WRITE_NONE;
+static enum write_intent seed_intent = WRITE_NONE;
+
+/* From a hide to the next restore: a first use hands over no first seed. */
+static bool hold;
+
+/* The byte that the read before a first seed's write takes, never one of the seed's. */
+static uint8_t seed_head;
 
 /* The machine's image: the buffer and its size, the payload's length and the head's. */
 static uint8_t *image;
@@ -67,17 +106,72 @@ void start_write_image(uint8_t *buf, size_t size, size_t len, size_t head)
 	head_len = head;
 }
 
+static const char *intent_name(enum write_intent what)
+{
+	switch (what) {
+	case WRITE_ABSENT:
+		return "hide";
+	case WRITE_PRESENT:
+		return "restore";
+	case WRITE_FIRST:
+		return "first seed";
+	default:
+		return "none";
+	}
+}
+
 void start_write_hide(void)
 {
 	intent = WRITE_ABSENT;
 	head_kept = false;
+
+	/* A seed file that the firmware cannot put back stays on the card. */
+	seed_intent = start_seed_is_file() ? WRITE_ABSENT : WRITE_NONE;
+	hold = true;
 }
 
 void start_write_restore(void)
 {
+	size_t len;
+
 	/* The image as it is now: registers kept for an earlier restore no longer count. */
 	intent = WRITE_PRESENT;
 	head_kept = false;
+	hold = false;
+
+	(void)start_seed_bytes(&len);
+	if (start_seed_is_file()) {
+		/* The seed that the firmware holds, in place of what the card has. */
+		seed_intent = WRITE_PRESENT;
+	} else if ((len != 0U) && start_seed_may_write()) {
+		seed_intent = WRITE_FIRST;
+	} else {
+		seed_intent = WRITE_NONE;
+	}
+}
+
+void start_write_seed_first(void)
+{
+	if (hold || (seed_intent != WRITE_NONE)) {
+		return;
+	}
+
+	seed_intent = WRITE_FIRST;
+}
+
+void start_write_seed_drop(void)
+{
+	if (seed_intent != WRITE_FIRST) {
+		return;
+	}
+
+	LOG_INF("first seed dropped: the device arms");
+	seed_intent = WRITE_NONE;
+}
+
+bool start_write_seed_pending(void)
+{
+	return seed_intent == WRITE_FIRST;
 }
 
 void start_write_keep(void)
@@ -99,19 +193,24 @@ void start_write_keep(void)
 
 void start_write_drop(void)
 {
-	if (intent == WRITE_NONE) {
-		return;
+	if (intent != WRITE_NONE) {
+		LOG_WRN("payload file %s dropped: the host keeps the card", intent_name(intent));
+		intent = WRITE_NONE;
+		head_kept = false;
 	}
 
-	LOG_WRN("payload file %s dropped: the host keeps the card",
-		(intent == WRITE_ABSENT) ? "hide" : "restore");
-	intent = WRITE_NONE;
-	head_kept = false;
+	if (seed_intent != WRITE_NONE) {
+		LOG_WRN("seed file's %s dropped: the host keeps the card",
+			intent_name(seed_intent));
+		seed_intent = WRITE_NONE;
+	}
 }
 
 bool start_write_pending(void)
 {
-	return intent != WRITE_NONE;
+	/* A statement's work only: nothing waits for a first seed. */
+	return (intent != WRITE_NONE) || (seed_intent == WRITE_ABSENT) ||
+	       (seed_intent == WRITE_PRESENT);
 }
 
 bool start_write_allowed(void)
@@ -143,7 +242,7 @@ static void head_exchange(void)
 	}
 }
 
-static void hide(void)
+static enum pnp_card_status hide(void)
 {
 	struct pnp_card_result res;
 
@@ -154,13 +253,15 @@ static void hide(void)
 	if ((res.status == PNP_CARD_OK) || (res.status == PNP_CARD_NO_FILE)) {
 		LOG_INF("payload file hidden%s",
 			(res.status == PNP_CARD_NO_FILE) ? ": there was none" : "");
-		return;
+		return res.status;
 	}
 
 	LOG_ERR("payload file not hidden: status %d, error %d", (int)res.status, res.err);
+
+	return res.status;
 }
 
-static void restore(void)
+static enum pnp_card_status restore(void)
 {
 	struct pnp_card_result res;
 
@@ -185,28 +286,127 @@ static void restore(void)
 
 	if (res.status == PNP_CARD_OK) {
 		LOG_INF("payload file restored: %zu bytes", payload_len);
-		return;
+		return res.status;
 	}
 
 	LOG_ERR("payload file not restored: status %d, error %d", (int)res.status, res.err);
+
+	return res.status;
+}
+
+static void seed_hide(void)
+{
+	struct pnp_card_result res;
+
+	start_mark_valid();
+	pnp_card_remove(CARD_DISK, CARD_MOUNT, SEED_PATH, K_NO_WAIT, &res);
+	start_mark_clear();
+
+	if ((res.status == PNP_CARD_OK) || (res.status == PNP_CARD_NO_FILE)) {
+		LOG_INF("seed file hidden%s",
+			(res.status == PNP_CARD_NO_FILE) ? ": there was none" : "");
+		return;
+	}
+
+	LOG_ERR("seed file not hidden: status %d, error %d", (int)res.status, res.err);
+}
+
+/* The seed that the firmware holds, in place of any seed file. */
+static void seed_write(enum write_intent what)
+{
+	struct pnp_card_result res;
+	size_t len;
+	const uint8_t *const bytes = start_seed_bytes(&len);
+
+	start_mark_valid();
+	pnp_card_write(CARD_DISK, CARD_MOUNT, SEED_PATH, bytes, len, PNP_CARD_REPLACE, K_NO_WAIT,
+		       &res);
+	start_mark_clear();
+
+	if (res.status == PNP_CARD_OK) {
+		start_seed_written();
+		LOG_INF("seed file written for the %s: %zu bytes", intent_name(what), len);
+		return;
+	}
+
+	LOG_ERR("seed file not written for the %s: status %d, error %d", intent_name(what),
+		(int)res.status, res.err);
+}
+
+/*
+ * A first seed, where the card has no seed file or an empty one. Returns false
+ * where the read found no seed but the firmware may no longer write: the seed
+ * is then still to be written.
+ */
+static bool seed_first(void)
+{
+	struct pnp_card_result res;
+
+	pnp_card_read_head(CARD_DISK, CARD_MOUNT, SEED_PATH, &seed_head, sizeof(seed_head), &res);
+	if (((res.status == PNP_CARD_OK) && (res.len == 0U)) || (res.status == PNP_CARD_NO_FILE)) {
+		if (!start_write_allowed()) {
+			return false;
+		}
+
+		seed_write(WRITE_FIRST);
+		return true;
+	}
+
+	if (res.status == PNP_CARD_OK) {
+		LOG_INF("first seed dropped: the card has a seed file");
+		return true;
+	}
+
+	LOG_ERR("first seed dropped: seed file not read: status %d, error %d", (int)res.status,
+		res.err);
+
+	return true;
 }
 
 /* Returns whether it made a card call, whatever the call returned. */
 bool start_write_flush(void)
 {
 	const enum write_intent what = intent;
+	enum write_intent seed_what;
+	bool called = false;
 
-	if ((what == WRITE_NONE) || !start_write_allowed() || !card_owned()) {
+	if (((what == WRITE_NONE) && (seed_intent == WRITE_NONE)) || !start_write_allowed() ||
+	    !card_owned()) {
 		return false;
 	}
 
-	/* Made once, whatever the card call returns. */
-	intent = WRITE_NONE;
+	if (what != WRITE_NONE) {
+		enum pnp_card_status status;
 
-	if (what == WRITE_ABSENT) {
-		hide();
-	} else {
-		restore();
+		/* Made once, whatever the card call returns. */
+		intent = WRITE_NONE;
+		status = (what == WRITE_ABSENT) ? hide() : restore();
+		called = true;
+
+		if (((status == PNP_CARD_NO_CARD) || (status == PNP_CARD_NO_VOLUME)) &&
+		    (seed_intent != WRITE_NONE)) {
+			LOG_WRN("seed file's %s dropped: no card to write",
+				intent_name(seed_intent));
+			seed_intent = WRITE_NONE;
+		}
+	}
+
+	seed_what = seed_intent;
+	if ((seed_what == WRITE_NONE) || ((seed_what == WRITE_FIRST) && !start_keys_up()) ||
+	    (called && !start_write_allowed())) {
+		return called;
+	}
+
+	/* Made once, as the payload file's work. */
+	seed_intent = WRITE_NONE;
+
+	if (seed_what == WRITE_ABSENT) {
+		seed_hide();
+	} else if (seed_what == WRITE_PRESENT) {
+		seed_write(WRITE_PRESENT);
+	} else if (!seed_first()) {
+		/* Read but not written: the next flush that may write reads again. */
+		seed_intent = WRITE_FIRST;
 	}
 
 	return true;

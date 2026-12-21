@@ -21,10 +21,11 @@
  * bot.c. Further wraps record what the flow's thread does: each look, through
  * the one call of pnp_usb_keyboard_suspended() that every look makes, each
  * lend, withdraw, wait for a pause of the host, presentation and removal of a
- * set, and each write and removal of the payload's file on the card. They
- * record these calls of the card worker as well, with the thread that made
- * each, and the stack that the worker had used when its lend returned. The
- * wrap of pnp_usb_device_present() can also fail the flow's next presentation.
+ * set, and each write and removal of a file on the card and each read of one
+ * file's head alone, with the file that each took. They record these calls
+ * of the card worker as well, with the thread that made each, and the stack
+ * that the worker had used when its lend returned. The wrap of
+ * pnp_usb_device_present() can also fail the flow's next presentation.
  */
 
 #ifndef TEST_APP_START_HOST_H_
@@ -87,7 +88,19 @@ enum host_call_kind {
 	HOST_CALL_CARD_WRITE,
 	/* pnp_card_remove(), the same. */
 	HOST_CALL_CARD_REMOVE,
+	/* pnp_card_read_head(), the same: the card writer's read of one byte. */
+	HOST_CALL_CARD_READ_HEAD,
 	HOST_CALL_KINDS,
+};
+
+/* The file that a card call took, as its record names it. */
+enum host_file {
+	/* Not a card call, or another path. */
+	HOST_FILE_NONE,
+	/* The payload's file. */
+	HOST_FILE_PAYLOAD,
+	/* The seed file. */
+	HOST_FILE_SEED,
 };
 
 /* The threads whose calls the wraps record. */
@@ -109,6 +122,10 @@ struct host_call {
 	bool lent;
 	/* At the call: the host's storage countdown ran, with time left. */
 	bool active;
+	/* A card call's file, an enum host_file in one byte: the record keeps its size. */
+	uint8_t file;
+	/* At a read of one byte: the record of a card write was valid. */
+	bool marked;
 	/* The thread that made the call. */
 	enum host_caller caller;
 };

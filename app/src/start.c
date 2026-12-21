@@ -39,7 +39,7 @@
  * on the payload's file, the time off the bus before a presentation, the one
  * tick that the run loop leaves the other threads after a burst of steps, the
  * lend, the withdraw and the wait for a pause of the host, which the drive
- * library ends by itself, and a write of the card writer, which the card
+ * library ends by itself, and a card call of the card writer, which the card
  * library ends by itself.
  *
  * The payload's events reach the machine at the looks. The listeners of the
@@ -504,6 +504,11 @@ static void runner_done(void)
 		 * bus, which writes it when the host may take a write.
 		 */
 		LOG_WRN("the payload ends with a statement on its file not written");
+	}
+
+	if (start_write_seed_pending()) {
+		/* A later look or leave writes it where it may; arming gives up what is left. */
+		LOG_WRN("the payload ends with its first seed not written");
 	}
 
 	if (fault == PNP_VM_FAULT_NONE) {

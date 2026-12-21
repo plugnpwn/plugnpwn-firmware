@@ -29,7 +29,8 @@
  * press that counts sets it, and the payload's write stores its value.
  *
  * The seed answers $_RANDOM_SEED, and every draw of the machine, a random
- * value or a gap while jitter is on, comes from the seed's one generator.
+ * value or a gap while jitter is on, comes from the seed's one generator. The
+ * port tells the card writer whether its last report, if any, let every key go.
  *
  * The lock state answers the host's lock keys, their saved state and whether
  * the host has reported them, which the payload only reads, and a save of the
@@ -82,7 +83,10 @@ BUILD_ASSERT(PNP_VM_REPORT_SIZE == PNP_USB_KEYBOARD_REPORT_SIZE,
 
 static const uint8_t empty_report[PNP_VM_REPORT_SIZE];
 
-/* The last report submitted let every key go; so does the state before the first. */
+/*
+ * The last report submitted let every key go; so does the state before the
+ * first. The card writer asks it too: a first seed waits while a key is down.
+ */
 static bool last_empty = true;
 
 /*
@@ -357,6 +361,16 @@ const struct pnp_vm_port start_port = {
 	.payload_file = port_payload_file,
 	.mode_slot = port_mode_slot,
 };
+
+/*
+ * The flag alone, whatever set is presented: at the leave of a set the
+ * keyboard's state already describes the next one, and a key that the last
+ * report left down counts as down until a report lets it go.
+ */
+bool start_keys_up(void)
+{
+	return last_empty;
+}
 
 void start_release_keys(void)
 {

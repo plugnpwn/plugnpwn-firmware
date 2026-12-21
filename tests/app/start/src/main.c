@@ -2250,6 +2250,194 @@ static const uint8_t image_draw_hide_restore[] = {
 	RANDOM_MAP,
 	RANDOM_KEY, 0xf8, 0xe9, 0xf9, 0xe9, 0x00, 0xff, 0x00, 0xf5, RANDOM_KEY,
 };
+
+/*
+ * HOLD a
+ * INJECT_VAR $_RANDOM_LOWER_LETTER_KEYCODE
+ * DELAY 500
+ * RELEASE a
+ * STRING b
+ *
+ * The hold and the release as vector v1/hold-release-key writes them, the
+ * delay as in image_delay. The random key goes out on top of the held a.
+ */
+static const uint8_t image_seed_held[] = {
+	RANDOM_MAP,
+	0xff, 0xf8, 0x04, 0x00, RANDOM_KEY, 0x00, 0xff, 0x00, 0xf5, 0xee, 0xe8, 0x04, 0x00,
+	0x05, 0x00,
+};
+
+/*
+ * HOLD a
+ * INJECT_VAR $_RANDOM_LOWER_LETTER_KEYCODE
+ * ATTACKMODE STORAGE
+ *
+ * The statement as in image_storage, which leaves the keyboard's set while a
+ * is held.
+ */
+static const uint8_t image_seed_held_storage[] = {
+	RANDOM_MAP,
+	0xff, 0xf8, 0x04, 0x00, RANDOM_KEY, 0xf2, 0xf2, 0xf2, 0xf2,
+};
+
+/*
+ * ATTACKMODE HID STORAGE VID_RANDOM
+ * STRING a
+ *
+ * The drawn vendor id as vector attackmode/random-without-source writes it,
+ * for the set of both.
+ */
+static const uint8_t image_seed_both[] = {
+	0xf3, 0xf3, 0xf5, 0xf5, 0xf3, 0x42, 0xf3, 0xf3, 0x04, 0x00,
+};
+
+/*
+ * VAR $R = $_RANDOM_INT
+ * ATTACKMODE HID STORAGE
+ * DELAY $D
+ * ATTACKMODE HID
+ * STRING a
+ *
+ * The draw as vector random/integer-default-bounds writes it, which types
+ * nothing; the delay of 3000 ms as in image_lent_suspended, from register 2.
+ */
+static const uint8_t image_seed_lend_later[] = {
+	/* The pool: $R, then $D. */
+	0xe8, 0xe8, 0x00, 0x00, 0xb8, 0x0b, 0xe8, 0xe8,
+	0xe8, 0x01, 0x00, 0x01, 0xa8, 0x42, 0x00, 0x00,
+	0xf3, 0xf3, 0xf3, 0xf3,
+	0xe7, 0xe9, 0x00, 0x02,
+	0xf1, 0xf1, 0xf1, 0xf1,
+	0x04, 0x00,
+};
+
+/*
+ * ATTACKMODE HID STORAGE
+ * VAR $R = $_RANDOM_INT
+ * DELAY $D
+ * STRING a
+ *
+ * The draw and the delay as in image_seed_lend_later.
+ */
+static const uint8_t image_seed_arm[] = {
+	/* The pool: $R, then $D. */
+	0xe8, 0xe8, 0x00, 0x00, 0xb8, 0x0b, 0xe8, 0xe8,
+	0xf3, 0xf3, 0xf3, 0xf3,
+	0xe8, 0x01, 0x00, 0x01, 0xa8, 0x42, 0x00, 0x00,
+	0xe7, 0xe9, 0x00, 0x02,
+	0x04, 0x00,
+};
+
+/*
+ * VAR $R = $_RANDOM_INT
+ * DELAY $D
+ * HIDE_PAYLOAD
+ * STRING a
+ *
+ * The draw and the delay as in image_seed_lend_later, the hide as in
+ * image_hide_a.
+ */
+static const uint8_t image_seed_appears[] = {
+	/* The pool: $R, then $D. */
+	0xe8, 0xe8, 0x00, 0x00, 0xb8, 0x0b, 0xe8, 0xe8,
+	0xe8, 0x01, 0x00, 0x01, 0xa8, 0x42, 0x00, 0x00,
+	0xe7, 0xe9, 0x00, 0x02,
+	0xf8, 0xe9,
+	0x04, 0x00,
+};
+
+/*
+ * HIDE_PAYLOAD
+ * RESTORE_PAYLOAD
+ * STRING a
+ *
+ * The statements as in image_draw_hide_restore, with no draw.
+ */
+static const uint8_t image_hide_restore_a[] = {
+	0xf8, 0xe9, 0xf9, 0xe9, 0x04, 0x00,
+};
+
+/*
+ * HIDE_PAYLOAD
+ * INJECT_VAR $_RANDOM_LOWER_LETTER_KEYCODE
+ * RESTORE_PAYLOAD
+ * STRING a
+ *
+ * The statements as in image_draw_hide_restore, the draw between them.
+ */
+static const uint8_t image_seed_hide_draw[] = {
+	RANDOM_MAP,
+	0xf8, 0xe9, RANDOM_KEY, 0xf9, 0xe9, 0x04, 0x00,
+};
+
+/*
+ * ATTACKMODE HID STORAGE
+ * VAR $R = $_RANDOM_INT
+ * STRING a
+ * RESTORE_PAYLOAD
+ * STRING b
+ *
+ * The draw as in image_seed_lend_later, the rest as in image_lent_restore.
+ */
+static const uint8_t image_seed_lent_restore[] = {
+	/* The pool: $R. */
+	0xe8, 0xe8, 0x00, 0x00, 0xe8, 0xe8,
+	0xf3, 0xf3, 0xf3, 0xf3,
+	0xe8, 0x01, 0x00, 0x01, 0xa8, 0x42, 0x00, 0x00,
+	0x04, 0x00,
+	0xf9, 0xe9,
+	0x05, 0x00,
+};
+
+/*
+ * ATTACKMODE OFF
+ * VAR $R = $_RANDOM_INT
+ * ATTACKMODE HID
+ * STRING a
+ *
+ * The draw as in image_seed_lend_later, the rest as in
+ * image_off_hide_keyboard_a.
+ */
+static const uint8_t image_seed_off_keyboard[] = {
+	/* The pool: $R. */
+	0xe8, 0xe8, 0x00, 0x00, 0xe8, 0xe8,
+	0xf0, 0xf0, 0xf0, 0xf0,
+	0xe8, 0x01, 0x00, 0x01, 0xa8, 0x42, 0x00, 0x00,
+	0xf1, 0xf1, 0xf1, 0xf1,
+	0x04, 0x00,
+};
+
+/*
+ * HOLD a
+ * INJECT_VAR $_RANDOM_LOWER_LETTER_KEYCODE
+ * HIDE_PAYLOAD
+ * RELEASE a
+ * DELAY 500
+ * RESTORE_PAYLOAD
+ * STRING b
+ *
+ * As image_seed_held, with a hide before the release and a restore after the
+ * delay, both as in image_draw_hide_restore.
+ */
+static const uint8_t image_seed_held_hide[] = {
+	RANDOM_MAP,
+	0xff, 0xf8, 0x04, 0x00, RANDOM_KEY, 0xf8, 0xe9, 0xee, 0xe8, 0x04, 0x00,
+	0x00, 0xff, 0x00, 0xf5, 0xf9, 0xe9, 0x05, 0x00,
+};
+
+/*
+ * INJECT_VAR $_RANDOM_LOWER_LETTER_KEYCODE
+ * STRING a
+ * HIDE_PAYLOAD
+ * STRING b
+ *
+ * The draw as in image_draws, the strings and the hide as in
+ * image_hide_keyboard.
+ */
+static const uint8_t image_seed_draw_hide[] = {
+	RANDOM_MAP,
+	RANDOM_KEY, 0x04, 0x00, 0xf8, 0xe9, 0x05, 0x00,
+};
 /* clang-format on */
 
 /* The delay of image_red_long_delay. */
@@ -2665,15 +2853,17 @@ static uint32_t lends_taken(void)
 }
 
 /*
- * The card calls of the flow on the payload's file that released the disk:
- * each that initialised it. The test's disk always holds a volume, so a call
- * that ends with "no card" did not initialise the disk, and one that finds
- * the card's token held did not reach it.
+ * The card calls of the flow on the card's files that released the disk:
+ * each write, removal and read of one byte that initialised it. The test's
+ * disk always holds a volume, so a call that ends with "no card" did not
+ * initialise the disk, and one that finds the card's token held did not reach
+ * it.
  */
 static uint32_t writes_released(void)
 {
-	static const enum host_call_kind kinds[] = {HOST_CALL_CARD_WRITE, HOST_CALL_CARD_REMOVE};
-	struct host_call calls[4];
+	static const enum host_call_kind kinds[] = {HOST_CALL_CARD_WRITE, HOST_CALL_CARD_REMOVE,
+						    HOST_CALL_CARD_READ_HEAD};
+	struct host_call calls[8];
 	uint32_t released = 0U;
 
 	ARRAY_FOR_EACH(kinds, k) {
@@ -2755,7 +2945,7 @@ static int64_t check_end(enum pnp_status_led_colour colour, uint32_t early, uint
 	check_led_solid(colour, shown);
 	host_down();
 	check_disconnects(early, disables + 1U);
-	/* The start's read, the withdraw of every lend, and every card call on the file. */
+	/* The start's read, the withdraw of every lend, and every card call on the files. */
 	zassert_equal(disk_deinits(), 1U + lends_taken() + writes_released(), "%u DEINITs",
 		      disk_deinits());
 
@@ -3143,7 +3333,7 @@ static void check_first_lend(void)
  * The test takes the drive off the bus. The flow disconnected the early
  * connect @p early times and disabled the stack @p disables times before. The
  * disk went back @p released times at the start's read, once at the withdraw
- * of each lend that took the card, and once at each card call on the file.
+ * of each lend that took the card, and once at each card call on the files.
  */
 static void check_drive_down(uint32_t early, uint32_t disables, uint32_t released)
 {
@@ -11177,6 +11367,40 @@ static void check_no_write(void)
 }
 
 /*
+ * The read of the seed file's first byte before a first seed's write: the
+ * flow's thread made it while no host had the card and the record of a card
+ * write was clear, as the read writes nothing, and it returned @p status.
+ */
+static void check_seed_read(const struct host_call *read, enum pnp_card_status status)
+{
+	check_card_call(read, status);
+	zassert_equal(read->file, HOST_FILE_SEED, "the read took the payload's file");
+	zassert_false(read->marked, "the record of a card write was valid at the read");
+}
+
+/* The first seed's write, after the read @p read that found no seed in the file. */
+static void check_seed_write(const struct host_call *read, const struct host_call *write)
+{
+	check_card_call(write, PNP_CARD_OK);
+	zassert_equal(write->file, HOST_FILE_SEED, "the write took the payload's file");
+	zassert_true(write->called_ms >= read->returned_ms, "written before the read returned");
+}
+
+/*
+ * The two card calls of a hide or a restore whose seed is the file's: the
+ * payload's file first, then the seed file, each returning PNP_CARD_OK.
+ */
+static void check_both_files(const struct host_call calls[2])
+{
+	check_card_call(&calls[0], PNP_CARD_OK);
+	check_card_call(&calls[1], PNP_CARD_OK);
+	zassert_equal(calls[0].file, HOST_FILE_PAYLOAD, "the first call took the seed file");
+	zassert_equal(calls[1].file, HOST_FILE_SEED, "the second call took the payload's file");
+	zassert_true(calls[1].called_ms >= calls[0].returned_ms,
+		     "the seed file's call came before the payload's returned");
+}
+
+/*
  * A seed file beside the payload: the start reads both in one session, so
  * the card worker's lend for the leading ATTACKMODE STORAGE is the card's
  * second initialisation, as without a seed file, and the one that the case
@@ -11295,10 +11519,36 @@ ZTEST(start, test_seed_file_byte)
 }
 
 /*
- * No seed file: the payload's first draw asks the entropy source, once, for
- * the 16 bytes of the seed. The firmware keeps them in RAM only: nothing is
- * written, so the next power-on makes a new seed.
+ * The first seed that the payload's first draw makes: the read of the seed
+ * file's first byte returned @p found, so the entropy source's 16 bytes are
+ * the seed, and the look before the drawn key's press writes them to the seed
+ * file, with no key down. The write returns before the press reaches the
+ * host.
  */
+static void check_seed_made(enum pnp_card_status found)
+{
+	const struct host_report *reports;
+	struct host_call write;
+	struct host_call read;
+
+	check_identity_default();
+	check_one_session();
+	check_draws(source_bytes, sizeof(source_bytes), DRAW_KEYS);
+	(void)host_reports(&reports);
+	calls_get(HOST_CALL_CARD_READ_HEAD, &read, 1U);
+	calls_get(HOST_CALL_CARD_WRITE, &write, 1U);
+	check_seed_read(&read, found);
+	check_seed_write(&read, &write);
+	zassert_true(write.returned_ms <= reports[0].ms,
+		     "the first key reached the host before the seed's write returned");
+	check_seed_value(source_bytes, sizeof(source_bytes));
+	check_source_calls(1);
+	check_seed_file(source_bytes, sizeof(source_bytes));
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/* No seed file: the payload's first draw asks the entropy source, once, and the seed is kept. */
 ZTEST(start, test_seed_made)
 {
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_MADE);
@@ -11307,17 +11557,10 @@ ZTEST(start, test_seed_made)
 	disk_set_init(0, 0, true);
 	flow_start_kept();
 
-	check_identity_default();
-	check_one_session();
-	check_draws(source_bytes, sizeof(source_bytes), DRAW_KEYS);
-	check_seed_value(source_bytes, sizeof(source_bytes));
-	check_source_calls(1);
-	check_complete(0U, 0U);
-	check_no_write();
-	check_no_seed_file();
+	check_seed_made(PNP_CARD_NO_FILE);
 }
 
-/* A seed file of no byte holds no seed: the first draw makes one, as without the file. */
+/* A seed file of no byte holds no seed: the first draw makes one, which replaces the file. */
 ZTEST(start, test_seed_file_empty)
 {
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_FILE_EMPTY);
@@ -11327,57 +11570,58 @@ ZTEST(start, test_seed_file_empty)
 	disk_set_init(0, 0, true);
 	flow_start_kept();
 
-	check_identity_default();
-	check_one_session();
-	check_draws(source_bytes, sizeof(source_bytes), DRAW_KEYS);
-	check_seed_value(source_bytes, sizeof(source_bytes));
-	check_source_calls(1);
-	check_complete(0U, 0U);
-	check_no_write();
-	check_seed_file(NULL, 0U);
+	check_seed_made(PNP_CARD_OK);
 }
 
 /*
  * The entropy source fails at the first draw, and leaves its own bytes
- * behind: the seed comes from the clocks instead, so the payload still types
- * its keys, and they are not those of the source's bytes. A warning, not
- * asserted, tells of the failure.
+ * behind: the seed comes from the clocks instead, and the look before the
+ * drawn key's press writes it to the seed file. Its 16 bytes are not the
+ * source's, its bytes 4 to 11 hold the uptime in ticks at the draw,
+ * $_RANDOM_SEED reads its first two, and the payload's keys come from it. A
+ * warning, not asserted, tells of the failure.
  */
 ZTEST(start, test_seed_source_fails)
 {
-	uint8_t expected[2U * DRAW_KEYS][REPORT_SIZE];
-	const struct host_report *reports;
-	struct pnp_prng prng;
-	bool same = true;
+	uint8_t seed[SEED_FILE_MAX];
+	struct host_call write;
+	struct host_call read;
+	int64_t before;
+	int64_t after;
+	int64_t ticks;
+	size_t n = 0U;
 
 	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_SOURCE_FAILS);
 
 	source_fails = true;
 	disk_prepare_volume(true, image_draws, sizeof(image_draws));
 	disk_set_init(0, 0, true);
+	before = k_uptime_ticks();
 	flow_start_kept();
 
 	check_identity_default();
-	host_clear_reports();
-	zassert_ok(host_poll(2U * DRAW_KEYS, k_uptime_get() + 5000), "the text did not arrive");
-	zassert_equal(host_reports(&reports), 2U * DRAW_KEYS);
-	pnp_prng_seed(&prng, source_bytes, sizeof(source_bytes));
-	draw_reports(&prng, expected, DRAW_KEYS);
-	for (size_t i = 0U; i < (2U * DRAW_KEYS); i += 2U) {
-		const uint8_t usage = reports[i].data[2];
+	zassert_true(WAIT_FOR(host_calls(HOST_CALL_CARD_WRITE, NULL, 0U) >= 1U,
+			      (HOLD_OFF_MS + 1000) * USEC_PER_MSEC, k_msleep(1)),
+		     "the seed was not written");
+	after = k_uptime_ticks();
+	zassert_ok(disk_seed_read(seed, sizeof(seed), &n), "the volume holds no seed file");
+	zassert_equal(n, SEED_MADE, "a seed file of %zu bytes", n);
+	zassert_true(memcmp(seed, source_bytes, SEED_MADE) != 0,
+		     "the seed file holds the bytes of the failed source");
+	ticks = (int64_t)sys_get_le64(&seed[4]);
+	TC_PRINT("%lld ticks before the flow, %lld in the seed, %lld after its write\n", before,
+		 ticks, after);
+	zassert_between_inclusive(ticks, before, after, "the seed holds %lld ticks", ticks);
 
-		zassert_between_inclusive(usage, HID_KEY_A, HID_KEY_A + LETTERS - 1U,
-					  "report %zu types usage 0x%02x", i, usage);
-		zassert_mem_equal(reports[i + 1U].data, expected[i + 1U], REPORT_SIZE,
-				  "report %zu lets no key go", i + 1U);
-		same = same && (memcmp(reports[i].data, expected[i], REPORT_SIZE) == 0);
-	}
-
-	zassert_false(same, "the draws are those of the bytes of the failed source");
+	check_draws(seed, SEED_MADE, DRAW_KEYS);
+	calls_get(HOST_CALL_CARD_READ_HEAD, &read, 1U);
+	calls_get(HOST_CALL_CARD_WRITE, &write, 1U);
+	check_seed_read(&read, PNP_CARD_NO_FILE);
+	check_seed_write(&read, &write);
+	check_seed_value(seed, SEED_MADE);
 	check_source_calls(1);
+	check_marked();
 	check_complete(0U, 0U);
-	check_no_write();
-	check_no_seed_file();
 }
 
 /* A payload that never draws: the entropy source is never asked. */
@@ -11486,10 +11730,11 @@ ZTEST(start, test_seed_identifiers)
 
 /*
  * A seed file that the card cannot read: the start leaves it as it is until
- * the power goes. The first draw asks the entropy source, and nothing is
- * written then; the hide removes the payload file only, and the restore
- * writes it only. Then the case takes the seed file off and lets its sectors
- * read again: the next draw writes nothing either.
+ * the power goes. The first draw asks the entropy source, and the seed file is
+ * neither read nor written then; the hide removes the payload file only, and
+ * the restore writes it only. Then the case takes the seed file off and lets
+ * its sectors read again: after the next draw the flow reads and writes no
+ * seed file either.
  */
 ZTEST(start, test_seed_unreadable)
 {
@@ -11514,8 +11759,10 @@ ZTEST(start, test_seed_unreadable)
 	check_typed(expected, 2U);
 	calls_get(HOST_CALL_CARD_REMOVE, &removal, 1U);
 	check_card_call(&removal, PNP_CARD_OK);
+	zassert_equal(removal.file, HOST_FILE_PAYLOAD, "the hide took the seed file");
 	calls_get(HOST_CALL_CARD_WRITE, &write, 1U);
 	check_card_call(&write, PNP_CARD_OK);
+	zassert_equal(write.file, HOST_FILE_PAYLOAD, "the restore took the seed file");
 	zassert_true(write.called_ms >= removal.returned_ms, "written before the removal");
 	check_seed_file(seed, sizeof(seed));
 
@@ -11527,8 +11774,1116 @@ ZTEST(start, test_seed_unreadable)
 	check_complete(0U, 0U);
 	zassert_equal(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U), 1U, "a second removal");
 	zassert_equal(host_calls(HOST_CALL_CARD_WRITE, NULL, 0U), 1U, "a second write");
+	zassert_equal(host_calls(HOST_CALL_CARD_READ_HEAD, NULL, 0U), 0U, "the seed file was read");
 	check_file(image_draw_hide_restore, sizeof(image_draw_hide_restore));
 	check_no_seed_file();
+}
+
+/*
+ * A key held down at the first draw: the random key goes out on top of the
+ * held a, and the seed waits while a is down, through the delay, for the look
+ * after the report that lets every key go. The seed's write comes after that
+ * report, and before the next key reaches the host.
+ */
+ZTEST(start, test_seed_held)
+{
+	uint8_t expected[6][REPORT_SIZE] = {
+		{0x00, 0x00, 0x04}, {0x00, 0x00, 0x04},
+		{0x00, 0x00, 0x04}, {0x00},
+		{0x00, 0x00, 0x05}, {0x00},
+	};
+	const struct host_report *reports;
+	struct host_call write;
+	struct host_call read;
+	struct pnp_prng prng;
+	int64_t released;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_HELD);
+
+	disk_prepare_volume(true, image_seed_held, sizeof(image_seed_held));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	pnp_prng_seed(&prng, source_bytes, sizeof(source_bytes));
+	expected[1][3] = (uint8_t)(HID_KEY_A + pnp_prng_below(&prng, LETTERS));
+	zassert_not_equal(expected[1][3], HID_KEY_A, "the random key is the held one");
+
+	check_identity_default();
+	check_typed(expected, ARRAY_SIZE(expected));
+	(void)host_reports(&reports);
+	/* The release of a: the first report submitted after the one before it came. */
+	released = host_first_submit_ms(reports[2].ms + 1);
+	calls_get(HOST_CALL_CARD_READ_HEAD, &read, 1U);
+	calls_get(HOST_CALL_CARD_WRITE, &write, 1U);
+	TC_PRINT("a released at %lld ms, the seed file read at %lld ms\n", released,
+		 read.called_ms);
+	check_seed_read(&read, PNP_CARD_NO_FILE);
+	check_seed_write(&read, &write);
+	zassert_true(read.called_ms >= released, "the seed file was read while a was down");
+	zassert_true(write.returned_ms <= reports[4].ms,
+		     "b reached the host before the seed's write returned");
+	check_seed_file(source_bytes, sizeof(source_bytes));
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * A key held down at the first draw, then the drive alone: the leave of the
+ * keyboard's set may write, but a is down, so it reads no seed file. The drive
+ * is lent before its presentation, and no look writes the seed while the host
+ * has the card.
+ */
+ZTEST(start, test_seed_held_storage)
+{
+	uint8_t expected[3][REPORT_SIZE] = {
+		{0x00, 0x00, 0x04},
+		{0x00, 0x00, 0x04},
+		{0x00, 0x00, 0x04},
+	};
+	struct host_call removal;
+	struct host_call lend;
+	struct pnp_prng prng;
+	int64_t end;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_HELD_STORAGE);
+
+	disk_prepare_volume(true, image_seed_held_storage, sizeof(image_seed_held_storage));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	pnp_prng_seed(&prng, source_bytes, sizeof(source_bytes));
+	expected[1][3] = (uint8_t)(HID_KEY_A + pnp_prng_below(&prng, LETTERS));
+	zassert_not_equal(expected[1][3], HID_KEY_A, "the random key is the held one");
+
+	check_identity_default();
+	check_typed(expected, ARRAY_SIZE(expected));
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the keyboard did not leave");
+	zassert_equal(host_calls(HOST_CALL_CARD_READ_HEAD, NULL, 0U), 0U,
+		      "the leave read the seed file while a was down");
+	host_attach(&desc);
+	check_desc_default();
+	lend_wait(1U, 1000, &lend);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	check_lend_first(&lend, removal.returned_ms);
+	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+	check_medium();
+
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	k_sleep(K_TIMEOUT_ABS_MS(end + DRIVE_LOOK_MS + LATE_MS));
+	zassert_true(pnp_drive_is_lent(), "the drive is not lent");
+	zassert_equal(host_calls(HOST_CALL_CARD_READ_HEAD, NULL, 0U), 0U, "the seed file was read");
+	check_source_calls(1);
+	check_no_seed_file();
+	check_no_write();
+	check_complete(0U, 1U);
+}
+
+/*
+ * A leading ATTACKMODE HID STORAGE whose vendor id is drawn, with no seed
+ * file: the statement's draw is the first use, and the device answers the
+ * kept request with the id that the entropy source's seed gives, swapped as
+ * in test_seed_identifiers.
+ */
+static void seed_both_start(void)
+{
+	struct pnp_prng prng;
+	uint16_t vid;
+
+	disk_prepare_volume(true, image_seed_both, sizeof(image_seed_both));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	pnp_prng_seed(&prng, source_bytes, sizeof(source_bytes));
+	vid = (uint16_t)pnp_prng_below(&prng, 65536U);
+	check_identity(BSWAP_16(vid), CONFIG_PNP_USB_DEFAULT_PID, DEFAULT_NAME, DEFAULT_NAME,
+		       DEFAULT_SERIAL);
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_source_calls(1);
+}
+
+/*
+ * No lend waits for a first seed: with CONFIG_PNP_START_DRIVE_LEND_FIRST the
+ * card worker lends the card for the presentation, and no look writes the
+ * seed while the host has the card.
+ */
+ZTEST(start, test_seed_lend_first)
+{
+	int64_t end;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_LEND_FIRST);
+
+	seed_both_start();
+	check_first_lend();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	k_sleep(K_TIMEOUT_ABS_MS(end + DRIVE_LOOK_MS + LATE_MS));
+	zassert_true(pnp_drive_is_lent(), "the drive is not lent");
+	zassert_equal(host_calls(HOST_CALL_CARD_READ_HEAD, NULL, 0U), 0U,
+		      "the seed file was read under the lent drive");
+	check_no_seed_file();
+	check_complete(0U, 0U);
+}
+
+/*
+ * Without CONFIG_PNP_START_DRIVE_LEND_FIRST, the look that finds the set
+ * configured writes the first seed, then lends the card.
+ */
+ZTEST(start, test_seed_lend_last)
+{
+	struct host_call write;
+	struct host_call read;
+	struct host_call lend;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_LEND_LAST);
+
+	seed_both_start();
+	lend_wait(1U, 1000, &lend);
+	calls_get(HOST_CALL_CARD_READ_HEAD, &read, 1U);
+	calls_get(HOST_CALL_CARD_WRITE, &write, 1U);
+	check_seed_read(&read, PNP_CARD_NO_FILE);
+	check_seed_write(&read, &write);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
+	zassert_true(lend.called_ms >= write.returned_ms, "lent before the seed's write returned");
+	host_drive_lun(&lun);
+	check_medium();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	check_seed_file(source_bytes, sizeof(source_bytes));
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * A first seed that the leave of the default keyboard cannot write, as the
+ * bus is suspended, then the set of both with
+ * CONFIG_PNP_START_DRIVE_LEND_FIRST: the flow lends the card before the
+ * presentation, as with nothing pending, and no look writes the seed while
+ * the host has the card. The keyboard's statement after the delay leaves the
+ * set, and its leave writes the seed between the withdraw and the removal of
+ * the set.
+ */
+ZTEST(start, test_seed_lend_later)
+{
+	struct host_call presents[2];
+	struct host_call removals[2];
+	struct host_call withdraw;
+	struct host_call quiet;
+	struct host_call write;
+	struct host_call read;
+	struct host_call lend;
+	int64_t configured;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_LEND_LATER);
+
+	disk_prepare_volume(true, image_seed_lend_later, sizeof(image_seed_lend_later));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	/* Inside the hold-off: the draw and the leave come while the bus is suspended. */
+	host_suspend();
+	zassert_ok(host_wait_removed(K_TIMEOUT_ABS_MS(host_first_config_ms() + HOLD_OFF_MS + 1000)),
+		   "the keyboard did not leave");
+	check_source_calls(1);
+	host_attach(&desc);
+	check_desc_default();
+	lend_wait(1U, 1000, &lend);
+	calls_get(HOST_CALL_REMOVE, removals, 1U);
+	check_lend_first(&lend, removals[0].returned_ms);
+	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
+	calls_get(HOST_CALL_PRESENT, presents, 2U);
+	zassert_true(presents[1].lent && (presents[1].called_ms >= lend.returned_ms),
+		     "the card was not lent before the presentation");
+
+	host_configure();
+	configured = k_uptime_get();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	k_sleep(K_TIMEOUT_ABS_MS(configured + DRIVE_LOOK_MS + LATE_MS));
+	zassert_true(pnp_drive_is_lent(), "the drive is not lent");
+	zassert_equal(host_calls(HOST_CALL_CARD_READ_HEAD, NULL, 0U), 0U,
+		      "the seed file was read under the lent drive");
+	check_no_seed_file();
+
+	/* The keyboard's statement at the delay's end. */
+	zassert_ok(host_wait_removed(
+			   K_TIMEOUT_ABS_MS(configured + DELAY_LONG_MS + DRIVE_QUIET_MS + 1000)),
+		   "the set did not leave");
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_CARD_READ_HEAD, &read, 1U);
+	calls_get(HOST_CALL_CARD_WRITE, &write, 1U);
+	calls_get(HOST_CALL_REMOVE, removals, 2U);
+	check_leave(&quiet, &withdraw, &removals[1]);
+	check_seed_read(&read, PNP_CARD_NO_FILE);
+	check_seed_write(&read, &write);
+	zassert_true((read.called_ms >= withdraw.returned_ms) &&
+			     (removals[1].called_ms >= write.returned_ms),
+		     "the seed was not written between the withdraw and the removal");
+
+	check_reconnected(true);
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	check_seed_file(source_bytes, sizeof(source_bytes));
+	check_marked();
+	check_complete(0U, 2U);
+}
+
+/*
+ * Arming by a press while a first seed waits under the lent set of both: the
+ * leave of the set, which may write, writes the seed between the withdraw and
+ * the removal of the set. The drive alone comes back with the card lent.
+ */
+ZTEST(start, test_seed_arm_write)
+{
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call quiet;
+	struct host_call write;
+	struct host_call read;
+	struct host_call lend;
+	int64_t pressed;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_ARM_WRITE);
+
+	disk_prepare_volume(true, image_seed_arm, sizeof(image_seed_arm));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_first_lend();
+	/* The draw after the hold-off, under the lent drive, then the looks inside the delay. */
+	zassert_true(WAIT_FOR(atomic_get(&source_calls) == 1, (HOLD_OFF_MS + 1000) * USEC_PER_MSEC,
+			      k_msleep(1)),
+		     "no draw");
+	k_msleep(DRIVE_LOOK_MS + LATE_MS);
+	zassert_equal(host_calls(HOST_CALL_CARD_READ_HEAD, NULL, 0U), 0U,
+		      "the seed file was read under the lent drive");
+
+	pressed = press();
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the set did not leave");
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_CARD_READ_HEAD, &read, 1U);
+	calls_get(HOST_CALL_CARD_WRITE, &write, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	TC_PRINT("pressed at %lld ms\n", pressed);
+	check_leave(&quiet, &withdraw, &removal);
+	check_seed_read(&read, PNP_CARD_NO_FILE);
+	check_seed_write(&read, &write);
+	zassert_true((read.called_ms >= withdraw.returned_ms) &&
+			     (removal.called_ms >= write.returned_ms),
+		     "the seed was not written between the withdraw and the removal");
+
+	host_attach(&desc);
+	check_desc_default();
+	lend_wait(2U, 1000, &lend);
+	check_lend_first(&lend, removal.returned_ms);
+	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+	check_medium();
+	check_seed_file(source_bytes, sizeof(source_bytes));
+	check_marked();
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+	check_drive_down(0U, 1U, 1U);
+}
+
+/*
+ * Arming by a press while a first seed waits under the lent set of both and
+ * the bus is suspended: the leave of the set may not write, and arming gives
+ * the seed up. Without CONFIG_PNP_START_DRIVE_LEND_FIRST the drive alone is
+ * presented without the card, and the look that finds it configured, whose
+ * flush comes before its lend, reads and writes no seed file.
+ */
+ZTEST(start, test_seed_arm_drop)
+{
+	struct host_call lends[2];
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_ARM_DROP);
+
+	disk_prepare_volume(true, image_seed_arm, sizeof(image_seed_arm));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	lend_wait(1U, 1000, &lends[0]);
+	zassert_ok(lends[0].ret, "the lend failed (%d)", lends[0].ret);
+	zassert_true(WAIT_FOR(atomic_get(&source_calls) == 1, (HOLD_OFF_MS + 1000) * USEC_PER_MSEC,
+			      k_msleep(1)),
+		     "no draw");
+	host_suspend();
+	(void)press();
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the set did not leave");
+	zassert_equal(host_calls(HOST_CALL_CARD_READ_HEAD, NULL, 0U), 0U,
+		      "the leave read the seed file while the bus was suspended");
+
+	host_attach(&desc);
+	check_desc_default();
+	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 1U, "lent before the configuration");
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	lend_wait(2U, 1000, &lends[1]);
+	zassert_ok(lends[1].ret, "the lend failed (%d)", lends[1].ret);
+	zassert_equal(lends[1].caller, HOST_CALLER_FLOW, "the worker lent");
+	zassert_equal(host_calls(HOST_CALL_CARD_READ_HEAD, NULL, 0U), 0U, "the seed file was read");
+	zassert_true(pnp_drive_is_lent(), "the drive is not lent");
+	host_drive_lun(&lun);
+	check_medium();
+	check_no_seed_file();
+	check_no_write();
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+	check_drive_down(0U, 1U, 1U);
+}
+
+/*
+ * A seed file that a host puts on the card after the first draw, while the
+ * bus is suspended holds the first seed back: the read after the resume finds
+ * it and gives the first seed up, so the seed is not the file's. $_RANDOM_SEED
+ * still reads the source's first two bytes, as the read takes a byte of the
+ * writer's own, and the hide removes the payload file only.
+ */
+ZTEST(start, test_seed_file_appears)
+{
+	static const uint8_t seed[] = {0x11, 0x22, 0x33};
+	struct host_call removal;
+	struct host_call read;
+	int64_t resumed;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_FILE_APPEARS);
+
+	zassert_not_equal(seed[0], source_bytes[0], "the case's file starts as the seed");
+	disk_prepare_volume(true, image_seed_appears, sizeof(image_seed_appears));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	/* Inside the hold-off: the draw comes while the bus is suspended. */
+	host_suspend();
+	zassert_true(WAIT_FOR(atomic_get(&source_calls) == 1, (HOLD_OFF_MS + 1000) * USEC_PER_MSEC,
+			      k_msleep(1)),
+		     "no draw");
+	zassert_equal(host_calls(HOST_CALL_CARD_READ_HEAD, NULL, 0U), 0U,
+		      "the seed file was read while the bus was suspended");
+	/* No card call runs while the bus is suspended. */
+	disk_seed_put(seed, sizeof(seed));
+	resumed = k_uptime_get();
+	host_resume();
+
+	calls_get(HOST_CALL_CARD_READ_HEAD, &read, 1U);
+	check_seed_read(&read, PNP_CARD_OK);
+	zassert_true(read.called_ms >= resumed, "read before the resume");
+	check_seed_value(source_bytes, sizeof(source_bytes));
+
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	calls_get(HOST_CALL_CARD_REMOVE, &removal, 1U);
+	check_card_call(&removal, PNP_CARD_OK);
+	zassert_equal(removal.file, HOST_FILE_PAYLOAD, "the hide took the seed file");
+	zassert_equal(host_calls(HOST_CALL_CARD_WRITE, NULL, 0U), 0U, "a write");
+	check_seed_file(seed, sizeof(seed));
+	check_no_file();
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * A seed from a seed file longer than 64 bytes: the hide removes the payload
+ * file, then the seed file, and the restore writes both back, the seed file
+ * with the 64 bytes of the seed.
+ */
+ZTEST(start, test_seed_hide_file)
+{
+	const struct host_report *reports;
+	struct host_call removals[2];
+	struct host_call writes[2];
+	uint8_t seed[100];
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_HIDE_FILE);
+
+	for (size_t i = 0U; i < sizeof(seed); i++) {
+		seed[i] = (uint8_t)(0x5aU + (7U * i));
+	}
+
+	disk_prepare_volume(true, image_draw_hide_restore, sizeof(image_draw_hide_restore));
+	disk_seed_put(seed, sizeof(seed));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_draws(seed, SEED_MAX, 2U);
+	(void)host_reports(&reports);
+	calls_get(HOST_CALL_CARD_REMOVE, removals, 2U);
+	calls_get(HOST_CALL_CARD_WRITE, writes, 2U);
+	check_both_files(removals);
+	check_both_files(writes);
+	zassert_true(removals[0].called_ms >= reports[0].ms, "hidden before the first key");
+	zassert_true(writes[0].called_ms >= removals[1].returned_ms,
+		     "restored before the hide returned");
+	zassert_true(writes[1].returned_ms <= reports[2].ms,
+		     "the second key came before the restore returned");
+	zassert_equal(host_calls(HOST_CALL_CARD_READ_HEAD, NULL, 0U), 0U, "the seed file was read");
+	check_source_calls(0);
+	check_file(image_draw_hide_restore, sizeof(image_draw_hide_restore));
+	check_seed_file(seed, SEED_MAX);
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * A seed from a first seed written: the look before the first key's press
+ * writes it, and from then on it is the file's. The hide removes both files,
+ * and the restore writes both back, the seed file with the source's seed.
+ */
+ZTEST(start, test_seed_hide_first)
+{
+	const struct host_report *reports;
+	struct host_call removals[2];
+	struct host_call writes[3];
+	struct host_call read;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_HIDE_FIRST);
+
+	disk_prepare_volume(true, image_draw_hide_restore, sizeof(image_draw_hide_restore));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_draws(source_bytes, sizeof(source_bytes), 2U);
+	(void)host_reports(&reports);
+	calls_get(HOST_CALL_CARD_READ_HEAD, &read, 1U);
+	calls_get(HOST_CALL_CARD_REMOVE, removals, 2U);
+	calls_get(HOST_CALL_CARD_WRITE, writes, 3U);
+	check_seed_read(&read, PNP_CARD_NO_FILE);
+	check_seed_write(&read, &writes[0]);
+	zassert_true(writes[0].returned_ms <= reports[0].ms,
+		     "the first key reached the host before the seed's write returned");
+	check_both_files(removals);
+	zassert_true(removals[0].called_ms >= reports[0].ms, "hidden before the first key");
+	check_both_files(&writes[1]);
+	zassert_true(writes[1].called_ms >= removals[1].returned_ms,
+		     "restored before the hide returned");
+	zassert_true(writes[2].returned_ms <= reports[2].ms,
+		     "the second key came before the restore returned");
+	check_file(image_draw_hide_restore, sizeof(image_draw_hide_restore));
+	check_seed_file(source_bytes, sizeof(source_bytes));
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * No seed and no seed file: the hide makes one removal, the payload file's,
+ * and the restore writes the payload file only.
+ */
+ZTEST(start, test_seed_hide_none)
+{
+	struct host_call removal;
+	struct host_call write;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_HIDE_NONE);
+
+	disk_prepare_volume(true, image_hide_restore_a, sizeof(image_hide_restore_a));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	calls_get(HOST_CALL_CARD_REMOVE, &removal, 1U);
+	calls_get(HOST_CALL_CARD_WRITE, &write, 1U);
+	check_card_call(&removal, PNP_CARD_OK);
+	check_card_call(&write, PNP_CARD_OK);
+	zassert_equal(removal.file, HOST_FILE_PAYLOAD, "the hide took the seed file");
+	zassert_equal(write.file, HOST_FILE_PAYLOAD, "the restore took the seed file");
+	zassert_true(write.called_ms >= removal.returned_ms, "restored before the hide returned");
+	zassert_equal(host_calls(HOST_CALL_CARD_READ_HEAD, NULL, 0U), 0U, "the seed file was read");
+	check_source_calls(0);
+	check_file(image_hide_restore_a, sizeof(image_hide_restore_a));
+	check_no_seed_file();
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * A hide before the first draw: the hide removes the payload file only and
+ * holds, so the draw's seed goes to no writer, and the looks around the drawn
+ * key write nothing. The restore writes the payload file, then the first
+ * seed, with its read before it.
+ */
+ZTEST(start, test_seed_hide_before)
+{
+	uint8_t expected[4][REPORT_SIZE] = {{0x00}, {0x00}, {0x00, 0x00, 0x04}, {0x00}};
+	const struct host_report *reports;
+	struct host_call writes[2];
+	struct host_call removal;
+	struct host_call read;
+	struct pnp_prng prng;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_HIDE_BEFORE);
+
+	disk_prepare_volume(true, image_seed_hide_draw, sizeof(image_seed_hide_draw));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	pnp_prng_seed(&prng, source_bytes, sizeof(source_bytes));
+	draw_reports(&prng, expected, 1U);
+
+	check_identity_default();
+	check_typed(expected, ARRAY_SIZE(expected));
+	(void)host_reports(&reports);
+	calls_get(HOST_CALL_CARD_REMOVE, &removal, 1U);
+	calls_get(HOST_CALL_CARD_WRITE, writes, 2U);
+	calls_get(HOST_CALL_CARD_READ_HEAD, &read, 1U);
+	check_card_call(&removal, PNP_CARD_OK);
+	zassert_equal(removal.file, HOST_FILE_PAYLOAD, "the hide took the seed file");
+	zassert_true(removal.returned_ms <= reports[0].ms,
+		     "the drawn key came before the hide returned");
+	check_card_call(&writes[0], PNP_CARD_OK);
+	zassert_equal(writes[0].file, HOST_FILE_PAYLOAD, "the restore took the seed file first");
+	zassert_true(writes[0].called_ms >= reports[0].ms, "restored before the drawn key");
+	check_seed_read(&read, PNP_CARD_NO_FILE);
+	zassert_true(read.called_ms >= writes[0].returned_ms,
+		     "the seed file was read before the restore");
+	check_seed_write(&read, &writes[1]);
+	zassert_true(writes[1].returned_ms <= reports[2].ms,
+		     "a came before the seed's write returned");
+	check_source_calls(1);
+	check_file(image_seed_hide_draw, sizeof(image_seed_hide_draw));
+	check_seed_file(source_bytes, sizeof(source_bytes));
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * A restore without a hide, with a seed from the seed file: the restore
+ * writes the payload file, then the seed file with the seed that the start
+ * read, in place of other bytes that a host wrote there since.
+ */
+ZTEST(start, test_seed_restore_file)
+{
+	static const uint8_t other[] = {0xaa, 0xbb, 0xcc};
+	const struct host_report *reports;
+	struct host_call writes[2];
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_RESTORE_FILE);
+
+	disk_prepare_volume(true, image_restore_a, sizeof(image_restore_a));
+	disk_seed_put(seed_counting, sizeof(seed_counting));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	/* Inside the hold-off, before the restore: no card call runs. */
+	disk_seed_remove();
+	disk_seed_put(other, sizeof(other));
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	calls_get(HOST_CALL_CARD_WRITE, writes, 2U);
+	check_both_files(writes);
+	zassert_true(writes[1].returned_ms <= reports[0].ms, "a came before the restore returned");
+	zassert_equal(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U), 0U, "a removal");
+	zassert_equal(host_calls(HOST_CALL_CARD_READ_HEAD, NULL, 0U), 0U, "the seed file was read");
+	check_file(image_restore_a, sizeof(image_restore_a));
+	check_seed_file(seed_counting, sizeof(seed_counting));
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * A hide whose removal of the payload file finds no card, with a seed from
+ * the seed file: the seed file's removal is given up without a card call, and
+ * both files stay.
+ */
+ZTEST(start, test_seed_no_card)
+{
+	struct host_call card;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_NO_CARD);
+
+	disk_prepare_volume(true, image_hide_a, sizeof(image_hide_a));
+	disk_seed_put(seed_counting, sizeof(seed_counting));
+	disk_set_init(0, 0, true);
+	/* The start's read of both files initialises the disk first, the removal second. */
+	disk_set_init_at(2U, -EIO, 0);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	calls_get(HOST_CALL_CARD_REMOVE, &card, 1U);
+	check_card_call(&card, PNP_CARD_NO_CARD);
+	zassert_equal(card.file, HOST_FILE_PAYLOAD, "the hide took the seed file first");
+	zassert_equal(host_calls(HOST_CALL_CARD_READ_HEAD, NULL, 0U), 0U, "the seed file was read");
+	check_file(image_hide_a, sizeof(image_hide_a));
+	check_seed_file(seed_counting, sizeof(seed_counting));
+	check_no_write();
+	check_complete(0U, 0U);
+}
+
+/*
+ * A restore under the lent set of both while a first seed waits: the same set
+ * enters again, and its leave writes the payload file, then the first seed
+ * with its read before it, all between the withdraw and the removal of the
+ * set. The payload file holds the image with the drawn register.
+ */
+ZTEST(start, test_seed_lent_restore)
+{
+	uint8_t expected[sizeof(image_seed_lent_restore)];
+	struct host_call writes[2];
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call quiet;
+	struct host_call read;
+	struct pnp_prng prng;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_LENT_RESTORE);
+
+	disk_prepare_volume(true, image_seed_lent_restore, sizeof(image_seed_lent_restore));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_first_lend();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	check_source_calls(1);
+
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the set did not leave");
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_CARD_WRITE, writes, 2U);
+	calls_get(HOST_CALL_CARD_READ_HEAD, &read, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	check_leave(&quiet, &withdraw, &removal);
+	check_card_call(&writes[0], PNP_CARD_OK);
+	zassert_equal(writes[0].file, HOST_FILE_PAYLOAD, "the seed came before the payload file");
+	zassert_true(writes[0].called_ms >= withdraw.returned_ms, "restored before the withdraw");
+	check_seed_read(&read, PNP_CARD_NO_FILE);
+	zassert_true(read.called_ms >= writes[0].returned_ms,
+		     "the seed file was read before the restore returned");
+	check_seed_write(&read, &writes[1]);
+	zassert_true(removal.called_ms >= writes[1].returned_ms,
+		     "removed before the seed's write returned");
+
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	pnp_prng_seed(&prng, source_bytes, sizeof(source_bytes));
+	image_with_register(expected, image_seed_lent_restore, sizeof(expected), 1U,
+			    (uint16_t)pnp_prng_below(&prng, 10U));
+	check_file(expected, sizeof(expected));
+	check_seed_file(source_bytes, sizeof(source_bytes));
+	check_marked();
+	check_complete(0U, 1U);
+}
+
+/*
+ * A first seed pending at the entry of the keyboard alone, after a leading
+ * OFF and a draw, and a seed file that a host put on the card meanwhile: the
+ * look that first finds the keyboard configured reads the seed file's first
+ * byte, its only card call, which finds the file and gives the first seed up.
+ * The read's initialisation is slow, and the host resets the bus during it,
+ * as in test_write_entry_reset_keyboard: the look counts the read as a card
+ * call, so the wait for the host does not end on what it found, and a
+ * time-out from the look after the read presents the keyboard again.
+ */
+ZTEST(start, test_seed_look_counts)
+{
+	static const uint8_t seed[] = {0x42};
+	struct host_call removal;
+	struct host_call read;
+	int64_t reset;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_LOOK_COUNTS);
+
+	disk_prepare_volume(true, image_seed_off_keyboard, sizeof(image_seed_off_keyboard));
+	disk_set_init(0, 0, true);
+	/* The start's read is the card's first initialisation, the seed file's read its second. */
+	disk_set_init_at(2U, 0, PAST_HOLD_INIT_MS);
+	flow_start_kept();
+
+	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
+		      "the kept request did not come back cancelled");
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
+	host_attach(&desc);
+	check_desc_default();
+	check_source_calls(1);
+	/* No card call runs before the configuration. */
+	disk_seed_put(seed, sizeof(seed));
+	host_configure();
+
+	/* The read runs once the card's initialisation for it has begun. */
+	zassert_true(WAIT_FOR(disk_inits() >= 2U, 1000 * USEC_PER_MSEC, k_msleep(1)),
+		     "the seed file was not read");
+	reset = k_uptime_get();
+	host_reset();
+
+	zassert_true(WAIT_FOR(host_calls(HOST_CALL_CARD_READ_HEAD, NULL, 0U) >= 1U,
+			      (PAST_HOLD_INIT_MS + 1000) * USEC_PER_MSEC, k_msleep(1)),
+		     "the read did not return");
+	calls_get(HOST_CALL_CARD_READ_HEAD, &read, 1U);
+	check_seed_read(&read, PNP_CARD_OK);
+	TC_PRINT("first configuration at %lld ms, reset at %lld ms\n", host_first_config_ms(),
+		 reset);
+	zassert_true(read.called_ms <= reset, "read after the reset");
+	zassert_true(read.returned_ms > (host_first_config_ms() + HOLD_OFF_MS),
+		     "the read returned within the hold-off");
+
+	zassert_ok(host_wait_removed(K_TIMEOUT_ABS_MS(read.returned_ms +
+						      CONFIG_PNP_START_ENUM_TIMEOUT_MS + 1000)),
+		   "the keyboard was not presented again");
+	zassert_equal(host_submit_count(), 0U, "a report was submitted");
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	TC_PRINT("the read returned at %lld ms, the time-out at %lld ms\n", read.returned_ms,
+		 removal.called_ms);
+	zassert_between_inclusive(
+		removal.called_ms - read.returned_ms, CONFIG_PNP_START_ENUM_TIMEOUT_MS,
+		CONFIG_PNP_START_ENUM_TIMEOUT_MS + LATE_MS,
+		"the time-out came %lld ms after the read", removal.called_ms - read.returned_ms);
+	zassert_equal(host_calls(HOST_CALL_CARD_READ_HEAD, NULL, 0U), 1U,
+		      "the seed file was read again");
+	zassert_equal(host_calls(HOST_CALL_CARD_WRITE, NULL, 0U), 0U, "the seed was written");
+
+	check_reconnected(true);
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	check_seed_file(seed, sizeof(seed));
+	check_no_write();
+	check_complete(1U, 1U);
+}
+
+/*
+ * A hide while a first seed waits for a key held down: the hide removes the
+ * payload file and gives the first seed up, and that holds through the release
+ * of a and the delay after it, whose looks find no key down. The restore
+ * writes the payload file, then the first seed with its read before it, all
+ * before b reaches the host.
+ */
+ZTEST(start, test_seed_held_hide)
+{
+	uint8_t expected[6][REPORT_SIZE] = {
+		{0x00, 0x00, 0x04}, {0x00, 0x00, 0x04},
+		{0x00, 0x00, 0x04}, {0x00},
+		{0x00, 0x00, 0x05}, {0x00},
+	};
+	const struct host_report *reports;
+	struct host_call writes[2];
+	struct host_call removal;
+	struct host_call read;
+	struct pnp_prng prng;
+	int64_t released;
+	int64_t gap;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_HELD_HIDE);
+
+	disk_prepare_volume(true, image_seed_held_hide, sizeof(image_seed_held_hide));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	pnp_prng_seed(&prng, source_bytes, sizeof(source_bytes));
+	expected[1][3] = (uint8_t)(HID_KEY_A + pnp_prng_below(&prng, LETTERS));
+	zassert_not_equal(expected[1][3], HID_KEY_A, "the random key is the held one");
+
+	check_identity_default();
+	check_typed(expected, ARRAY_SIZE(expected));
+	(void)host_reports(&reports);
+	/* The release of a: the first report submitted after the one before it came. */
+	released = host_first_submit_ms(reports[2].ms + 1);
+	calls_get(HOST_CALL_CARD_REMOVE, &removal, 1U);
+	calls_get(HOST_CALL_CARD_WRITE, writes, 2U);
+	calls_get(HOST_CALL_CARD_READ_HEAD, &read, 1U);
+	check_card_call(&removal, PNP_CARD_OK);
+	zassert_equal(removal.file, HOST_FILE_PAYLOAD, "the hide took the seed file");
+	zassert_true(removal.returned_ms <= released, "a was let go before the hide returned");
+	check_card_call(&writes[0], PNP_CARD_OK);
+	zassert_equal(writes[0].file, HOST_FILE_PAYLOAD, "the restore took the seed file first");
+	zassert_true(host_looks(released, writes[0].called_ms, &gap) > 0U,
+		     "no look between the release of a and the restore");
+	check_seed_read(&read, PNP_CARD_NO_FILE);
+	zassert_true(read.called_ms >= writes[0].returned_ms,
+		     "the seed file was read before the restore");
+	check_seed_write(&read, &writes[1]);
+	zassert_true(writes[1].returned_ms <= reports[4].ms,
+		     "b reached the host before the seed's write returned");
+	check_source_calls(1);
+	check_file(image_seed_held_hide, sizeof(image_seed_held_hide));
+	check_seed_file(source_bytes, sizeof(source_bytes));
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * A first seed whose read of the seed file's first byte finds no card: the
+ * read fails otherwise than with no such file, which gives the first seed up,
+ * and nothing is written. No look after it reads the seed file again, the one
+ * before the press of a included, with no key down, and the seed is not the
+ * file's: the hide removes the payload file only.
+ */
+ZTEST(start, test_seed_read_fails)
+{
+	uint8_t expected[6][REPORT_SIZE] = {
+		{0x00}, {0x00}, {0x00, 0x00, 0x04}, {0x00}, {0x00, 0x00, 0x05}, {0x00},
+	};
+	struct host_call removal;
+	struct host_call read;
+	struct pnp_prng prng;
+	int64_t end;
+	int64_t gap;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_READ_FAILS);
+
+	disk_prepare_volume(true, image_seed_draw_hide, sizeof(image_seed_draw_hide));
+	disk_set_init(0, 0, true);
+	/* The start's read is the card's first initialisation, the seed file's read its second. */
+	disk_set_init_at(2U, -EIO, 0);
+	flow_start_kept();
+
+	pnp_prng_seed(&prng, source_bytes, sizeof(source_bytes));
+	draw_reports(&prng, expected, 1U);
+
+	check_identity_default();
+	check_typed(expected, ARRAY_SIZE(expected));
+	calls_get(HOST_CALL_CARD_READ_HEAD, &read, 1U);
+	calls_get(HOST_CALL_CARD_REMOVE, &removal, 1U);
+	check_seed_read(&read, PNP_CARD_NO_CARD);
+	check_card_call(&removal, PNP_CARD_OK);
+	zassert_equal(removal.file, HOST_FILE_PAYLOAD, "the hide took the seed file");
+
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	zassert_true(host_looks(read.returned_ms, end, &gap) > 0U, "no look after the read");
+	zassert_equal(host_calls(HOST_CALL_CARD_READ_HEAD, NULL, 0U), 1U,
+		      "the seed file was read again");
+	zassert_equal(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U), 1U, "a second removal");
+	zassert_equal(host_calls(HOST_CALL_CARD_WRITE, NULL, 0U), 0U, "a write");
+	check_source_calls(1);
+	check_no_file();
+	check_no_seed_file();
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * A first seed whose write fails at the disk: the write is made once. No look
+ * after it reads or writes the seed file again, the one before the press of a
+ * included, with no key down, and the seed is not the file's: the hide removes
+ * the payload file only.
+ */
+ZTEST(start, test_seed_write_fails)
+{
+	uint8_t expected[6][REPORT_SIZE] = {
+		{0x00}, {0x00}, {0x00, 0x00, 0x04}, {0x00}, {0x00, 0x00, 0x05}, {0x00},
+	};
+	struct host_call removal;
+	struct host_call write;
+	struct host_call read;
+	struct pnp_prng prng;
+	int64_t end;
+	int64_t gap;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_WRITE_FAILS);
+
+	disk_prepare_volume(true, image_seed_draw_hide, sizeof(image_seed_draw_hide));
+	disk_set_init(0, 0, true);
+	/* The flow writes nothing before the first seed: the disk's first write is the seed's. */
+	disk_set_write_fail(1U, -EIO);
+	flow_start_kept();
+
+	pnp_prng_seed(&prng, source_bytes, sizeof(source_bytes));
+	draw_reports(&prng, expected, 1U);
+
+	check_identity_default();
+	check_typed(expected, ARRAY_SIZE(expected));
+	calls_get(HOST_CALL_CARD_READ_HEAD, &read, 1U);
+	calls_get(HOST_CALL_CARD_WRITE, &write, 1U);
+	calls_get(HOST_CALL_CARD_REMOVE, &removal, 1U);
+	check_seed_read(&read, PNP_CARD_NO_FILE);
+	check_card_call(&write, PNP_CARD_FAILED);
+	zassert_equal(write.file, HOST_FILE_SEED, "the write took the payload's file");
+	zassert_true(write.called_ms >= read.returned_ms, "written before the read returned");
+	check_card_call(&removal, PNP_CARD_OK);
+	zassert_equal(removal.file, HOST_FILE_PAYLOAD, "the hide took the seed file");
+
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	zassert_true(host_looks(write.returned_ms, end, &gap) > 0U, "no look after the write");
+	zassert_equal(host_calls(HOST_CALL_CARD_READ_HEAD, NULL, 0U), 1U,
+		      "the seed file was read again");
+	zassert_equal(host_calls(HOST_CALL_CARD_WRITE, NULL, 0U), 1U, "the seed was written again");
+	zassert_equal(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U), 1U, "a second removal");
+	check_source_calls(1);
+	check_no_file();
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * Arming with a hide pending under the lent drive alone and the bus suspended,
+ * as in test_button_write_suspended, with a seed from the seed file: the hide
+ * has the seed file's removal pending beside the payload file's, and arming
+ * drops both. The armed drive stays lent, so no card call would show work left
+ * pending: the case asks the card writer, as the flow does. The host keeps the
+ * drive, lent, with both files in place, also after the resume.
+ */
+ZTEST(start, test_seed_arm_hide)
+{
+	int64_t resumed;
+	int64_t pressed;
+	int64_t end;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_ARM_HIDE);
+
+	disk_prepare_volume(true, image_button_lent_hide, sizeof(image_button_lent_hide));
+	disk_seed_put(seed_counting, sizeof(seed_counting));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	check_first_lend();
+	host_suspend();
+
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	zassert_true(pnp_drive_is_lent(), "the drive is not lent");
+	zassert_true(start_write_pending(), "the hide is not pending");
+	pressed = press_at(end + 100);
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	zassert_equal(host_wait_removed(K_TIMEOUT_ABS_MS(pressed + QUIET_MS)), -EAGAIN,
+		      "the drive left the bus");
+	zassert_equal(host_calls(HOST_CALL_QUIET, NULL, 0U), 0U, "the flow waited for a pause");
+	zassert_equal(host_calls(HOST_CALL_WITHDRAW, NULL, 0U), 0U, "the drive was withdrawn");
+	zassert_true(pnp_drive_is_lent(), "the drive is not lent");
+	zassert_false(start_write_pending(), "arming left work pending");
+
+	resumed = k_uptime_get();
+	host_resume();
+	k_sleep(K_TIMEOUT_ABS_MS(resumed + DRIVE_LOOK_MS + LATE_MS));
+	zassert_equal(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U), 0U, "a file was removed");
+	zassert_equal(host_calls(HOST_CALL_CARD_WRITE, NULL, 0U), 0U, "a file was written");
+	zassert_equal(host_calls(HOST_CALL_CARD_READ_HEAD, NULL, 0U), 0U, "the seed file was read");
+	zassert_equal(disk_writes(), 0U, "%u writes", disk_writes());
+	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 1U, "the card was lent again");
+	check_file(image_button_lent_hide, sizeof(image_button_lent_hide));
+	check_seed_file(seed_counting, sizeof(seed_counting));
+	host_drive_lun(&lun);
+	check_medium();
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+	check_drive_down(0U, 0U, 1U);
+}
+
+/*
+ * A suspend during the first card call of a flush that has the seed file's
+ * work as well: a hide with a seed from the seed file, a removal of the
+ * payload file whose initialisation of the card is slow, as in
+ * test_write_entry_reset_keyboard, and a host that suspends the bus during
+ * it. The flush asks again before the seed file's call and leaves that work
+ * pending: no removal of the seed file while the suspend lasts. A look after
+ * the resume removes the seed file, before a reaches the host.
+ */
+ZTEST(start, test_seed_hide_suspend)
+{
+	const struct host_report *reports;
+	struct host_call removals[2];
+	int64_t resumed;
+	int64_t gap;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_HIDE_SUSPEND);
+
+	disk_prepare_volume(true, image_hide_a, sizeof(image_hide_a));
+	disk_seed_put(seed_counting, sizeof(seed_counting));
+	disk_set_init(0, 0, true);
+	/* The start's read of both files initialises the disk first, the removal second. */
+	disk_set_init_at(2U, 0, PAST_HOLD_INIT_MS);
+	flow_start_kept();
+
+	check_identity_default();
+	/* The removal runs once the card's initialisation for it has begun. */
+	zassert_true(WAIT_FOR(disk_inits() >= 2U, 1000 * USEC_PER_MSEC, k_msleep(1)),
+		     "the payload file was not removed");
+	host_suspend();
+	zassert_true(WAIT_FOR(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U) >= 1U,
+			      (PAST_HOLD_INIT_MS + 1000) * USEC_PER_MSEC, k_msleep(1)),
+		     "the removal did not return");
+	k_msleep(SUSPEND_SHORT_MS);
+	zassert_equal(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U), 1U,
+		      "the seed file was removed while the bus was suspended");
+
+	resumed = k_uptime_get();
+	host_resume();
+	calls_get(HOST_CALL_CARD_REMOVE, removals, 2U);
+	check_both_files(removals);
+	zassert_true(removals[1].called_ms >= resumed,
+		     "the seed file was removed before the resume");
+	zassert_true(host_looks(resumed, removals[1].called_ms, &gap) > 0U,
+		     "no look between the resume and the seed file's removal");
+
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)host_reports(&reports);
+	zassert_true(removals[1].returned_ms <= reports[0].ms,
+		     "a reached the host before the seed file's removal returned");
+	check_no_file();
+	check_no_seed_file();
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * A suspend during the read before a first seed's write: the payload's first
+ * draw with no seed file, a read whose initialisation of the card is slow, as
+ * in test_seed_look_counts, and a host that suspends the bus during it. The
+ * read finds no file, but the flush asks again before the write and keeps the
+ * first seed: no write while the suspend lasts. A look after the resume reads
+ * again, then writes the seed, before the drawn key reaches the host.
+ */
+ZTEST(start, test_seed_read_suspend)
+{
+	const struct host_report *reports;
+	struct host_call reads[2];
+	struct host_call write;
+	int64_t resumed;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_READ_SUSPEND);
+
+	disk_prepare_volume(true, image_draws, sizeof(image_draws));
+	disk_set_init(0, 0, true);
+	/* The start's read is the card's first initialisation, the seed file's read its second. */
+	disk_set_init_at(2U, 0, PAST_HOLD_INIT_MS);
+	flow_start_kept();
+
+	check_identity_default();
+	/* The read runs once the card's initialisation for it has begun. */
+	zassert_true(WAIT_FOR(disk_inits() >= 2U, 1000 * USEC_PER_MSEC, k_msleep(1)),
+		     "the seed file was not read");
+	host_suspend();
+	zassert_true(WAIT_FOR(host_calls(HOST_CALL_CARD_READ_HEAD, NULL, 0U) >= 1U,
+			      (PAST_HOLD_INIT_MS + 1000) * USEC_PER_MSEC, k_msleep(1)),
+		     "the read did not return");
+	calls_get(HOST_CALL_CARD_READ_HEAD, reads, 1U);
+	check_seed_read(&reads[0], PNP_CARD_NO_FILE);
+	k_msleep(SUSPEND_SHORT_MS);
+	zassert_equal(host_calls(HOST_CALL_CARD_WRITE, NULL, 0U), 0U,
+		      "the seed was written while the bus was suspended");
+	zassert_equal(host_calls(HOST_CALL_CARD_READ_HEAD, NULL, 0U), 1U,
+		      "the seed file was read again while the bus was suspended");
+
+	resumed = k_uptime_get();
+	host_resume();
+	calls_get(HOST_CALL_CARD_READ_HEAD, reads, 2U);
+	calls_get(HOST_CALL_CARD_WRITE, &write, 1U);
+	check_seed_read(&reads[1], PNP_CARD_NO_FILE);
+	zassert_true(reads[1].called_ms >= resumed, "read again before the resume");
+	check_seed_write(&reads[1], &write);
+
+	check_draws(source_bytes, sizeof(source_bytes), DRAW_KEYS);
+	(void)host_reports(&reports);
+	zassert_true(write.returned_ms <= reports[0].ms,
+		     "the first key reached the host before the seed's write returned");
+	check_source_calls(1);
+	check_seed_file(source_bytes, sizeof(source_bytes));
+	check_marked();
+	check_complete(0U, 0U);
 }
 
 static void *start_setup(void)

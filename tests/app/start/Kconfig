@@ -585,6 +585,72 @@ config TEST_START_SEED_IDENTIFIERS
 config TEST_START_SEED_UNREADABLE
 	bool "A seed file that the card cannot read"
 
+config TEST_START_SEED_HELD
+	bool "A first seed made while a key is held down"
+
+config TEST_START_SEED_HELD_STORAGE
+	bool "A key held down at the leave for the drive alone"
+
+config TEST_START_SEED_LEND_FIRST
+	bool "A first seed and the lend for the first presentation"
+
+config TEST_START_SEED_LEND_LAST
+	bool "A first seed and the lend at the first look"
+
+config TEST_START_SEED_LEND_LATER
+	bool "A first seed and the lend before a later presentation"
+
+config TEST_START_SEED_ARM_WRITE
+	bool "A first seed written at the leave of arming"
+
+config TEST_START_SEED_ARM_DROP
+	bool "A first seed given up at arming"
+
+config TEST_START_SEED_FILE_APPEARS
+	bool "A seed file that appears before the first seed's write"
+
+config TEST_START_SEED_HIDE_FILE
+	bool "Hide and restore with a seed from the seed file"
+
+config TEST_START_SEED_HIDE_FIRST
+	bool "Hide and restore after a first seed was written"
+
+config TEST_START_SEED_HIDE_NONE
+	bool "Hide and restore with no seed and no seed file"
+
+config TEST_START_SEED_HIDE_BEFORE
+	bool "A hide before the first draw"
+
+config TEST_START_SEED_RESTORE_FILE
+	bool "A restore without a hide, with a seed from the seed file"
+
+config TEST_START_SEED_NO_CARD
+	bool "A hide that finds no card, with a seed from the seed file"
+
+config TEST_START_SEED_LENT_RESTORE
+	bool "A restore under a lent drive with a first seed pending"
+
+config TEST_START_SEED_LOOK_COUNTS
+	bool "A slow read before a first seed at the entry of a keyboard"
+
+config TEST_START_SEED_HELD_HIDE
+	bool "A hide while a first seed waits for a key held down"
+
+config TEST_START_SEED_READ_FAILS
+	bool "A first seed whose read finds no card"
+
+config TEST_START_SEED_WRITE_FAILS
+	bool "A first seed whose write fails"
+
+config TEST_START_SEED_ARM_HIDE
+	bool "Arming that drops a hide of both files under a lent drive"
+
+config TEST_START_SEED_HIDE_SUSPEND
+	bool "A suspend during the payload file's removal, before the seed file's"
+
+config TEST_START_SEED_READ_SUSPEND
+	bool "A suspend during the read before a first seed's write"
+
 endchoice
 
 rsource "../../../app/Kconfig.start"

@@ -42,13 +42,13 @@ target_include_directories(app PRIVATE ${FLOW_DIR} ${BOT_DIR})
 # through one of the host, which can withhold a message or hand it one. The
 # host records the time of each look of the flow, through the call of the
 # keyboard's suspend state that each look makes, and each lend, withdraw,
-# wait for a pause of the host, presentation and removal of a set, and each
-# write and removal of the payload's file on the card, that the flow or the
-# card worker makes, with the thread that made it, and fails a presentation
-# where a case asks. It also records the first look after its latest
-# configuration, and when its latest command to the drive went out and the
-# status of a command came last. The host calls the __real_ functions, so a
-# lost --wrap fails the link.
+# wait for a pause of the host, presentation and removal of a set, each write
+# and removal of a file on the card and each read of one file's head alone,
+# that the flow or the card worker makes, with the thread that made it and the
+# file that it took, and fails a presentation where a case asks. It also
+# records the first look after its latest configuration, and when its latest
+# command to the drive went out and the status of a command came last. The
+# host calls the __real_ functions, so a lost --wrap fails the link.
 zephyr_link_libraries(
   -Wl,--wrap=usbd_disable
   -Wl,--wrap=pnp_usb_early_disconnect
@@ -62,6 +62,7 @@ zephyr_link_libraries(
   -Wl,--wrap=pnp_drive_wait_quiet
   -Wl,--wrap=pnp_card_write
   -Wl,--wrap=pnp_card_remove
+  -Wl,--wrap=pnp_card_read_head
 )
 
 # The flow gives the drive the application's version as its revision. The

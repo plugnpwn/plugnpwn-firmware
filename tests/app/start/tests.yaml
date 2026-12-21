@@ -561,3 +561,39 @@ tests:
   app.start.wait_armed:
     extra_configs:
       - CONFIG_TEST_START_WAIT_ARMED=y
+  app.start.seed_session:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_SESSION=y
+  app.start.seed_file:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_FILE=y
+  app.start.seed_file_long:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_FILE_LONG=y
+  app.start.seed_file_byte:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_FILE_BYTE=y
+  app.start.seed_made:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_MADE=y
+  app.start.seed_file_empty:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_FILE_EMPTY=y
+  app.start.seed_source_fails:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_SOURCE_FAILS=y
+  app.start.seed_never:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_NEVER=y
+  app.start.seed_restart:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_RESTART=y
+  app.start.seed_jitter:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_JITTER=y
+  app.start.seed_identifiers:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_IDENTIFIERS=y
+  app.start.seed_unreadable:
+    extra_configs:
+      - CONFIG_TEST_START_SEED_UNREADABLE=y

@@ -7,12 +7,15 @@
  * The card worker: one thread per start of the chip, which does its jobs in
  * order and then ends.
  *
- * The first job, after a power-on only, reads the payload file whole and
- * signals; the card library gives the card back before it returns. The flow
- * waits for the signal in short slices and reads the early connect's status
- * after each, so that the read ends in time for a request of the host that
- * the device keeps unanswered. A result that comes after the deadline is
- * dropped, and the worker goes on to its next job when the read ends.
+ * The first job, after a power-on only, reads the payload file whole and the
+ * seed file's first bytes, and signals; the card library gives the card back
+ * before it returns. Both files come in one session of the card: each session
+ * initialises the card anew, and the start's deadline leaves no time for a
+ * second. The flow waits for the signal in short slices and reads the early
+ * connect's status after each, so that the read ends in time for a request of
+ * the host that the device keeps unanswered. A result that comes after the
+ * deadline is dropped, and the worker goes on to its next job when the read
+ * ends.
  *
  * The second job waits, without polling, for the runner's one word: lend the
  * card for the first presentation, or end. A word given while the read still
@@ -38,10 +41,10 @@
 
 /*
  * The worker carries the read and then the lend, and both initialise the
- * card. In emulation, against a test disk in RAM, the read used at most 416
- * bytes of the stack, and a lend without a read at most 272. On the board the
- * SD stack's initialisation of the card comes on top of either: the first run
- * on the board has to confirm that the size leaves room for it.
+ * card. In emulation, against a test disk in RAM, the read of both files used
+ * at most 440 bytes of the stack, and a lend without a read at most 280. On
+ * the board the SD stack's initialisation of the card comes on top of either:
+ * the first run on the board has to confirm that the size leaves room for it.
  */
 #define CARD_STACK_SIZE 2048
 
@@ -67,6 +70,9 @@ BUILD_ASSERT(CONFIG_MAIN_THREAD_PRIORITY >= 0, "the runner must be preemptible")
 static K_THREAD_STACK_DEFINE(card_stack, CARD_STACK_SIZE);
 static struct k_thread card_thread;
 static struct pnp_card_result card_result;
+/* The seed file's first bytes and the result of their read: the read's too. */
+static uint8_t seed_head[SEED_MAX];
+static struct pnp_card_result seed_result;
 static int lend_result;
 
 /*
@@ -74,7 +80,7 @@ static int lend_result;
  * the runner reads a result only after a wait or a test of the event object
  * has returned that bit. Both calls take the object's lock, which orders the
  * write before the read; no bit is ever cleared, and a result never changes
- * once its bit is posted.
+ * once its bit is posted. The read's bit tells of both files.
  */
 static K_EVENT_DEFINE(worker_events);
 
@@ -94,7 +100,8 @@ static void card_entry(void *p1, void *p2, void *p3)
 	ARG_UNUSED(p3);
 
 	if (read) {
-		pnp_card_read(CARD_DISK, CARD_MOUNT, CARD_PATH, &card_result);
+		pnp_card_read_with_head(CARD_DISK, CARD_MOUNT, CARD_PATH, SEED_PATH, seed_head,
+					sizeof(seed_head), &card_result, &seed_result);
 		(void)k_event_post(&worker_events, WORKER_READ_DONE);
 	}
 
@@ -168,6 +175,14 @@ bool start_card_wait(int64_t read_start, struct pnp_card_result *res)
 	*res = card_result;
 
 	return true;
+}
+
+/* After start_card_wait() returned true: the runner has seen the read's bit. */
+const uint8_t *start_card_seed(struct pnp_card_result *res)
+{
+	*res = seed_result;
+
+	return seed_head;
 }
 
 /* The runner gives its word once per start of the chip. */

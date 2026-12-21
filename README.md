@@ -104,6 +104,19 @@ or a press within the cooldown, ends no wait. While the payload waits for anythi
 button, a press can run its button handler, and an event of the wait during the handler ends
 the wait once the handler is over.
 
+Every draw of a payload, a random value or, while the payload has jitter on, the pause after
+each release of keys, comes from one sequence of seeded pseudo-random numbers, those of the
+library under `lib/prng/` described below. At a power-on the application reads the first
+bytes of `seed.bin` at the root of the card, up to 64, in the same read as `inject.bin`, and
+seeds the sequence with them before the payload's first statement: the same file replays the
+same draws, on every device, and a restart of the payload goes on with the sequence. A
+payload reads the seed's first two bytes as a number, the first as the low byte, or the one
+byte of a seed of one byte. Without those bytes, because the card has no `seed.bin`, an empty
+one or one that cannot be read, the payload's first use of the sequence, a draw or a read of
+the seed, makes a seed of 16 bytes from the board's entropy source, or from the clocks should
+that fail. The application keeps that seed in RAM only, so such a start makes a new one at
+every power-on.
+
 So far the repository has the board definition of the device, `plugnpwn/rp2350a/m33_0`
 (see [its page](boards/plugnpwn/plugnpwn/README.md)). The application builds for it; it has
 not run on the device.
@@ -147,9 +160,9 @@ It builds for the device's board, under the drive function as well, but has not 
 
 A library under `lib/prng/` gives seeded pseudo-random numbers: a seed of any length fixes
 the whole sequence, the same on every device, and a draw below a bound gives each result
-with the same chance. It is not for keys or secrets. The application does not use it yet.
-It has run only in emulation, in QEMU. It builds for the device's board but has not run
-there.
+with the same chance. It is not for keys or secrets. The application draws a payload's random
+values and jitter pauses from it. It has run only in emulation, in QEMU. It builds for the
+device's board but has not run there.
 
 A library under `lib/status_led/` drives the device's two-colour LED. It shows the colour
 that a payload sets, under ranked indications with blink patterns, and it never lights

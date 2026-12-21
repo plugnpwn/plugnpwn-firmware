@@ -549,6 +549,42 @@ config TEST_START_WAIT_STORAGE_AT_ONCE
 config TEST_START_WAIT_ARMED
 	bool "Commands of the host to an armed device"
 
+config TEST_START_SEED_SESSION
+	bool "The payload and a seed file in one session of the card"
+
+config TEST_START_SEED_FILE
+	bool "Draws from a seed file of 16 bytes"
+
+config TEST_START_SEED_FILE_LONG
+	bool "Draws from the first 64 bytes of a longer seed file"
+
+config TEST_START_SEED_FILE_BYTE
+	bool "Draws from a seed file of one byte"
+
+config TEST_START_SEED_MADE
+	bool "Draws from a seed that the first draw makes"
+
+config TEST_START_SEED_FILE_EMPTY
+	bool "A seed file of no byte"
+
+config TEST_START_SEED_SOURCE_FAILS
+	bool "A first draw whose entropy source fails"
+
+config TEST_START_SEED_NEVER
+	bool "A payload that never draws"
+
+config TEST_START_SEED_RESTART
+	bool "Draws that go on across restarts of the payload"
+
+config TEST_START_SEED_JITTER
+	bool "Jitter gaps and random keys from one generator"
+
+config TEST_START_SEED_IDENTIFIERS
+	bool "A leading statement with drawn ids and strings"
+
+config TEST_START_SEED_UNREADABLE
+	bool "A seed file that the card cannot read"
+
 endchoice
 
 rsource "../../../app/Kconfig.start"

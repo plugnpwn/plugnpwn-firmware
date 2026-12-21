@@ -633,6 +633,9 @@ static void load(size_t len)
 		return;
 	}
 
+	/* The seed of the draws, from the read of the start: only a payload that runs takes it. */
+	start_seed_take();
+
 	/* A step changes no byte of the image but a register of the pool, in its head. */
 	start_write_image(image, sizeof(image), len, 2U * pnp_vm_start(&vm));
 

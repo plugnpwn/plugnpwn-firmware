@@ -12,7 +12,8 @@
  * has the device configured, the bus is not suspended and the firmware owns
  * the card. keyboard.c presents the personas, lends the card to the host,
  * looks at the set presented and waits for the host. port.c carries out the
- * payload's effects, and led.c keeps the status LED's categories. storage.c
+ * payload's effects, and seed.c keeps the seed of the payload's draws and
+ * their generator. led.c keeps the status LED's categories. storage.c
  * counts down the host's activity on the drive while a set with the drive is
  * configured, for the payload and the LED. button.c records the presses of
  * the device's button and keeps the payload's press variable.
@@ -36,6 +37,15 @@
 #define CARD_DISK  "SD"
 #define CARD_MOUNT "/SD:"
 #define CARD_PATH  CARD_MOUNT "/inject.bin"
+/* The seed file: its first bytes seed the payload's draws. */
+#define SEED_PATH  CARD_MOUNT "/seed.bin"
+
+/*
+ * The most bytes of the seed file that the start reads, and the bytes of a
+ * seed that a use makes.
+ */
+#define SEED_MAX  64U
+#define SEED_MADE 16U
 
 /* led.c */
 
@@ -85,6 +95,12 @@ void start_led_arm(void);
 
 int64_t start_card_begin(bool read);
 bool start_card_wait(int64_t read_start, struct pnp_card_result *res);
+/*
+ * The read of the seed file's first bytes, which the start made beside the
+ * payload's: copies its result to @p res and returns the bytes, SEED_MAX of
+ * room. Valid once start_card_wait() has returned true.
+ */
+const uint8_t *start_card_seed(struct pnp_card_result *res);
 void start_card_word(bool lend);
 void start_card_lend_wait_deadline(void);
 void start_card_lend_wait(void);
@@ -152,6 +168,21 @@ bool start_keyboard_can_send(int64_t *deadline_ms);
 
 extern const struct pnp_vm_port start_port;
 void start_release_keys(void);
+
+/* seed.c */
+
+/* Takes the start's read of the seed file, before the machine's first step. */
+void start_seed_take(void);
+/* A draw below @p bound, from 1 to 65536: a use. */
+uint32_t start_seed_random(uint32_t bound);
+/* $_RANDOM_SEED: the seed's first two bytes, little-endian, or its one byte. A use. */
+uint16_t start_seed_value(void);
+/*
+ * Fills @p bytes from the entropy source; true when it gave them. seed.c
+ * defines it where the devicetree chooses an entropy device; an image without
+ * one supplies it, or does not link.
+ */
+bool start_seed_source(uint8_t bytes[SEED_MADE]);
 
 /* storage.c */
 

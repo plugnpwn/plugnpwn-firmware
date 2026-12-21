@@ -20,7 +20,9 @@
  * card worker both lend the card, and the record of each card call names the
  * thread that made it. The device's button is a device of the test, which
  * reports its key events itself: the flow's callback runs in the test's
- * thread, which preempts the flow's.
+ * thread, which preempts the flow's. The test's target chooses no entropy
+ * device: the test is the flow's entropy source, which gives the same 16
+ * bytes in every case, or fails where the case asks.
  *
  * Where a test vector of the interpreter has the payload's source, the image
  * is that vector's; the others follow the interpreter's image format, with
@@ -45,6 +47,7 @@
 
 #include <plugnpwn/card.h>
 #include <plugnpwn/drive.h>
+#include <plugnpwn/prng.h>
 #include <plugnpwn/status_led.h>
 #include <plugnpwn/supervisor.h>
 #include <plugnpwn/usb_device.h>
@@ -222,6 +225,9 @@ BUILD_ASSERT(((SLOW_INIT_MS / DRIVE_LOOK_MS) + 2) <= LEND_RECORDS,
 
 /* $_BUTTON_PUSH_RECEIVED. */
 #define ID_BUTTON_PUSH 0x4284U
+
+/* $_RANDOM_SEED. */
+#define ID_RANDOM_SEED 0x42F2U
 
 /*
  * While a set with the drive is configured, the host's storage countdown runs
@@ -2151,6 +2157,99 @@ static const uint8_t image_wait_idle_over[] = {
 	0xf3, 0xf3, 0xf3, 0xf3,
 	0x06, 0x00, 0xe7, 0xe9, 0x00, 0x01, 0xef, 0xea, 0x07, 0x00,
 };
+
+/*
+ * The map of the random keys as vector random/map-without-its-word writes it:
+ * the pool's last 36 registers, the keys of a to z, then those of 1 to 0, each
+ * with the shift.
+ */
+#define RANDOM_MAP                                                                            \
+	0xe8, 0xe8,                                                                           \
+	0x04, 0x02, 0x05, 0x02, 0x06, 0x02, 0x07, 0x02, 0x08, 0x02, 0x09, 0x02, 0x0a, 0x02,   \
+	0x0b, 0x02, 0x0c, 0x02, 0x0d, 0x02, 0x0e, 0x02, 0x0f, 0x02, 0x10, 0x02, 0x11, 0x02,   \
+	0x12, 0x02, 0x13, 0x02, 0x14, 0x02, 0x15, 0x02, 0x16, 0x02, 0x17, 0x02, 0x18, 0x02,   \
+	0x19, 0x02, 0x1a, 0x02, 0x1b, 0x02, 0x1c, 0x02, 0x1d, 0x02, 0x1e, 0x02, 0x1f, 0x02,   \
+	0x20, 0x02, 0x21, 0x02, 0x22, 0x02, 0x23, 0x02, 0x24, 0x02, 0x25, 0x02, 0x26, 0x02,   \
+	0x27, 0x02,                                                                           \
+	0xe8, 0xe8
+
+/* INJECT_VAR $_RANDOM_LOWER_LETTER_KEYCODE, as that vector writes it. */
+#define RANDOM_KEY 0xe9, 0xe9, 0xfa, 0x42
+
+/*
+ * INJECT_VAR $_RANDOM_LOWER_LETTER_KEYCODE, eight times
+ *
+ * Each read draws a number below 26 and types the key of a to z in its slot,
+ * with the shift cleared.
+ */
+static const uint8_t image_draws[] = {
+	RANDOM_MAP,
+	RANDOM_KEY, RANDOM_KEY, RANDOM_KEY, RANDOM_KEY,
+	RANDOM_KEY, RANDOM_KEY, RANDOM_KEY, RANDOM_KEY,
+};
+
+/* The keys that image_draws types. */
+#define DRAW_KEYS 8U
+
+/*
+ * INJECT_VAR $_RANDOM_LOWER_LETTER_KEYCODE
+ * RESTART_PAYLOAD
+ *
+ * The restart as in image_restart: each run types one key, and the draws go
+ * on from run to run.
+ */
+static const uint8_t image_draw_restart[] = {
+	RANDOM_MAP,
+	RANDOM_KEY, 0xea, 0xf1,
+};
+
+/*
+ * $_JITTER_ENABLED = TRUE
+ * STRING ab
+ * INJECT_VAR $_RANDOM_LOWER_LETTER_KEYCODE
+ * INJECT_VAR $_RANDOM_LOWER_LETTER_KEYCODE
+ *
+ * The write as vector jitter/every-gap writes it. Each release starts a gap
+ * of one draw from 0 to the jitter maximum, 20 ms until the payload writes it,
+ * and each read waits for the gap before it draws its key.
+ */
+static const uint8_t image_jitter_draws[] = {
+	RANDOM_MAP,
+	0xe8, 0x01, 0xa2, 0x42, 0x68, 0x42, 0x00, 0x00,
+	0x04, 0x00, 0x05, 0x00,
+	RANDOM_KEY, RANDOM_KEY,
+};
+
+/* The jitter maximum until the payload writes it, in milliseconds. */
+#define JITTER_MAX_MS 20U
+
+/*
+ * ATTACKMODE HID VID_RANDOM PID_RANDOM MAN_RANDOM_UPPER RANDOM_UPPER SERIAL_RANDOM_DIGIT
+ *
+ * Vector random/identifiers: the vendor and product ids are drawn below 65536,
+ * each letter of the manufacturer below 26 and the serial number's digit below
+ * 10, in that order. The product string is the default.
+ */
+static const uint8_t image_identifiers[] = {
+	0xf1, 0xf1, 0xf5, 0xf5, 0xf3, 0x42, 0xf6, 0xf6, 0xf3, 0x42,
+	0xf9, 0xf9, 0xf5, 0x42, 0xf5, 0x42, 0xf9, 0xf9, 0xfb, 0xfb, 0xf7, 0x42, 0xfb, 0xfb,
+	0xf1, 0xf1,
+};
+
+/*
+ * INJECT_VAR $_RANDOM_LOWER_LETTER_KEYCODE
+ * HIDE_PAYLOAD
+ * RESTORE_PAYLOAD
+ * DELAY 500
+ * INJECT_VAR $_RANDOM_LOWER_LETTER_KEYCODE
+ *
+ * The hide and the restore as vector v1/device-storage-payload writes them,
+ * the delay as in image_delay.
+ */
+static const uint8_t image_draw_hide_restore[] = {
+	RANDOM_MAP,
+	RANDOM_KEY, 0xf8, 0xe9, 0xf9, 0xe9, 0x00, 0xff, 0x00, 0xf5, RANDOM_KEY,
+};
 /* clang-format on */
 
 /* The delay of image_red_long_delay. */
@@ -2208,6 +2307,28 @@ static const uint8_t classes_both[] = {USB_BCC_HID, USB_BCC_MASS_STORAGE};
 enum pnp_start_cause pnp_supervisor_start_cause(void)
 {
 	return start_cause;
+}
+
+/* The bytes that the entropy source gives in every case; a case sets whether it fails. */
+static const uint8_t source_bytes[SEED_MADE] = {
+	0x9e, 0x37, 0x79, 0xb9, 0x7f, 0x4a, 0x7c, 0x15,
+	0xf3, 0x9c, 0xc0, 0x60, 0x5c, 0xed, 0xc8, 0x34,
+};
+
+static bool source_fails;
+static atomic_t source_calls;
+
+/*
+ * The flow's entropy source, which an image without an entropy device
+ * supplies. A source that fails here leaves its bytes behind, which the flow
+ * must not take.
+ */
+bool start_seed_source(uint8_t bytes[SEED_MADE])
+{
+	(void)atomic_inc(&source_calls);
+	memcpy(bytes, source_bytes, SEED_MADE);
+
+	return !source_fails;
 }
 
 static void flow_entry(void *p1, void *p2, void *p3)
@@ -10949,6 +11070,465 @@ ZTEST(start, test_wait_armed)
 	check_looks_sleep(quiet, k_uptime_get(), 0U, commands);
 	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
 	check_drive_down(0U, 0U, 0U);
+}
+
+/* The letters a to z, among which a random key's draw picks. */
+#define LETTERS 26U
+
+/* The longest seed file of a case. */
+#define SEED_FILE_MAX 128U
+
+/* A seed file of 16 bytes, 0 to 15. */
+static const uint8_t seed_counting[] = {
+	0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+	0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+};
+
+/* $_RANDOM_SEED, as the port answers it now: only after the payload's first use. */
+static uint16_t seed_value_read(void)
+{
+	uint16_t value = 0U;
+
+	zassert_true(start_port.reserved_get(NULL, ID_RANDOM_SEED, &value),
+		     "the port does not answer the seed");
+
+	return value;
+}
+
+/* $_RANDOM_SEED reads the first two bytes of the @p len bytes of @p seed, or its one byte. */
+static void check_seed_value(const uint8_t *seed, size_t len)
+{
+	const uint16_t expected = (len == 1U) ? seed[0] : sys_get_le16(seed);
+	const uint16_t value = seed_value_read();
+
+	zassert_equal(value, expected, "$_RANDOM_SEED 0x%04x, not 0x%04x", value, expected);
+}
+
+/*
+ * The reports of @p keys random keys: each the press of the key of a to z
+ * that a draw of @p prng below 26 picks, then the empty report.
+ */
+static void draw_reports(struct pnp_prng *prng, uint8_t (*reports)[REPORT_SIZE], size_t keys)
+{
+	memset(reports, 0, keys * 2U * REPORT_SIZE);
+	for (size_t i = 0U; i < keys; i++) {
+		reports[2U * i][2] = (uint8_t)(HID_KEY_A + pnp_prng_below(prng, LETTERS));
+	}
+}
+
+/*
+ * The payload typed @p keys random keys, those that a generator of the case,
+ * seeded with the @p len bytes of @p seed, picks: its draws came from that
+ * seed.
+ */
+static void check_draws(const uint8_t *seed, size_t len, size_t keys)
+{
+	uint8_t expected[2U * DRAW_KEYS][REPORT_SIZE];
+	struct pnp_prng prng;
+
+	zassert_true(keys <= DRAW_KEYS, "%zu keys", keys);
+	pnp_prng_seed(&prng, seed, len);
+	draw_reports(&prng, expected, keys);
+	check_typed(expected, 2U * keys);
+}
+
+/* The entropy source was asked @p calls times. */
+static void check_source_calls(atomic_val_t calls)
+{
+	const atomic_val_t n = atomic_get(&source_calls);
+
+	zassert_equal(n, calls, "the entropy source was asked %ld times", (long)n);
+}
+
+/* The volume holds /seed.bin with the @p len bytes of @p expected, read from the sectors. */
+static void check_seed_file(const uint8_t *expected, size_t len)
+{
+	uint8_t file[SEED_FILE_MAX];
+	size_t n = 0U;
+
+	zassert_ok(disk_seed_read(file, sizeof(file), &n), "the volume holds no seed file");
+	zassert_equal(n, len, "a seed file of %zu bytes, not %zu", n, len);
+	if (len > 0U) {
+		zassert_mem_equal(file, expected, len, "the seed file holds other bytes");
+	}
+}
+
+/* The volume holds no /seed.bin. */
+static void check_no_seed_file(void)
+{
+	uint8_t file[SEED_FILE_MAX];
+	size_t n;
+
+	zassert_equal(disk_seed_read(file, sizeof(file), &n), -ENOENT,
+		      "the volume holds a seed file");
+}
+
+/* The start's one session: the card initialised and released once, for both files. */
+static void check_one_session(void)
+{
+	zassert_equal(disk_inits(), 1U, "%u initialisations", disk_inits());
+	zassert_equal(disk_deinits(), 1U, "%u releases", disk_deinits());
+}
+
+/* No write reached the disk. */
+static void check_no_write(void)
+{
+	zassert_equal(disk_writes(), 0U, "%u writes", disk_writes());
+}
+
+/*
+ * A seed file beside the payload: the start reads both in one session, so
+ * the card worker's lend for the leading ATTACKMODE STORAGE is the card's
+ * second initialisation, as without a seed file, and the one that the case
+ * slows. The start's session released the card once before the lend.
+ */
+ZTEST(start, test_seed_session)
+{
+	struct host_call present;
+	struct host_call lend;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_SESSION);
+
+	disk_prepare_volume(true, image_storage, sizeof(image_storage));
+	disk_seed_put(seed_counting, sizeof(seed_counting));
+	disk_set_init(0, 0, true);
+	disk_set_init_at(LEND_INIT, 0, SLOW_LEND_MS);
+	flow_start_kept();
+
+	check_identity_default();
+	calls_get(HOST_CALL_PRESENT, &present, 1U);
+	check_kept_answered(&present);
+	zassert_equal(disk_inits(), 2U, "%u initialisations at the presentation", disk_inits());
+	zassert_equal(disk_deinits(), 1U, "%u releases at the presentation", disk_deinits());
+	host_drive_lun(&lun);
+
+	lend_wait(1U, SLOW_LEND_MS + 1000, &lend);
+	zassert_ok(lend.ret, "the lend failed (%d)", lend.ret);
+	zassert_equal(lend.caller, HOST_CALLER_WORKER, "the flow's thread lent");
+	zassert_true((lend.returned_ms - lend.called_ms) >= SLOW_LEND_MS, "the lend took %lld ms",
+		     lend.returned_ms - lend.called_ms);
+	check_medium();
+	check_complete(0U, 0U);
+	check_no_write();
+	check_seed_file(seed_counting, sizeof(seed_counting));
+}
+
+/*
+ * A seed file of 16 bytes: the start reads it in its one session, and the
+ * payload's draws come from it, without the entropy source. They are the
+ * draws that the generator's own test, tests/lib/prng, holds for this seed,
+ * and $_RANDOM_SEED reads its first two bytes. Nothing is written.
+ */
+ZTEST(start, test_seed_file)
+{
+	/* The first eight draws below 26 from this seed. */
+	static const uint8_t draws[DRAW_KEYS] = {6, 22, 17, 0, 1, 9, 9, 24};
+	uint8_t expected[2U * DRAW_KEYS][REPORT_SIZE] = {0};
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_FILE);
+
+	disk_prepare_volume(true, image_draws, sizeof(image_draws));
+	disk_seed_put(seed_counting, sizeof(seed_counting));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_one_session();
+	for (size_t i = 0U; i < DRAW_KEYS; i++) {
+		expected[2U * i][2] = (uint8_t)(HID_KEY_A + draws[i]);
+	}
+
+	check_typed(expected, ARRAY_SIZE(expected));
+	check_seed_value(seed_counting, sizeof(seed_counting));
+	check_source_calls(0);
+	check_complete(0U, 0U);
+	check_no_write();
+	check_seed_file(seed_counting, sizeof(seed_counting));
+}
+
+/* A seed file longer than the 64 bytes that the start reads: those 64 are the seed. */
+ZTEST(start, test_seed_file_long)
+{
+	uint8_t seed[100];
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_FILE_LONG);
+
+	for (size_t i = 0U; i < sizeof(seed); i++) {
+		seed[i] = (uint8_t)(0xa5U + (3U * i));
+	}
+
+	disk_prepare_volume(true, image_draws, sizeof(image_draws));
+	disk_seed_put(seed, sizeof(seed));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_one_session();
+	check_draws(seed, SEED_MAX, DRAW_KEYS);
+	check_seed_value(seed, sizeof(seed));
+	check_source_calls(0);
+	check_complete(0U, 0U);
+	check_no_write();
+	check_seed_file(seed, sizeof(seed));
+}
+
+/* A seed file of one byte: the seed, which $_RANDOM_SEED reads as it is. */
+ZTEST(start, test_seed_file_byte)
+{
+	static const uint8_t seed[] = {0xc3};
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_FILE_BYTE);
+
+	disk_prepare_volume(true, image_draws, sizeof(image_draws));
+	disk_seed_put(seed, sizeof(seed));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_one_session();
+	check_draws(seed, sizeof(seed), DRAW_KEYS);
+	check_seed_value(seed, sizeof(seed));
+	check_source_calls(0);
+	check_complete(0U, 0U);
+	check_no_write();
+	check_seed_file(seed, sizeof(seed));
+}
+
+/*
+ * No seed file: the payload's first draw asks the entropy source, once, for
+ * the 16 bytes of the seed. The firmware keeps them in RAM only: nothing is
+ * written, so the next power-on makes a new seed.
+ */
+ZTEST(start, test_seed_made)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_MADE);
+
+	disk_prepare_volume(true, image_draws, sizeof(image_draws));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_one_session();
+	check_draws(source_bytes, sizeof(source_bytes), DRAW_KEYS);
+	check_seed_value(source_bytes, sizeof(source_bytes));
+	check_source_calls(1);
+	check_complete(0U, 0U);
+	check_no_write();
+	check_no_seed_file();
+}
+
+/* A seed file of no byte holds no seed: the first draw makes one, as without the file. */
+ZTEST(start, test_seed_file_empty)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_FILE_EMPTY);
+
+	disk_prepare_volume(true, image_draws, sizeof(image_draws));
+	disk_seed_put(NULL, 0U);
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_one_session();
+	check_draws(source_bytes, sizeof(source_bytes), DRAW_KEYS);
+	check_seed_value(source_bytes, sizeof(source_bytes));
+	check_source_calls(1);
+	check_complete(0U, 0U);
+	check_no_write();
+	check_seed_file(NULL, 0U);
+}
+
+/*
+ * The entropy source fails at the first draw, and leaves its own bytes
+ * behind: the seed comes from the clocks instead, so the payload still types
+ * its keys, and they are not those of the source's bytes. A warning, not
+ * asserted, tells of the failure.
+ */
+ZTEST(start, test_seed_source_fails)
+{
+	uint8_t expected[2U * DRAW_KEYS][REPORT_SIZE];
+	const struct host_report *reports;
+	struct pnp_prng prng;
+	bool same = true;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_SOURCE_FAILS);
+
+	source_fails = true;
+	disk_prepare_volume(true, image_draws, sizeof(image_draws));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	host_clear_reports();
+	zassert_ok(host_poll(2U * DRAW_KEYS, k_uptime_get() + 5000), "the text did not arrive");
+	zassert_equal(host_reports(&reports), 2U * DRAW_KEYS);
+	pnp_prng_seed(&prng, source_bytes, sizeof(source_bytes));
+	draw_reports(&prng, expected, DRAW_KEYS);
+	for (size_t i = 0U; i < (2U * DRAW_KEYS); i += 2U) {
+		const uint8_t usage = reports[i].data[2];
+
+		zassert_between_inclusive(usage, HID_KEY_A, HID_KEY_A + LETTERS - 1U,
+					  "report %zu types usage 0x%02x", i, usage);
+		zassert_mem_equal(reports[i + 1U].data, expected[i + 1U], REPORT_SIZE,
+				  "report %zu lets no key go", i + 1U);
+		same = same && (memcmp(reports[i].data, expected[i], REPORT_SIZE) == 0);
+	}
+
+	zassert_false(same, "the draws are those of the bytes of the failed source");
+	check_source_calls(1);
+	check_complete(0U, 0U);
+	check_no_write();
+	check_no_seed_file();
+}
+
+/* A payload that never draws: the entropy source is never asked. */
+ZTEST(start, test_seed_never)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_NEVER);
+
+	disk_prepare_volume(true, image_hello, sizeof(image_hello));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_hello, ARRAY_SIZE(reports_hello));
+	check_complete(0U, 0U);
+	check_source_calls(0);
+	check_no_write();
+	check_no_seed_file();
+}
+
+/* The draws go on across the payload's restarts: each run types the next key. */
+ZTEST(start, test_seed_restart)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_RESTART);
+
+	disk_prepare_volume(true, image_draw_restart, sizeof(image_draw_restart));
+	disk_seed_put(seed_counting, sizeof(seed_counting));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_draws(seed_counting, sizeof(seed_counting), 4U);
+	check_running();
+}
+
+/*
+ * Jitter draws each gap from the same generator as the random keys: the case
+ * replays one draw from 0 to the jitter maximum for each release, in the order
+ * of the payload's steps, and the payload's next keys are the generator's
+ * next draws below 26.
+ */
+ZTEST(start, test_seed_jitter)
+{
+	uint8_t expected[8][REPORT_SIZE] = {{0x00, 0x00, 0x04}, {0x00}, {0x00, 0x00, 0x05}, {0x00}};
+	struct pnp_prng prng;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_JITTER);
+
+	disk_prepare_volume(true, image_jitter_draws, sizeof(image_jitter_draws));
+	disk_seed_put(seed_counting, sizeof(seed_counting));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	pnp_prng_seed(&prng, seed_counting, sizeof(seed_counting));
+	/* The gaps after a and after b; each key waits for the gap before it, then draws. */
+	(void)pnp_prng_below(&prng, JITTER_MAX_MS + 1U);
+	(void)pnp_prng_below(&prng, JITTER_MAX_MS + 1U);
+	draw_reports(&prng, &expected[4], 1U);
+	(void)pnp_prng_below(&prng, JITTER_MAX_MS + 1U);
+	draw_reports(&prng, &expected[6], 1U);
+
+	check_identity_default();
+	check_typed(expected, ARRAY_SIZE(expected));
+	check_complete(0U, 0U);
+	check_no_write();
+}
+
+/*
+ * A leading attack mode statement whose ids and strings are drawn, with a seed
+ * file: the start takes the seed before the statement's step, and the device
+ * answers the kept request by the start's deadline with the identity that the
+ * seed gives. The ids go to the host with their bytes swapped, as a
+ * variable's value does. No card call came between the start's read and the
+ * presentation.
+ */
+ZTEST(start, test_seed_identifiers)
+{
+	struct host_call present;
+	struct pnp_prng prng;
+	char manufacturer[3] = {0};
+	char serial[2] = {0};
+	uint16_t vid;
+	uint16_t pid;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_IDENTIFIERS);
+
+	disk_prepare_volume(true, image_identifiers, sizeof(image_identifiers));
+	disk_seed_put(seed_counting, sizeof(seed_counting));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	pnp_prng_seed(&prng, seed_counting, sizeof(seed_counting));
+	vid = (uint16_t)pnp_prng_below(&prng, 65536U);
+	pid = (uint16_t)pnp_prng_below(&prng, 65536U);
+	manufacturer[0] = (char)('A' + pnp_prng_below(&prng, LETTERS));
+	manufacturer[1] = (char)('A' + pnp_prng_below(&prng, LETTERS));
+	serial[0] = (char)('0' + pnp_prng_below(&prng, 10U));
+
+	check_identity(BSWAP_16(vid), BSWAP_16(pid), manufacturer, DEFAULT_NAME, serial);
+	calls_get(HOST_CALL_PRESENT, &present, 1U);
+	check_kept_answered(&present);
+	check_one_session();
+	check_source_calls(0);
+	check_complete(0U, 0U);
+	check_no_write();
+}
+
+/*
+ * A seed file that the card cannot read: the start leaves it as it is until
+ * the power goes. The first draw asks the entropy source, and nothing is
+ * written then; the hide removes the payload file only, and the restore
+ * writes it only. Then the case takes the seed file off and lets its sectors
+ * read again: the next draw writes nothing either.
+ */
+ZTEST(start, test_seed_unreadable)
+{
+	static const uint8_t seed[] = {0x5e, 0xed, 0xf1, 0x1e};
+	uint8_t expected[2U * 2U][REPORT_SIZE];
+	struct host_call removal;
+	struct host_call write;
+	struct pnp_prng prng;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_UNREADABLE);
+
+	disk_prepare_volume(true, image_draw_hide_restore, sizeof(image_draw_hide_restore));
+	disk_seed_put(seed, sizeof(seed));
+	disk_seed_unreadable(true);
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	pnp_prng_seed(&prng, source_bytes, sizeof(source_bytes));
+	draw_reports(&prng, expected, 2U);
+
+	check_identity_default();
+	check_typed(expected, 2U);
+	calls_get(HOST_CALL_CARD_REMOVE, &removal, 1U);
+	check_card_call(&removal, PNP_CARD_OK);
+	calls_get(HOST_CALL_CARD_WRITE, &write, 1U);
+	check_card_call(&write, PNP_CARD_OK);
+	zassert_true(write.called_ms >= removal.returned_ms, "written before the removal");
+	check_seed_file(seed, sizeof(seed));
+
+	/* Inside the delay, with the restore's write returned. */
+	disk_seed_remove();
+	disk_seed_unreadable(false);
+	check_typed(&expected[2], 2U);
+	check_source_calls(1);
+	check_complete(0U, 0U);
+	zassert_equal(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U), 1U, "a second removal");
+	zassert_equal(host_calls(HOST_CALL_CARD_WRITE, NULL, 0U), 1U, "a second write");
+	check_file(image_draw_hide_restore, sizeof(image_draw_hide_restore));
+	check_no_seed_file();
 }
 
 static void *start_setup(void)

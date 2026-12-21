@@ -104,10 +104,12 @@ program the PlugnPwn board.
 ## What to look at
 
 The console is UART0 at 115200 baud, as the board sets it. The first line names
-the commit that was built, the start mode and the half period:
+the commit that was built, as `git describe` names it (where that gives no text,
+as outside a git repository, the version of the image's `VERSION` file), the
+start mode and the half period:
 
 ```text
-usb_phy: build=<git describe> start_mode=release half_period_us=500
+usb_phy: build=<version> start_mode=release half_period_us=500
 ```
 
 After every change of mode, the start included, the image waits a millisecond

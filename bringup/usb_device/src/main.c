@@ -16,7 +16,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <zephyr/app_version.h>
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/pwm.h>
@@ -31,10 +30,9 @@
 #include <hardware/structs/usb.h>
 #endif
 
-#include "probe.h"
+#include <plugnpwn/build_text.h>
 
-/* APP_BUILD_VERSION is a bare token: the line prints it as text. */
-#define BUILD_TEXT STRINGIFY(APP_BUILD_VERSION)
+#include "probe.h"
 
 BUILD_ASSERT((CONFIG_BRINGUP_USB_MAX_POWER_MA % 2) == 0,
 	     "CONFIG_BRINGUP_USB_MAX_POWER_MA must be even: bMaxPower counts units of 2 mA");
@@ -242,7 +240,7 @@ static int enable_and_report(int init_err)
 
 	printk("usb_device: build=%s id=%04x:%04x max_power_ma=%d init=%d enable=%d"
 	       " enabled_at_us=%llu\n",
-	       BUILD_TEXT, CONFIG_BRINGUP_USB_VID, CONFIG_BRINGUP_USB_PID,
+	       PNP_BUILD_TEXT, CONFIG_BRINGUP_USB_VID, CONFIG_BRINGUP_USB_PID,
 	       CONFIG_BRINGUP_USB_MAX_POWER_MA, init_err, enable_err, enabled_at_us);
 
 	if (IS_ENABLED(CONFIG_SOC_SERIES_RP2350) && (enable_err == 0)) {

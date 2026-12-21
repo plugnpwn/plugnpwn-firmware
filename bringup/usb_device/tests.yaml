@@ -65,3 +65,21 @@ tests:
       ordered: true
       regex:
         - "usb_device: build=\\S+ id=1209:0001 max_power_ma=\\d+ init=0 enable=0 enabled_at_us=\\d+"
+  bringup.usb_device.virtual.no_build_version:
+    # The virtual scenario with an empty build version, as in a build outside a
+    # git repository: the first line names the version of the VERSION file.
+    extra_args:
+      - APP_BUILD_VERSION=
+    tags:
+      - bringup
+    platform_allow:
+      - qemu_cortex_m3
+    integration_platforms:
+      - qemu_cortex_m3
+    harness: console
+    harness_config:
+      type: one_line
+      ordered: true
+      regex:
+        - "usb_device: build=1\\.0\\.0 id=1209:0001 max_power_ma=\\d+ init=0 enable=0
+          enabled_at_us=\\d+"

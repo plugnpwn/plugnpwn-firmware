@@ -17,7 +17,9 @@ firmware under `app/`.
   has `key=value` fields separated by one space and ends with a newline, so that a script
   can count and compare the logs of many starts. Registers are printed as `0x%08x`.
 - Its first line carries `build=<version>`, the commit that was built as `git describe`
-  names it, so that a log says which commit ran.
+  names it, so that a log says which commit ran. Where `git describe` gives no text, as in
+  an image built outside a git repository, from a source archive for example, the line
+  gives the version of the image's `VERSION` file instead.
 - The board's own start-up code, such as its core-supply sequence, runs in every image; no
   image repeats it.
 - Pins and nodes come from devicetree: an image names no board in its C code, and its board

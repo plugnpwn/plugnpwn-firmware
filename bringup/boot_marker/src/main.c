@@ -20,7 +20,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include <zephyr/app_version.h>
 #include <zephyr/device.h>
 #include <zephyr/devicetree.h>
 #include <zephyr/drivers/clock_control.h>
@@ -37,6 +36,7 @@
 #include <hardware/resets.h>
 #include <hardware/structs/powman.h>
 
+#include <plugnpwn/build_text.h>
 #include <plugnpwn/core_supply.h>
 
 #define USER_NODE DT_PATH(zephyr_user)
@@ -57,9 +57,6 @@
 #if !DT_NODE_HAS_STATUS_OKAY(DT_PWMS_CTLR(LED_NODE))
 #error "the PWM block of the LED is disabled: enable it in the board overlay"
 #endif
-
-/* APP_BUILD_VERSION is a bare token: the line prints it as text. */
-#define BUILD_TEXT STRINGIFY(APP_BUILD_VERSION)
 
 #define FIRST_LIGHT_MS  100
 #define BLINK_MS        20
@@ -264,7 +261,7 @@ int main(void)
 	printk("\nboot_marker: build=%s chip_reset=0x%08x cause=%s bod=0x%08x"
 	       " vreg_ctrl=0x%08x vreg=0x%08x vreg_sts=0x%08x core_supply=%s clk_sys=%s"
 	       " uptime_us=%llu\n",
-	       BUILD_TEXT, chip_reset, cause, bod, vreg_ctrl, vreg, vreg_sts,
+	       PNP_BUILD_TEXT, chip_reset, cause, bod, vreg_ctrl, vreg, vreg_sts,
 	       core_supply_text(plugnpwn_core_supply_status()), clk_sys,
 	       k_ticks_to_us_floor64(k_uptime_ticks()));
 

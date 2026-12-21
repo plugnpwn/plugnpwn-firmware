@@ -95,7 +95,7 @@ usb_device: build=<version> id=<vid>:<pid> max_power_ma=<mA> init=<err> enable=<
 
 | Field | Content |
 |---|---|
-| `build` | The commit that was built, as `git describe` names it |
+| `build` | The commit that was built, as `git describe` names it; where that gives no text, as outside a git repository, the version of the image's `VERSION` file |
 | `id`, `max_power_ma` | The identifiers and the requested current that the build carries |
 | `init` | 0, or the error of the first set-up step that failed: the strings, the configuration, the function, the descriptor fields, the event callback, `usbd_init()` |
 | `enable` | 0, or the error of `usbd_enable()`; -140 (`-ECANCELED`) when the set-up failed and the device was not enabled |

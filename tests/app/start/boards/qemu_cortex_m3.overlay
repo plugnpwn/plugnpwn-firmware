@@ -7,10 +7,19 @@
 /*
  * Test set-up, not a product: the virtual host controller and the full-speed
  * virtual device controller that reports to it, declared as Zephyr's own USB
- * device tests declare them, and the keyboard's HID interface as the
- * application declares it.
+ * device tests declare them, the keyboard's HID interface as the application
+ * declares it, and the test's button, chosen as the board chooses the
+ * device's.
  */
 / {
+	chosen {
+		plugnpwn,button = &test_button;
+	};
+
+	test_button: test-button {
+		compatible = "vnd,test-button";
+	};
+
 	zephyr_uhc0: uhc_vrt0 {
 		compatible = "zephyr,uhc-virtual";
 

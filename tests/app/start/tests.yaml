@@ -396,3 +396,84 @@ tests:
   app.start.storage_armed:
     extra_configs:
       - CONFIG_TEST_START_STORAGE_ARMED=y
+  app.start.button_card_read:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_CARD_READ=y
+  app.start.button_refused:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_REFUSED=y
+  app.start.button_first_wait:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_FIRST_WAIT=y
+  app.start.button_cooldown:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_COOLDOWN=y
+  app.start.button_push:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_PUSH=y
+  app.start.button_disabled:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_DISABLED=y
+  app.start.button_handler_delay:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_HANDLER_DELAY=y
+  app.start.button_handler_loop:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_HANDLER_LOOP=y
+  app.start.button_handler_statement:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_HANDLER_STATEMENT=y
+  app.start.button_handler_cleared:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_HANDLER_CLEARED=y
+  app.start.button_handler_end:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_HANDLER_END=y
+  app.start.button_handler_restart:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_HANDLER_RESTART=y
+  app.start.button_handler_fault:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_HANDLER_FAULT=y
+  app.start.button_handler_armed:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_HANDLER_ARMED=y
+  app.start.button_arm_steps:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_ARM_STEPS=y
+  app.start.button_arm_delay:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_ARM_DELAY=y
+  app.start.button_arm_statement:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_ARM_STATEMENT=y
+  app.start.button_arm_complete:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_ARM_COMPLETE=y
+  app.start.button_arm_fault:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_ARM_FAULT=y
+  app.start.button_arm_off:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_ARM_OFF=y
+  app.start.button_arm_lend:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_ARM_LEND=y
+  app.start.button_arming:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_ARMING=y
+  app.start.button_reset_report:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_RESET_REPORT=y
+  app.start.button_write_lent:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_WRITE_LENT=y
+  app.start.button_write_suspended:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_WRITE_SUSPENDED=y
+  app.start.button_presses:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_PRESSES=y
+  app.start.button_full:
+    extra_configs:
+      - CONFIG_TEST_START_BUTTON_FULL=y

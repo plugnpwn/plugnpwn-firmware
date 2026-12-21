@@ -15,29 +15,48 @@
  *
  * The flow reports its state and latches the first error. Any other start
  * cause, a power-on after a restart during a card write, an error of the
- * start, a payload that ends before its first identity and a host that never
- * configures the set presented arm the device, in one function: the payload
- * never runs again, and the device presents the drive alone with the default
- * identity, with the card lent to the host whenever it can be lent. A payload
- * that ends early after an identity lets its keys go, and the device stays.
- * The LED latches a terminal indication for an error.
+ * start, a payload that ends before its first identity, a host that never
+ * configures the set presented and the button's default action arm the
+ * device, in one function: the payload never runs again, and the device
+ * presents the drive alone with the default identity, with the card lent to
+ * the host whenever it can be lent. A payload that ends early after an
+ * identity lets its keys go, and the device stays. The LED latches a terminal
+ * indication for an error.
  *
  * The runner waits on one event object, which the device stack's messages,
- * the keyboard's changes and the end of the card worker's lend post to, until
- * an optional deadline; after each wake it looks at the sources again. Under
- * the drive alone, and once the device is armed, every wait ends within half
- * a second and looks again: the configuration reaches the runner only as a
- * message of the stack, which can drop it. Some pauses are not waits on the
- * event object: the card read of the start and the wait for the worker's lend
- * before the first presentation, which have their own wait, the wait for the
- * end of the worker's lend before a set leaves the bus and before a statement
- * on the payload's file, the time off the bus before a presentation, the one
- * tick that the run loop leaves the other threads after a burst of steps, the
- * lend, the withdraw and the wait for a pause of the host, which the drive
- * library ends by itself, and a write of the card writer, which the card
- * library ends by itself. A wait or the port can request an end, which the
- * run loop carries out before the machine's next step. After the end the
- * runner goes on waiting and looking, for as long as the device is powered.
+ * the keyboard's changes, the end of the card worker's lend and the button's
+ * presses post to, until an optional deadline; after each wake it looks at
+ * the sources again. Under the drive alone, and once the device is armed,
+ * every wait ends within half a second and looks again: the configuration
+ * reaches the runner only as a message of the stack, which can drop it. Some
+ * pauses are not waits on the event object: the card read of the start and
+ * the wait for the worker's lend before the first presentation, which have
+ * their own wait, the wait for the end of the worker's lend before a set
+ * leaves the bus and before a statement on the payload's file, the time off
+ * the bus before a presentation, the one tick that the run loop leaves the
+ * other threads after a burst of steps, the lend, the withdraw and the wait
+ * for a pause of the host, which the drive library ends by itself, and a
+ * write of the card writer, which the card library ends by itself.
+ *
+ * Every look takes the button's presses, oldest first; a press during a pause
+ * waits for the next look. The first look of a start comes once the payload
+ * has passed its checks, before its first presentation. A press counts unless
+ * it came within the payload's cooldown of the last press that counted, and
+ * one that counts sets the payload's press variable. It then does nothing
+ * more while the payload has the button disabled; it asks the machine for the
+ * payload's handler while the variable that a handler's definition sets is
+ * not 0 and the payload did not end with a fault; otherwise it requests
+ * arming, the button's default action. Once an end is requested, and once the
+ * device is armed, the look drops the presses unread. The machine enters a
+ * handler that it took at a step of its own, and after the payload's end the
+ * runner steps the machine again for it: the state is RUNNING while the
+ * machine is stepped, and COMPLETE once it is done again.
+ *
+ * A wait, the port or a look can request an end, which the run loop carries
+ * out before the machine's next step, and after a step that ended the payload
+ * once that end is decided. After the end the runner goes on waiting and
+ * looking, for as long as the device is powered, and carries out a request,
+ * or runs the handler, that a look made.
  */
 
 #include <errno.h>
@@ -74,9 +93,14 @@ LOG_MODULE_REGISTER(app, CONFIG_APP_LOG_LEVEL);
 #define EVENT_USB BIT(0)
 /* The card worker's lend has ended. */
 #define EVENT_CARD BIT(1)
+/* The button was pressed. */
+#define EVENT_BUTTON BIT(2)
 
 /* Under the drive alone, the longest wait before the runner looks again. */
 #define DRIVE_LOOK_MS 500
+
+/* $_BUTTON_TIMEOUT: the cooldown of the button, in milliseconds. */
+#define RESERVED_BUTTON_TIMEOUT 0x4299U
 
 static K_EVENT_DEFINE(events);
 
@@ -93,9 +117,15 @@ static uint8_t image[CONFIG_PNP_CARD_BUFFER_SIZE];
 static atomic_t state = ATOMIC_INIT(PNP_START_BOOT);
 static atomic_t error = ATOMIC_INIT(PNP_START_ERROR_NONE);
 
-/* The first end requested, and whether the run loop has taken it up. */
+/* The first end requested, and whether the runner has taken it up. */
 static enum start_request request = START_REQUEST_NONE;
 static bool request_taken;
+
+/* A request for the handler was taken, and no step has begun since. */
+static bool handler_taken;
+
+/* The presses that found the button's record full, as the look last told of them. */
+static uint32_t presses_dropped;
 
 /* The controller's errors so far, counted on the system work queue. */
 static unsigned int udc_errors;
@@ -153,13 +183,18 @@ void start_latch(enum pnp_start_error err)
  * reader who sees the state finds it latched, and the state before the change
  * of persona, so that no other state shows while the device changes its set.
  * Every caller returns to the endless wait: the machine is never stepped
- * again, and the port drops every report once the device is armed. Then the
- * LED goes back to its start and the device presents the drive alone, with the
- * card lent whenever it can be; a lend that fails latches "no card" when it
- * ends, which can be after the state.
+ * again, and the port drops every report once the device is armed. A request
+ * that is pending is taken up with arming, so that no wait of the armed device
+ * returns at once, and so is a request for the handler. Then the LED goes back
+ * to its start and the device presents the drive alone, with the card lent
+ * whenever it can be; a lend that fails latches "no card" when it ends, which
+ * can be after the state.
  */
 static void arm(enum pnp_start_error err, const char *reason)
 {
+	request_taken = true;
+	handler_taken = false;
+
 	if (err != PNP_START_ERROR_NONE) {
 		start_latch(err);
 	}
@@ -203,6 +238,9 @@ static void carry_out(void)
 	case START_REQUEST_NO_HOST:
 		arm(PNP_START_ERROR_NONE, "no host configured the set");
 		break;
+	case START_REQUEST_BUTTON:
+		arm(PNP_START_ERROR_NONE, "button");
+		break;
 	default:
 		break;
 	}
@@ -237,9 +275,66 @@ void start_post_card(void)
 	(void)k_event_post(&events, EVENT_CARD);
 }
 
+/* Runs where the button's driver reports, for each press. */
+void start_post_button(void)
+{
+	(void)k_event_post(&events, EVENT_BUTTON);
+}
+
+/* A press that counted, by the first rule that applies, against the machine's kept values. */
+static void button_route(void)
+{
+	if (pnp_vm_reserved(&vm, PNP_VM_ID_BUTTON_ENABLED) == 0U) {
+		return;
+	}
+
+	if ((pnp_vm_reserved(&vm, PNP_VM_ID_BUTTON_USER_DEFINED) != 0U) &&
+	    (pnp_vm_fault(&vm) == PNP_VM_FAULT_NONE)) {
+		/* A request that the machine drops is dropped here as well. */
+		if (pnp_vm_request_handler(&vm)) {
+			handler_taken = true;
+		}
+
+		return;
+	}
+
+	start_request(START_REQUEST_BUTTON);
+}
+
+/*
+ * The button's part of the look. Only a machine that holds the payload is
+ * read: a start that fails arms before its first look.
+ */
+static void button_look(void)
+{
+	const uint32_t dropped = start_button_dropped();
+	uint16_t cooldown_ms;
+
+	if (dropped != presses_dropped) {
+		presses_dropped = dropped;
+		LOG_WRN("%u presses found the button's record full since the start", dropped);
+	}
+
+	/* An end requested, also once taken up, or the device armed. */
+	if ((request != START_REQUEST_NONE) || (pnp_start_state() == PNP_START_ARMING)) {
+		start_button_drop();
+		return;
+	}
+
+	cooldown_ms = pnp_vm_reserved(&vm, RESERVED_BUTTON_TIMEOUT);
+	while (start_button_next(cooldown_ms)) {
+		button_route();
+		if (request != START_REQUEST_NONE) {
+			start_button_drop();
+			return;
+		}
+	}
+}
+
 void start_look(void)
 {
 	start_usb_look();
+	button_look();
 }
 
 void start_wait(int64_t deadline_ms)
@@ -254,7 +349,7 @@ void start_wait(int64_t deadline_ms)
 		deadline_ms = MIN(deadline_ms, k_uptime_get() + DRIVE_LOOK_MS);
 	}
 
-	/* From a request until the run loop takes it up, every wait returns at once. */
+	/* From a request until the runner takes it up, every wait returns at once. */
 	if (!start_requested()) {
 		if (deadline_ms != START_NO_DEADLINE) {
 			timeout = (deadline_ms > k_uptime_get()) ? K_TIMEOUT_ABS_MS(deadline_ms)
@@ -265,7 +360,8 @@ void start_wait(int64_t deadline_ms)
 		 * The bits that the wait returns are cleared with it, and only
 		 * those: a bit posted since then ends the next wait at once.
 		 */
-		(void)k_event_wait_safe(&events, EVENT_USB | EVENT_CARD, false, timeout);
+		(void)k_event_wait_safe(&events, EVENT_USB | EVENT_CARD | EVENT_BUTTON, false,
+					timeout);
 	}
 
 	start_look();
@@ -278,7 +374,12 @@ static void runner_done(void)
 	start_led_running(false);
 
 	if (start_write_pending()) {
-		/* The looks after the end write it when they may; under a lent drive none can. */
+		/*
+		 * The looks after the end write it when they may, but none under a
+		 * lent drive: arming by the button writes or drops it there, and a
+		 * set that the button's handler presents takes the drive off the
+		 * bus, which writes it when the host may take a write.
+		 */
 		LOG_WRN("the payload ends with a statement on its file not written");
 	}
 
@@ -301,8 +402,12 @@ static void runner_done(void)
 	end_early("a fault after the first identity");
 }
 
-/* The default keyboard, for a payload without a leading attack mode statement. */
-static void present_default(void)
+/*
+ * The default keyboard, for a payload without a leading attack mode statement.
+ * Out of line, so that its identity is on the stack only during the call and
+ * not in the frame of the run loop, below which the payload's statements run.
+ */
+static __noinline void present_default(void)
 {
 	struct start_identity id;
 
@@ -326,13 +431,18 @@ static void run(void)
 			return;
 		}
 
+		handler_taken = false;
 		status = pnp_vm_step(&vm, k_uptime_get());
 
 		/*
-		 * A request made inside a step that ends, waits or restarts is
-		 * carried out before the runner acts on that result.
+		 * A request made inside a step that waits or restarts is carried
+		 * out before the runner acts on that result. One made inside the
+		 * step that ends the payload, at the report that resets the
+		 * keyboard after a fault, is carried out once the end is decided,
+		 * by the endless wait: the end is logged and its error latched as
+		 * for any end.
 		 */
-		if (start_requested()) {
+		if ((status != PNP_VM_DONE) && start_requested()) {
 			carry_out();
 			return;
 		}
@@ -402,6 +512,17 @@ static void load(size_t len)
 
 	LOG_INF("payload of %zu bytes loaded", len);
 	if (!pnp_vm_mode_first(&vm)) {
+		/*
+		 * The first look takes a press since the start before any set of
+		 * the payload reaches the bus; for a payload that starts with its
+		 * attack mode the run loop's first look does.
+		 */
+		start_look();
+		if (start_requested()) {
+			carry_out();
+			return;
+		}
+
 		present_default();
 	}
 
@@ -531,9 +652,22 @@ FUNC_NORETURN void pnp_start_run(pnp_start_led_output_t led_output)
 	 * The end is carried out. The looks keep the LED in step with the bus,
 	 * have what the payload left pending written when they may, and make an
 	 * owed lend, which once the device is armed lends the card to the host.
+	 * After each look a request that is pending is carried out, also one
+	 * from the step that ended the payload, and a request for the handler
+	 * that the machine took steps the machine again.
 	 */
 	start_look();
 	for (;;) {
+		if (start_requested()) {
+			carry_out();
+		} else if (handler_taken) {
+			enter(PNP_START_RUNNING, "the button's handler runs");
+			start_led_close(START_LED_IDLE);
+			run();
+		} else {
+			/* Nothing is pending: the wait sleeps until a wake or its deadline. */
+		}
+
 		start_wait(START_NO_DEADLINE);
 	}
 }

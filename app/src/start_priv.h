@@ -14,7 +14,8 @@
  * looks at the set presented and waits for the host. port.c carries out the
  * payload's effects, and led.c keeps the status LED's categories. storage.c
  * counts down the host's activity on the drive while a set with the drive is
- * configured, for the payload and the LED.
+ * configured, for the payload and the LED. button.c records the presses of
+ * the device's button and keeps the payload's press variable.
  */
 
 #ifndef PLUGNPWN_APP_START_PRIV_H_
@@ -158,16 +159,39 @@ void start_storage_timeout(uint16_t ms);
 uint16_t start_storage_left(void);
 bool start_storage_active(void);
 
+/* button.c */
+
+/*
+ * Takes the recorded presses, oldest first, up to the first that counts
+ * against the cooldown given; true when one counted, which also sets the
+ * press variable.
+ */
+bool start_button_next(uint16_t cooldown_ms);
+/* Takes every recorded press, for no effect. */
+void start_button_drop(void);
+/* The presses that found the record full, since the start. */
+uint32_t start_button_dropped(void);
+uint16_t start_button_push(void);
+void start_button_push_set(uint16_t value);
+
 /* start.c */
 
 /* The deadline of a wait that only a wake ends. */
 #define START_NO_DEADLINE INT64_MAX
 
-/* An end that the run loop carries out before the machine's next step. */
+/*
+ * An end that the runner carries out: before the machine's next step, or once
+ * the end of the payload is decided.
+ */
 enum start_request {
 	START_REQUEST_NONE,
 	/* Arming: no host configured the set presented, three times in a row. */
 	START_REQUEST_NO_HOST,
+	/*
+	 * Arming: a press of the enabled button while the variable that a
+	 * handler's definition sets is 0, or after a fault.
+	 */
+	START_REQUEST_BUTTON,
 };
 
 void start_request(enum start_request request);
@@ -175,6 +199,7 @@ bool start_requested(void);
 void start_running(void);
 void start_latch(enum pnp_start_error err);
 void start_post_card(void);
+void start_post_button(void);
 void start_wait(int64_t deadline_ms);
 void start_look(void);
 

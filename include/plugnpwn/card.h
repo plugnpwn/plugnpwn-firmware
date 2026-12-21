@@ -9,11 +9,13 @@
  *
  * The library reads one file of a disk, such as the SD card, whole into a
  * buffer of its own, or the first bytes of a file into the caller's buffer
- * with pnp_card_read_head(), writes a file whole or adds to its end, and
- * removes a file. It writes files only: it never formats the disk and never
- * sets the volume's label. Names are 8.3: without long file names, FAT keeps
- * a name of at most eight characters, a dot and three more. Every call ends
- * by giving the disk back, so that the disk's driver can put the card to rest.
+ * with pnp_card_read_head(), or one file whole and the first bytes of another
+ * in one call with pnp_card_read_with_head(), writes a file whole or adds to
+ * its end, and removes a file. It writes files only: it never formats the disk
+ * and never sets the volume's label. Names are 8.3: without long file names,
+ * FAT keeps a name of at most eight characters, a dot and three more. Every
+ * call ends by giving the disk back, so that the disk's driver can put the
+ * card to rest.
  *
  * The card has one owner at a time, and a token stands for it. Every call of
  * the library takes the token for its whole duration. pnp_card_take() and
@@ -185,9 +187,10 @@ void pnp_card_read(const char *disk, const char *mount_point, const char *path,
  * @brief Get the data of the last read of a whole file.
  *
  * @return The library's buffer of CONFIG_PNP_CARD_BUFFER_SIZE bytes. After
- *         pnp_card_read() with @ref PNP_CARD_OK its first @c len bytes hold
- *         the file, until the next pnp_card_read(): pnp_card_read_head()
- *         leaves the buffer as it is.
+ *         pnp_card_read(), or the whole read of pnp_card_read_with_head(),
+ *         with @ref PNP_CARD_OK its first @c len bytes hold the file, until
+ *         the next pnp_card_read() or pnp_card_read_with_head():
+ *         pnp_card_read_head() leaves the buffer as it is.
  */
 const uint8_t *pnp_card_data(void);
 
@@ -235,6 +238,89 @@ const uint8_t *pnp_card_data(void);
  */
 void pnp_card_read_head(const char *disk, const char *mount_point, const char *path, void *buf,
 			size_t size, struct pnp_card_result *res);
+
+/**
+ * @brief Read one file whole and the first bytes of another in one session.
+ *
+ * Each call that reads, writes or removes a file is a session of its own with
+ * the card: it takes the card's token, initialises the disk, mounts the volume
+ * and gives the disk back at its end, and the next call initialises the disk
+ * again, which for the SD card initialises the card anew. Two files that a
+ * caller needs at the same moment therefore cost two sessions when each has a
+ * call of its own. This call reads both in one session.
+ *
+ * Checks @p path and @p head_path as pnp_card_read() checks its path. Then
+ * makes one session as pnp_card_read() makes it: takes the card's token,
+ * waiting for it at most CONFIG_PNP_CARD_READ_WAIT_MS milliseconds,
+ * initialises @p disk, mounts its FAT volume at @p mount_point read-only and
+ * without formatting, and at the end undoes the mount and releases the disk
+ * as pnp_card_read() does, and gives the token back. For the two reads the
+ * disk is initialised once and released once, and the volume is mounted
+ * once. Nothing is written to the disk.
+ *
+ * In the session the call first reads the file at @p path whole into the
+ * library's buffer, as pnp_card_read() does, with the result in @p res. Then
+ * it reads at most @p head_size bytes from the start of the file at
+ * @p head_path into @p head_buf, as pnp_card_read_head() does, with the result
+ * in @p head_res. The second read leaves the library's buffer as the first
+ * left it. It is made whatever the first read found, and the two results are
+ * independent, with one exception: when the first read reports
+ * @ref PNP_CARD_NO_CARD, the card or its file system failed during the
+ * session, and a second read would only wait out the card's time-outs once
+ * more. The second read is then not made.
+ *
+ * The call blocks and may take seconds. The library owns @p disk for the whole
+ * call: nothing outside it may hold a reference to the disk meanwhile.
+ *
+ * A call from an interrupt or from the system work queue is refused before it
+ * takes the token: both results report @ref PNP_CARD_FAILED, @c err -EPERM,
+ * and the disk is not touched.
+ *
+ * The results, whose @c len is 0 unless a read reports @ref PNP_CARD_OK:
+ * - @ref PNP_CARD_FAILED, @c err -EINVAL, in both: a NULL @p head_buf, a
+ *   @p head_size of 0, or a @p path or @p head_path of another form than
+ *   pnp_card_write() takes. A call that gives one structure as both @p res
+ *   and @p head_res is refused in the same way, and that structure holds
+ *   this result. The disk was not touched.
+ * - @ref PNP_CARD_BUSY, @ref PNP_CARD_NO_CARD or @ref PNP_CARD_NO_VOLUME in
+ *   both, with the same @c err: the session could not be had, for the reasons
+ *   that pnp_card_read() gives. @ref PNP_CARD_NO_CARD in both also follows a
+ *   session that was had, when the card or its file system failed in the
+ *   first read, as the last item says. No file was read.
+ * - Otherwise @p res reports the read of the file at @p path as pnp_card_read()
+ *   does, and the library's buffer is as pnp_card_read() leaves it: with
+ *   @ref PNP_CARD_OK it holds the file, @c len bytes.
+ * - @p head_res then reports the read of the file at @p head_path as
+ *   pnp_card_read_head() does, and @p head_buf is as that call leaves its
+ *   buffer: with @ref PNP_CARD_OK it holds the first @c len bytes of the file,
+ *   and its bytes past @c len are as they were. After @ref PNP_CARD_NO_CARD in
+ *   @p res, which the first read reports when the card or its file system
+ *   failed, @p head_res reports the same status and @c err, and @p head_buf is
+ *   as it was.
+ *
+ * A NULL @p disk, @p mount_point, @p path, @p head_path, @p res or @p head_res
+ * breaks the contract. With the default run-time checks
+ * (CONFIG_RUNTIME_ERROR_CHECKS) the call then returns at once and changes
+ * nothing: it writes neither result.
+ *
+ * @param disk Name of the disk in the disk access layer, such as "SD".
+ * @param mount_point Mount point of the FAT volume of @p disk, such as "/SD:".
+ * @param path Absolute path of the file to read whole, such as "/SD:/FILE.BIN".
+ * @param head_path Absolute path of the file whose first bytes are read.
+ * @param[out] head_buf Where the first bytes of the file at @p head_path go:
+ *        a buffer of the caller, not the library's own, which pnp_card_data()
+ *        gives.
+ * @param head_size The most bytes to read from that file: @p head_buf has room
+ *        for at least as many.
+ * @param[out] res The result of the read of the file at @p path, in a
+ *        structure other than @p head_res: one structure for both results is
+ *        refused.
+ * @param[out] head_res The result of the read of the file at @p head_path, in
+ *        a structure other than @p res.
+ */
+void pnp_card_read_with_head(const char *disk, const char *mount_point, const char *path,
+			     const char *head_path, void *head_buf, size_t head_size,
+			     struct pnp_card_result *res, struct pnp_card_result *head_res);
 
 /**
  * @brief Write a file on the FAT volume of a disk.

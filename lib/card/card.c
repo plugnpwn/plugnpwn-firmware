@@ -5,13 +5,14 @@
 
 /*
  * Every call takes the card's owner token, takes the disk, mounts its FAT volume without
- * formatting, does its one file operation and gives the disk and the token back. The disk layer
- * counts references, and the driver sees a DEINIT only when the last one goes. A call holds the
- * reference of its initialisation, that of the mount's power-on, and one more each time FatFs
- * finds the disk not initialised at a later call and powers it on again. The call therefore ends
- * with one forced DEINIT, which drops them all: the driver's DEINIT runs once, and the next call
- * runs the driver's init again. While a call holds the token nobody else holds a reference: an
- * owner outside the library ends its own before it gives the token back.
+ * formatting, does its one file operation, or the two reads of pnp_card_read_with_head(), and
+ * gives the disk and the token back. The disk layer counts references, and the driver sees a
+ * DEINIT only when the last one goes. A call holds the reference of its initialisation, that of
+ * the mount's power-on, and one more each time FatFs finds the disk not initialised at a later
+ * call and powers it on again. The call therefore ends with one forced DEINIT, which drops them
+ * all: the driver's DEINIT runs once, and the next call runs the driver's init again. While a
+ * call holds the token nobody else holds a reference: an owner outside the library ends its own
+ * before it gives the token back.
  */
 
 #include <ctype.h>
@@ -486,6 +487,54 @@ void pnp_card_read_head(const char *disk, const char *mount_point, const char *p
 		       K_MSEC(CONFIG_PNP_CARD_READ_WAIT_MS), res)) {
 		read_file(path, buf, size, false, res);
 		card_end(disk, true);
+	}
+}
+
+void pnp_card_read_with_head(const char *disk, const char *mount_point, const char *path,
+			     const char *head_path, void *head_buf, size_t head_size,
+			     struct pnp_card_result *res, struct pnp_card_result *head_res)
+{
+	bool head_read = false;
+
+	CHECKIF((disk == NULL) || (mount_point == NULL) || (path == NULL) || (head_path == NULL) ||
+		(res == NULL) || (head_res == NULL)) {
+		return;
+	}
+
+	head_res->len = 0U;
+	res->len = 0U;
+
+	/*
+	 * Checked before the token: a refused call touches nothing. One structure given for both
+	 * results could not report both reads.
+	 */
+	if ((head_buf == NULL) || (head_size == 0U) || (res == head_res) ||
+	    !is_short_path(mount_point, path) || !is_short_path(mount_point, head_path)) {
+		res->status = PNP_CARD_FAILED;
+		res->err = -EINVAL;
+		head_res->status = PNP_CARD_FAILED;
+		head_res->err = -EINVAL;
+		return;
+	}
+
+	if (card_begin(disk, mount_point, FS_MOUNT_FLAG_NO_FORMAT | FS_MOUNT_FLAG_READ_ONLY,
+		       K_MSEC(CONFIG_PNP_CARD_READ_WAIT_MS), res)) {
+		read_file(path, card_buf, sizeof(card_buf), true, res);
+		/*
+		 * After the card or its file system failed in the first read, a second read would
+		 * only wait out the card's time-outs once more.
+		 */
+		head_read = (res->status != PNP_CARD_NO_CARD);
+		if (head_read) {
+			read_file(head_path, head_buf, head_size, false, head_res);
+		}
+		card_end(disk, true);
+	}
+
+	/* A head that was not read reports what stopped it: the session or the first read. */
+	if (!head_read) {
+		head_res->status = res->status;
+		head_res->err = res->err;
 	}
 }
 

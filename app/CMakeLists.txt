@@ -16,6 +16,7 @@ target_sources(app PRIVATE
   src/card_write.c
   src/keyboard.c
   src/led.c
+  src/locks.c
   src/main.c
   src/port.c
   src/start.c

@@ -380,7 +380,8 @@ static void drive_withdraw(void)
  * otherwise: the device library refuses to remove the drive while it is lent.
  * The card writer then writes what is pending, while the host may still have
  * the device configured, and the storage countdown ends with the set. Then the
- * detach time starts.
+ * detach time starts, and the host's lock keys read as off until the next
+ * set's first report.
  */
 static void leave_set(void)
 {
@@ -419,6 +420,13 @@ static void leave_set(void)
 		/* Once the stack is disabled, no set is presented, whatever it reported. */
 		LOG_WRN("removal reported %d", err);
 	}
+
+	/*
+	 * The device stack's thread is cooperative and runs above this one, so by
+	 * now it has handed every output report of the set to the lock state: the
+	 * lend before a presentation relies on the same order.
+	 */
+	start_locks_reset();
 }
 
 void start_leave_bus(void)

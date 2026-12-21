@@ -13,12 +13,22 @@
  * the card send no command and change nothing. Outside a countdown the time
  * left stays as it was at its end, or as the payload last wrote it.
  *
+ * Each command of the host is also the payload's event, in a countdown or
+ * outside one: it joins the runner's pending set.
+ *
  * The payload reads the time left and whether the host is active: counting,
  * with time left. The LED shows the countdown, red while time is left and
  * green once it has run out, and blinks red and green from each read or write
  * of the host for its tail. Two delayed work items close what their moment
- * ends, the tail and the time left, and a command, a write or the runner's
- * reading sets the categories at once.
+ * ends, the tail and the time left, and a command, a piece of data, a write
+ * of the time-out or the runner's reading sets the categories at once.
+ *
+ * Within a read or a write the countdown starts again, and the transfer blink
+ * with it, at each piece of data that the class moves for the host: a long
+ * transfer stays active while the host pauses between its pieces for less
+ * than the time-out. A piece that finds no time left, under a time-out above
+ * 0, raises the activity again without a command, and so tells the runner,
+ * which reads it at its next look.
  */
 
 #include <stdbool.h>
@@ -32,12 +42,12 @@
 /* The storage time-out at the chip's start, as the payload's variable starts. */
 #define TIMEOUT_START_MS 1000U
 
-/* The transfer blink lasts this long after the host's latest read or write. */
+/* The transfer blink lasts this long after the host's latest read or write, or piece of one. */
 #define TRANSFER_TAIL_MS 200
 
 static struct k_spinlock lock;
 
-/* The time-out from which each command and each configuration starts the countdown. */
+/* The time-out from which each command, piece of data and configuration starts the countdown. */
 static uint16_t reload = TIMEOUT_START_MS;
 
 /* The time left at the latest event, and the uptime of that event. */
@@ -47,7 +57,7 @@ static int64_t event_ms;
 /* A set with the drive is configured, as the runner found it last: the countdown runs. */
 static bool counting;
 
-/* The host's latest read or write in this countdown, INT64_MIN before the first. */
+/* The host's latest read or write, or piece of one, in this countdown; INT64_MIN before any. */
 static int64_t rw_ms = INT64_MIN;
 
 /* The time left at @p now_ms. Called with the lock held. */
@@ -112,6 +122,34 @@ static void restart_locked(int64_t now_ms)
 	}
 }
 
+/*
+ * Runs in the mass storage class's thread, once the class has moved a piece of
+ * a read or a write. Outside a countdown a piece changes nothing, as a command
+ * does. The runner is told only of a piece that raises the activity: one with
+ * time left changes nothing that the runner's last look found, and a time-out
+ * of 0 raises nothing.
+ */
+void start_storage_data(void)
+{
+	k_spinlock_key_t key = k_spin_lock(&lock);
+	const int64_t now = k_uptime_get();
+	bool raised = false;
+
+	if (counting) {
+		raised = (left_locked(now) == 0U) && (reload > 0U);
+		restart_locked(now);
+		rw_ms = now;
+		(void)k_work_reschedule(&transfer_work, K_MSEC(TRANSFER_TAIL_MS));
+	}
+
+	show_locked(now);
+	k_spin_unlock(&lock, key);
+
+	if (raised) {
+		start_post_events();
+	}
+}
+
 void start_storage_command(bool read_write)
 {
 	k_spinlock_key_t key = k_spin_lock(&lock);
@@ -128,6 +166,9 @@ void start_storage_command(bool read_write)
 
 	show_locked(now);
 	k_spin_unlock(&lock, key);
+
+	/* Every command is the payload's event, in a countdown or outside one. */
+	start_event_add(PNP_VM_EVENT_STORAGE_ACTIVE);
 }
 
 void start_storage_configured(bool configured)

@@ -20,22 +20,32 @@
  * payload that it finds on the card.
  * A press of the button counts unless it comes within the payload's cooldown
  * of the last press that counted, and one that counts sets the payload's
- * press variable. While the payload has the button enabled, the press then
- * asks for the payload's handler, also after the payload's end, or, while
- * the variable that a handler's definition sets is 0 or after a fault, takes
- * the button's default action: it arms the device as well.
+ * press variable. A press that counts while the payload waits for the button
+ * ends that wait, also with the button disabled, and does nothing more.
+ * Otherwise, while the payload has the button enabled, the press asks for
+ * the payload's handler, also after the payload's end, or, while the variable
+ * that a handler's definition sets is 0 or after a fault, takes the button's
+ * default action: it arms the device as well.
  * The flow answers the payload's reads of the variables that describe the
  * current persona, of the host's request count, of the storage time-out, with
- * the time left, of the storage activity and of the press variable, and reads
- * the host's lock keys as off.
+ * the time left, of the storage activity, of the press variable, and of the
+ * host's lock keys, off until the host reports them to the set presented,
+ * their saved state and whether the host has reported them since the start;
+ * it saves the lock keys at the payload's request. A wait of the payload for
+ * a lock key, for the button, for the host's next command to the drive or for
+ * the end of its activity there holds the payload until that event comes,
+ * unless the host is inactive already at a wait for the end; an event during
+ * the statements before the wait does not end it. During a wait for anything
+ * but the button, the payload's handler can run.
  * The flow reports its state and the error that it latched. The status LED
  * shows each stage, and a terminal indication when the payload could not run
  * or ended early, or when no card could be lent to the host. While a host has
  * a set with the drive configured, the LED also shows the host's activity on
  * the drive: red until the storage time-out has passed since the latest of
- * the configuration, the host's last command and the payload's last write of
- * the time-out, then green, and a red and green blink for 200 ms from each
- * read or write of the host.
+ * the configuration, the host's last command, the last piece of data that a
+ * read or write of the host moved and the payload's last write of the
+ * time-out, then green, and a red and green blink for 200 ms from each read
+ * or write of the host and from each piece of data that it moves.
  */
 
 #ifndef PLUGNPWN_APP_START_H_
@@ -139,9 +149,11 @@ enum pnp_start_error pnp_start_error(void);
  * otherwise. It never returns: once the payload has ended or the device has
  * armed, the thread goes on following the bus for the status LED, writes what
  * the payload left pending when it may, after the payload's end takes the
- * presses of the button, which run the payload's handler or arm the device,
- * and in arming lends the card to the host, for as long as the device is
- * powered.
+ * presses of the button, which end a wait of the payload's handler for the
+ * button, run the handler or arm the device, and delivers the events that the
+ * handler waits for, and in arming lends the card to the host, for as long as
+ * the device is powered. While the payload runs, a wait of the payload holds
+ * the runner until its event, the handler or a request for an end.
  *
  * @param led_output Makes the output of the status LED, after the early
  *                   connect.

@@ -20,6 +20,7 @@ target_sources(app PRIVATE
   ${FLOW_DIR}/card_write.c
   ${FLOW_DIR}/keyboard.c
   ${FLOW_DIR}/led.c
+  ${FLOW_DIR}/locks.c
   ${FLOW_DIR}/port.c
   ${FLOW_DIR}/start.c
   ${FLOW_DIR}/storage.c

@@ -396,6 +396,24 @@ tests:
   app.start.storage_armed:
     extra_configs:
       - CONFIG_TEST_START_STORAGE_ARMED=y
+  app.start.storage_data_read:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_DATA_READ=y
+  app.start.storage_data_blink:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_DATA_BLINK=y
+  app.start.storage_data_write:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_DATA_WRITE=y
+  app.start.storage_data_wait:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_DATA_WAIT=y
+  app.start.storage_data_raise:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_DATA_RAISE=y
+  app.start.storage_data_zero:
+    extra_configs:
+      - CONFIG_TEST_START_STORAGE_DATA_ZERO=y
   app.start.button_card_read:
     extra_configs:
       - CONFIG_TEST_START_BUTTON_CARD_READ=y
@@ -477,3 +495,69 @@ tests:
   app.start.button_full:
     extra_configs:
       - CONFIG_TEST_START_BUTTON_FULL=y
+  app.start.lock_first:
+    extra_configs:
+      - CONFIG_TEST_START_LOCK_FIRST=y
+  app.start.lock_waits:
+    extra_configs:
+      - CONFIG_TEST_START_LOCK_WAITS=y
+  app.start.lock_ways:
+    extra_configs:
+      - CONFIG_TEST_START_LOCK_WAYS=y
+  app.start.lock_no_change:
+    extra_configs:
+      - CONFIG_TEST_START_LOCK_NO_CHANGE=y
+  app.start.lock_two_changes:
+    extra_configs:
+      - CONFIG_TEST_START_LOCK_TWO_CHANGES=y
+  app.start.lock_both_caps:
+    extra_configs:
+      - CONFIG_TEST_START_LOCK_BOTH_CAPS=y
+  app.start.lock_both_num:
+    extra_configs:
+      - CONFIG_TEST_START_LOCK_BOTH_NUM=y
+  app.start.lock_before_wait:
+    extra_configs:
+      - CONFIG_TEST_START_LOCK_BEFORE_WAIT=y
+  app.start.lock_bus_reset:
+    extra_configs:
+      - CONFIG_TEST_START_LOCK_BUS_RESET=y
+  app.start.lock_handler:
+    extra_configs:
+      - CONFIG_TEST_START_LOCK_HANDLER=y
+  app.start.lock_saved:
+    extra_configs:
+      - CONFIG_TEST_START_LOCK_SAVED=y
+  app.start.lock_save_zeros:
+    extra_configs:
+      - CONFIG_TEST_START_LOCK_SAVE_ZEROS=y
+  app.start.lock_restore:
+    extra_configs:
+      - CONFIG_TEST_START_LOCK_RESTORE=y
+  app.start.lock_no_keyboard:
+    extra_configs:
+      - CONFIG_TEST_START_LOCK_NO_KEYBOARD=y
+  app.start.wait_button_before:
+    extra_configs:
+      - CONFIG_TEST_START_WAIT_BUTTON_BEFORE=y
+  app.start.wait_button_cooldown:
+    extra_configs:
+      - CONFIG_TEST_START_WAIT_BUTTON_COOLDOWN=y
+  app.start.wait_button_disabled:
+    extra_configs:
+      - CONFIG_TEST_START_WAIT_BUTTON_DISABLED=y
+  app.start.wait_button_handler:
+    extra_configs:
+      - CONFIG_TEST_START_WAIT_BUTTON_HANDLER=y
+  app.start.wait_storage_active:
+    extra_configs:
+      - CONFIG_TEST_START_WAIT_STORAGE_ACTIVE=y
+  app.start.wait_storage_idle:
+    extra_configs:
+      - CONFIG_TEST_START_WAIT_STORAGE_IDLE=y
+  app.start.wait_storage_at_once:
+    extra_configs:
+      - CONFIG_TEST_START_WAIT_STORAGE_AT_ONCE=y
+  app.start.wait_armed:
+    extra_configs:
+      - CONFIG_TEST_START_WAIT_ARMED=y

@@ -27,6 +27,12 @@
  *
  * The button's press variable is the application's: every read answers it, a
  * press that counts sets it, and the payload's write stores its value.
+ *
+ * The lock state answers the host's lock keys, their saved state and whether
+ * the host has reported them, which the payload only reads, and a save of the
+ * lock keys copies the state to the saved state. A restore needs nothing of
+ * the port beyond those reads: the machine strikes the keys itself. A wait of
+ * the payload is only logged: the runner's looks deliver its events.
  */
 
 #include <errno.h>
@@ -242,8 +248,7 @@ static bool port_reserved_get(void *ctx, uint16_t id, uint16_t *value)
 	}
 
 	if ((id >= RESERVED_LOCK_FIRST) && (id <= RESERVED_LOCK_LAST)) {
-		/* The host's lock keys are kept, but not decoded. */
-		*value = 0U;
+		*value = start_locks_read((uint16_t)(id - RESERVED_LOCK_FIRST));
 		return true;
 	}
 
@@ -271,6 +276,21 @@ static void port_reserved_set(void *ctx, uint16_t id, uint16_t value)
 	if (id == RESERVED_BUTTON_PUSH) {
 		start_button_push_set(value);
 	}
+}
+
+/* The machine is blocked before the call; the looks deliver the events. */
+static void port_wait(void *ctx, uint32_t events)
+{
+	ARG_UNUSED(ctx);
+
+	LOG_DBG("wait for the events 0x%03x", events);
+}
+
+static void port_lock_save(void *ctx)
+{
+	ARG_UNUSED(ctx);
+
+	start_locks_save();
 }
 
 /* Returns once the persona has changed, if it does: the step does nothing after the call. */
@@ -313,6 +333,9 @@ const struct pnp_vm_port start_port = {
 	.reserved_get = port_reserved_get,
 	.reserved_set = port_reserved_set,
 	.trace = NULL,
+	.wait = port_wait,
+	.lock_save = port_lock_save,
+	.random = NULL,
 	.payload_file = port_payload_file,
 	.mode_slot = port_mode_slot,
 };

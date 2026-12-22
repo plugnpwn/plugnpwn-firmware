@@ -7,10 +7,12 @@ common:
   tags:
     - usb
     - card
+  # The cases' images fill nearly all of the 64 KiB of RAM of qemu_cortex_m3;
+  # mps2/an385 has 4 MiB.
   platform_allow:
-    - qemu_cortex_m3
+    - mps2/an385
   integration_platforms:
-    - qemu_cortex_m3
+    - mps2/an385
 tests:
   app.start.default_keyboard:
     extra_configs:

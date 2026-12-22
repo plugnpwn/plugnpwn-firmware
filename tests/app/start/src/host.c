@@ -176,8 +176,7 @@ static size_t worker_stack_size;
 
 /*
  * The flow's looks and its and the worker's calls, under the lock: those threads write them.
- * The uptime of a look takes 32 bits, which no case outlasts: the image of a case fills
- * nearly all the RAM of the test's target.
+ * The uptime of a look takes 32 bits, which no case outlasts.
  */
 static struct k_spinlock record_lock;
 static uint32_t looks[LOOK_MAX];

@@ -39,3 +39,11 @@
 		};
 	};
 };
+
+/*
+ * The board's own keys sit on a GPIO controller that takes no callback, so
+ * their driver fails at its start. The suite has a button of its own.
+ */
+&{/gpio_keys} {
+	status = "disabled";
+};

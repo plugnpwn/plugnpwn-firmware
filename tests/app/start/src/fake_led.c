@@ -20,8 +20,7 @@
 
 /*
  * A change as the record keeps it: the uptime in 32 bits, which no case
- * outlasts, and the colour and the state in a byte each. The image of a case
- * fills nearly all the RAM of the test's target.
+ * outlasts, and the colour and the state in a byte each.
  */
 struct record {
 	uint32_t ms;

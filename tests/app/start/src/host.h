@@ -226,6 +226,12 @@ void host_send_leds(uint8_t leds);
  */
 int64_t host_first_submit_ms(int64_t from_ms);
 
+/*
+ * The uptime at which the flow submitted report @p index, counted from 0, of
+ * those that the keyboard accepted; -1 when it submitted fewer.
+ */
+int64_t host_submit_ms(size_t index);
+
 /* The flow's submits that the keyboard accepted so far. */
 size_t host_submit_count(void);
 

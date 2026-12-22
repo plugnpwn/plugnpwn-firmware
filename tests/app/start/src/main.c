@@ -11195,11 +11195,12 @@ ZTEST(start, test_wait_storage_at_once)
 
 	check_identity_default();
 	check_typed(reports_ab, ARRAY_SIZE(reports_ab));
-	(void)host_reports(&reports);
-	submitted = host_first_submit_ms(reports[1].ms + 1);
-	TC_PRINT("a up at %lld ms, b submitted at %lld ms\n", reports[1].ms, submitted);
-	zassert_between_inclusive(submitted - reports[1].ms, 0, STROKE_NEXT_MS,
-				  "b submitted %lld ms after a", submitted - reports[1].ms);
+	/* The release of a and the press of b: the flow's second report and its third. */
+	released = host_submit_ms(1U);
+	submitted = host_submit_ms(2U);
+	TC_PRINT("a up submitted at %lld ms, b submitted at %lld ms\n", released, submitted);
+	zassert_between_inclusive(submitted - released, 0, STROKE_NEXT_MS,
+				  "b submitted %lld ms after a", submitted - released);
 
 	zassert_ok(host_wait_removed(K_SECONDS(3)), "the keyboard did not leave");
 	host_attach(&desc);
@@ -11811,8 +11812,8 @@ ZTEST(start, test_seed_held)
 	check_identity_default();
 	check_typed(expected, ARRAY_SIZE(expected));
 	(void)host_reports(&reports);
-	/* The release of a: the first report submitted after the one before it came. */
-	released = host_first_submit_ms(reports[2].ms + 1);
+	/* The release of a: the flow's fourth report, expected[3]. */
+	released = host_submit_ms(3U);
 	calls_get(HOST_CALL_CARD_READ_HEAD, &read, 1U);
 	calls_get(HOST_CALL_CARD_WRITE, &write, 1U);
 	TC_PRINT("a released at %lld ms, the seed file read at %lld ms\n", released,
@@ -12591,8 +12592,8 @@ ZTEST(start, test_seed_held_hide)
 	check_identity_default();
 	check_typed(expected, ARRAY_SIZE(expected));
 	(void)host_reports(&reports);
-	/* The release of a: the first report submitted after the one before it came. */
-	released = host_first_submit_ms(reports[2].ms + 1);
+	/* The release of a: the flow's fourth report, expected[3]. */
+	released = host_submit_ms(3U);
 	calls_get(HOST_CALL_CARD_REMOVE, &removal, 1U);
 	calls_get(HOST_CALL_CARD_WRITE, writes, 2U);
 	calls_get(HOST_CALL_CARD_READ_HEAD, &read, 1U);

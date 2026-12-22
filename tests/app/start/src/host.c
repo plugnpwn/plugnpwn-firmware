@@ -1398,6 +1398,21 @@ int64_t host_first_submit_ms(int64_t from_ms)
 	return first;
 }
 
+int64_t host_submit_ms(size_t index)
+{
+	int64_t submitted = -1;
+	k_spinlock_key_t key;
+
+	key = k_spin_lock(&submit_lock);
+	if (index < submit_count) {
+		submitted = submits[index];
+	}
+
+	k_spin_unlock(&submit_lock, key);
+
+	return submitted;
+}
+
 void host_down(void)
 {
 	zassert_true(host_cancel(true), "the poll did not come back");

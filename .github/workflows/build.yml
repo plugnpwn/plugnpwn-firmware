@@ -3,7 +3,11 @@
 name: Build
 
 on:
+  # A topic branch is built through its pull request.
   push:
+    branches:
+      - dev
+      - main
   pull_request:
   schedule:
     - cron: "0 0 * * *"

@@ -83,3 +83,39 @@ jobs:
           python3 scripts/check_usb_early_wraps.py "${images[@]}" || status=1
           python3 scripts/check_usb_drive_wrap.py "${images[@]}" || status=1
           exit "$status"
+
+      - name: Collect the reports and logs of twister
+        # Whatever happened before: these files say what failed, and how.
+        if: always()
+        timeout-minutes: 5
+        run: |
+          # Reports and logs alone: no image and nothing else of a build directory. A build
+          # directory holds links to the directories of Zephyr's headers: find does not follow
+          # them, and the search of the upload would, in every build directory.
+          kept="${PWD}/twister-kept"
+          mkdir -p "$kept"
+          if cd plugnpwn-firmware; then
+            for out in twister-out*; do
+              [ -d "$out" ] || continue
+              {
+                find "$out" -maxdepth 1 -type f \
+                  \( -name '*.json' -o -name '*.xml' -o -name twister.log \)
+                find "$out" -mindepth 2 -type f \( -name build.log -o -name handler.log \
+                  -o -name handler_stderr.log -o -name qemu.stdout \)
+              } | while IFS= read -r file; do
+                mkdir -p "$kept/$(dirname "$file")"
+                cp -p "$file" "$kept/$file"
+              done
+            done
+          fi
+          echo "Kept for the artifact:"
+          find "$kept" -type f | sed 's|.*/||' | sort | uniq -c
+
+      - name: Keep the reports and logs of twister
+        if: always()
+        timeout-minutes: 10
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # A name for each attempt of a run: an artifact's name can be used once.
+          name: twister-${{ github.run_id }}-${{ github.run_attempt }}
+          path: twister-kept

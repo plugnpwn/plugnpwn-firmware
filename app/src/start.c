@@ -117,9 +117,9 @@ LOG_MODULE_REGISTER(app, CONFIG_APP_LOG_LEVEL);
 #define RUNNING_BURST 1000U
 
 /* The device stack's messages and the keyboard's changes. */
-#define EVENT_USB BIT(0)
+#define EVENT_USB    BIT(0)
 /* The card worker's lend has ended. */
-#define EVENT_CARD BIT(1)
+#define EVENT_CARD   BIT(1)
 /* The button was pressed. */
 #define EVENT_BUTTON BIT(2)
 /* A listener of the lock keys or of the drive has something for the next look. */

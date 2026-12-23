@@ -20,7 +20,9 @@
  * way, through the sectors, so that none of the disk's counts moves, and
  * without a mount: the file system of the tree mounts no volume of the disk
  * while the flow may. For a case the reads of the seed file's first cluster
- * fail, as an unreadable card fails them.
+ * fail, as an unreadable card fails them. The loot file is read back the same
+ * way; and one write can be held open until the case opens the gate, so that
+ * bytes can arrive while the card call runs.
  */
 
 #include <errno.h>
@@ -73,9 +75,10 @@
 #define DIR_ATTR_NOT_FILE  0x18U
 #define DIR_ATTR_ARCHIVE   0x20U
 
-/* /inject.bin and /seed.bin as short names: the base and the extension, padded with spaces. */
+/* /inject.bin, /seed.bin and /loot.bin as short names: the base and the extension, padded. */
 #define FILE_SHORT_NAME "INJECT  BIN"
 #define SEED_SHORT_NAME "SEED    BIN"
+#define LOOT_SHORT_NAME "LOOT    BIN"
 
 /* The first cluster of the data area, and the first FAT12 value that ends a chain. */
 #define CLUSTER_FIRST 2U
@@ -118,6 +121,10 @@ static size_t deinit_stack_size;
 /* The write, counted from 1 since the preparation, that fails; 0 for none. */
 static uint32_t write_nth;
 static int write_nth_err;
+
+/* The write, counted from 1 since the preparation, that waits for disk_open_write_gate(). */
+static uint32_t write_gate_nth;
+static K_SEM_DEFINE(write_gate, 0, 1);
 
 static atomic_t writes;
 static atomic_t marked_writes;
@@ -283,6 +290,10 @@ static int test_disk_write(struct disk_info *disk, const uint8_t *buf, uint32_t 
 	last_write_ms = now;
 	if ((start_mark.word == START_MARK_WORD) && (start_mark.check == ~START_MARK_WORD)) {
 		(void)atomic_inc(&marked_writes);
+	}
+
+	if (nth == write_gate_nth) {
+		(void)k_sem_take(&write_gate, K_FOREVER);
 	}
 
 	if (nth == write_nth) {
@@ -476,6 +487,16 @@ void disk_set_write_fail(uint32_t nth, int err)
 	write_nth_err = err;
 }
 
+void disk_set_write_gate(uint32_t nth)
+{
+	write_gate_nth = nth;
+}
+
+void disk_open_write_gate(void)
+{
+	k_sem_give(&write_gate);
+}
+
 uint32_t disk_writes(void)
 {
 	return (uint32_t)atomic_get(&writes);
@@ -622,6 +643,11 @@ int disk_file_read(uint8_t *buf, size_t size, size_t *len)
 int disk_seed_read(uint8_t *buf, size_t size, size_t *len)
 {
 	return file_read(SEED_SHORT_NAME, buf, size, len);
+}
+
+int disk_loot_read(uint8_t *buf, size_t size, size_t *len)
+{
+	return file_read(LOOT_SHORT_NAME, buf, size, len);
 }
 
 /*

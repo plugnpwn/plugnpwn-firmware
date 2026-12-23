@@ -101,6 +101,8 @@ enum host_file {
 	HOST_FILE_PAYLOAD,
 	/* The seed file. */
 	HOST_FILE_SEED,
+	/* The loot file. */
+	HOST_FILE_LOOT,
 };
 
 /* The threads whose calls the wraps record. */

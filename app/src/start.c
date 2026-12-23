@@ -238,6 +238,8 @@ static void arm(enum pnp_start_error err, const char *reason)
 	}
 
 	enter(PNP_START_ARMING, reason);
+	/* The capture ends in memory; the flush of arming writes or drops its bytes. */
+	(void)start_loot_capture_end();
 	start_usb_arm();
 }
 

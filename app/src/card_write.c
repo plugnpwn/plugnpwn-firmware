@@ -221,6 +221,8 @@ void start_write_drop(void)
 			intent_name(seed_intent));
 		seed_intent = WRITE_NONE;
 	}
+
+	start_loot_drop();
 }
 
 bool start_write_pending(void)

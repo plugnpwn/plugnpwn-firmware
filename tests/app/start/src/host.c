@@ -929,6 +929,10 @@ static uint8_t call_file(const char *path)
 		return HOST_FILE_SEED;
 	}
 
+	if (strcmp(path, LOOT_PATH) == 0) {
+		return HOST_FILE_LOOT;
+	}
+
 	return HOST_FILE_NONE;
 }
 

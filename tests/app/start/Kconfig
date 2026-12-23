@@ -651,6 +651,120 @@ config TEST_START_SEED_HIDE_SUSPEND
 config TEST_START_SEED_READ_SUSPEND
 	bool "A suspend during the read before a first seed's write"
 
+config TEST_START_LOOT_STATEMENT
+	bool "Exfiltration: statement"
+
+config TEST_START_LOOT_NO_FIT
+	bool "Exfiltration: no fit"
+
+config TEST_START_LOOT_FULL_BUFFER
+	bool "Exfiltration: full buffer"
+
+config TEST_START_LOOT_CAPTURE_BITS
+	bool "Exfiltration: capture bits"
+
+config TEST_START_LOOT_CAPTURE_BOTH
+	bool "Exfiltration: capture both"
+
+config TEST_START_LOOT_CAPTURE_SCROLL
+	bool "Exfiltration: capture scroll"
+
+config TEST_START_LOOT_CAPTURE_SHORT
+	bool "Exfiltration: capture short"
+
+config TEST_START_LOOT_NO_HOST
+	bool "Exfiltration: no host"
+
+config TEST_START_LOOT_FLUSH_TIME
+	bool "Exfiltration: flush time"
+
+config TEST_START_LOOT_LENT_END
+	bool "Exfiltration: lent end"
+
+config TEST_START_LOOT_WRITE_IN_FLIGHT
+	bool "Exfiltration: write in flight"
+
+config TEST_START_LOOT_ARM_KEYBOARD
+	bool "Exfiltration: arm keyboard"
+
+config TEST_START_LOOT_ARM_DRIVE
+	bool "Exfiltration: arm drive"
+
+config TEST_START_LOOT_ARM_DROP
+	bool "Exfiltration: arm drop"
+
+config TEST_START_LOOT_LED
+	bool "Exfiltration: led"
+
+config TEST_START_LOOT_REPEAT_WRITE
+	bool "Exfiltration: repeat write"
+
+config TEST_START_LOOT_DUE_OWED_LEND
+	bool "Exfiltration: due owed lend"
+
+config TEST_START_LOOT_END_EMPTY
+	bool "Exfiltration: end empty"
+
+config TEST_START_LOOT_AFTER_END
+	bool "Exfiltration: after end"
+
+config TEST_START_LOOT_STORAGE_ACTIVITY
+	bool "Exfiltration: storage activity"
+
+config TEST_START_LOOT_WAIT_LOOP
+	bool "Exfiltration: wait loop"
+
+config TEST_START_LOOT_RECORD
+	bool "Exfiltration: record"
+
+config TEST_START_LOOT_WRITE_FAILS
+	bool "Exfiltration: write fails"
+
+config TEST_START_LOOT_NO_CARD_EARLIER
+	bool "Exfiltration: no card earlier"
+
+config TEST_START_LOOT_REASK
+	bool "Exfiltration: predicate re-asked"
+
+config TEST_START_LOOT_NO_CARD_SUSPEND
+	bool "Exfiltration: no card earlier, suspended"
+
+config TEST_START_LOOT_HALF_FULL
+	bool "Exfiltration: half full"
+
+config TEST_START_LOOT_SLEEP_WAKE
+	bool "Exfiltration: sleep and wake"
+
+config TEST_START_LOOT_NO_HOST_DEADLINE
+	bool "Exfiltration: no host deadline"
+
+config TEST_START_LOOT_LED_GATE
+	bool "Exfiltration: led gate"
+
+config TEST_START_LOOT_FULL_LENT
+	bool "Exfiltration: full under lent drive"
+
+config TEST_START_LOOT_FULL_NOW_DELAY
+	bool "Exfiltration: full now in delay"
+
+config TEST_START_LOOT_FULL_NOW_END
+	bool "Exfiltration: full now after end"
+
+config TEST_START_LOOT_FULL_NOW_HANDLER
+	bool "Exfiltration: full now in handler"
+
+config TEST_START_LOOT_FULL_NOW_ARM
+	bool "Exfiltration: full now at arming"
+
+config TEST_START_LOOT_FULL_NOW_ONCE
+	bool "Exfiltration: full now once"
+
+config TEST_START_LOOT_GATED_HALF
+	bool "Exfiltration: gated write filling"
+
+config TEST_START_LOOT_NO_CARD_YOUNG
+	bool "Exfiltration: no card earlier, bytes young"
+
 endchoice
 
 rsource "../../../app/Kconfig.start"

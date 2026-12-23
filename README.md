@@ -129,6 +129,31 @@ not read is left alone until the power goes. A hide and a restore of the payload
 `seed.bin` along where the seed is the file's, read from it or written to it: the restore
 writes the seed that the application holds, the first 64 bytes of a longer file.
 
+A payload appends bytes to `loot.bin` at the root of the card in two ways. Its exfil
+statement appends the value's two bytes, the low byte first. While the payload's
+`$_EXFIL_MODE_ENABLED` is not 0, the application also captures the host's lock-key changes
+into the same buffer: a change of Caps Lock is a 0 bit and a change of Num Lock a 1 bit,
+packed from the most significant bit of a byte down, and a change of Scroll Lock gives no
+bit. The first report of a host to a set gives no bit, as the state was not known before.
+The buffer holds `CONFIG_PNP_LOOT_BUFFER_SIZE` bytes, 4096 unless the configuration sets
+another; bytes that arrive while it is full are dropped and counted, and the number dropped
+is logged at the next write; bytes still in the buffer when the power goes are lost. The
+pending bytes are appended to `loot.bin` while a host has
+the device configured, the bus is not suspended and the host does not have the card: at the
+card writer's own points, when the buffer is at least half full, when its oldest byte is
+`CONFIG_PNP_LOOT_FLUSH_MS` old (1000 ms unless set), when a capture has ended, and when the
+drive is owed a lend. When the capture ends with no byte pending nothing is written, and a
+write that fails is logged and its bytes are dropped. Under a lent drive the end of a
+capture, or a buffer that the capture fills, takes the drive off the bus for the write and
+presents it again; a capture that goes on across that write loses the lock-key changes the
+host makes while the device is off the bus and the first report after it, and the run loop
+takes a buffer that the capture fills before its next step. A capture left on at the payload's end
+goes on capturing, and arming ends it in memory: the write at arming carries or drops the
+pending bytes as it does any pending write. Each captured bit opens a twelfth status LED
+category, exfiltrating, a green blink at 10 Hz behind the `$_EXFIL_LEDS_ENABLED` flag,
+closed 200 ms after the last bit and at arming; the exfil statement and the end of a
+capture do not open it.
+
 So far the repository has the board definition of the device, `plugnpwn/rp2350a/m33_0`
 (see [its page](boards/plugnpwn/plugnpwn/README.md)). The application builds for it; it has
 not run on the device.

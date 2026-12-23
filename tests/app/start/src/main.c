@@ -12887,6 +12887,2516 @@ ZTEST(start, test_seed_read_suspend)
 	check_complete(0U, 0U);
 }
 
+/* clang-format off */
+/*
+ * The exfiltration buffer and the capture of the host's lock keys.
+ *
+ * The payload's exfil statement hands over a value's two bytes, little-endian.
+ * A write of $_EXFIL_MODE_ENABLED (0x4297) other than 0 turns the capture on:
+ * the host's changes of Caps Lock are 0 bits and of Num Lock 1 bits, packed
+ * from the most significant bit of a byte down; a change of Scroll Lock gives
+ * no bit, and the first report after a set is presented gives none. Each bit
+ * the capture took opens the LED's exfiltrating category. The pending bytes
+ * are appended to loot.bin at the root of the card when they are due: the
+ * buffer is at least half full, the oldest byte is old enough (200 ms in the
+ * scenarios that shorten it), a lend is owed, or a capture ended. The suite's
+ * buffer holds CONFIG_PNP_LOOT_BUFFER_SIZE bytes, 64 unless its scenario sets
+ * another.
+ */
+
+/* EXFIL of register 1. */
+#define LOOT_EXFIL 0xf6, 0xe9, 0x00, 0x01
+
+/* EXFIL of the constant TRUE (1): the two bytes 01 00, with no pool needed. */
+#define LOOT_EXFIL_ONE 0xf6, 0xe9, 0x68, 0x42
+
+/* Writes of 0x4297: $_EXFIL_MODE_ENABLED on (TRUE) and off (FALSE). */
+#define LOOT_ON  0xe8, 0x01, 0x97, 0x42, 0x68, 0x42, 0x00, 0x00
+#define LOOT_OFF 0xe8, 0x01, 0x97, 0x42, 0x67, 0x42, 0x00, 0x00
+
+/* Writes of register 1 to the reserved id @p id (0x4298 for the storage time-out). */
+#define LOOT_SET_REG1(id)                                                                          \
+	0xe8, 0x01, (uint8_t)((id) & 0xff), (uint8_t)((id) >> 8), 0x00, 0x01, 0x00, 0x00
+
+/* A register pool of one register, $V = @p value. */
+#define LOOT_POOL(value) 0xe8, 0xe8, (uint8_t)((value) & 0xff), (uint8_t)((value) >> 8), 0xe8, 0xe8
+
+/* The scenarios that shorten the flush time give it 200 ms. */
+#define LOOT_FLUSH_SHORT_MS 200
+
+/* The exfiltrating tail, longer than its 200 ms. */
+#define EXFIL_TAIL_MS 200
+
+/* The reports of the key x (usage 0x1b) and of its release. */
+static const uint8_t reports_x[][REPORT_SIZE] = {{0x00, 0x00, 0x1b}, {0x00}};
+
+/* DELAY 4000: fifteen units of 255 ms and one of 175 ms, as vector first/delay1000 has them. */
+#define LOOT_DELAY_4000 \
+	0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xff, \
+	0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xff, \
+	0x00, 0xff, \
+	0x00, 0xaf
+/* DELAY 2500: nine units of 255 ms and one of 205 ms, as vector first/delay1000 has them. */
+#define LOOT_DELAY_2500 \
+	0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xff, \
+	0x00, 0xff, 0x00, 0xff, \
+	0x00, 0xcd
+
+/*
+ * LOOT_POOL(0x1234)
+ * EXFIL $V
+ * EXFIL $V
+ * STRING a
+ *
+ * Two exfil statements in a row, each appending the value 0x1234.
+ */
+static const uint8_t image_loot_statement[] = {
+	LOOT_POOL(0x1234),
+	LOOT_EXFIL, LOOT_EXFIL,
+	0x04, 0x00,
+};
+
+/*
+ * LOOT_POOL(0x1234)
+ * EXFIL thirty-two times, then STRING a
+ *
+ * The suite's buffer holds 64 bytes: the thirty-second statement makes it
+ * full while no host is configured, so nothing is written; the look that
+ * finds a host configured writes the 64 bytes.
+ */
+static const uint8_t image_loot_full_buffer[] = {
+	0xf0, 0xf0, 0xf0, 0xf0,
+	LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE,
+	LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE,
+	LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE,
+	LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE,
+	LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE,
+	LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE,
+	LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE,
+	LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE,
+	LOOT_EXFIL_ONE,
+	0xf1, 0xf1, 0xf1, 0xf1,
+	0x04, 0x00,
+};
+
+/*
+ * ATTACKMODE OFF
+ * EXFIL TRUE thirty-three times
+ * ATTACKMODE STORAGE
+ *
+ * The scenario's buffer holds 65 bytes: the first 32 statements fill 64 bytes,
+ * the 33rd statement finds one byte free and is dropped whole.
+ */
+static const uint8_t image_loot_no_fit[] = {
+	0xf0, 0xf0, 0xf0, 0xf0,
+	LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE,
+	LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE,
+	LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE,
+	LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE,
+	LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE,
+	LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE,
+	LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE,
+	LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE, LOOT_EXFIL_ONE,
+	LOOT_EXFIL_ONE,
+	0xf2, 0xf2, 0xf2, 0xf2,
+};
+
+/*
+ * 0x4297 = TRUE
+ * STRING a
+ * DELAY 1000
+ * 0x4297 = TRUE again
+ * DELAY 1000
+ * 0x4297 = FALSE
+ * STRING b
+ *
+ * The capture on through two delays; the second write of the same value
+ * changes nothing; then the capture ends and the byte is written at once.
+ */
+static const uint8_t image_loot_capture_bits[] = {
+	LOOT_ON,
+	0x04, 0x00,
+	0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xeb,
+	LOOT_ON,
+	0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xeb,
+	LOOT_OFF,
+	0x05, 0x00,
+};
+
+/*
+ * 0x4297 = TRUE
+ * STRING a
+ * DELAY 1000
+ * 0x4297 = FALSE
+ * STRING b
+ *
+ * The capture on, a delay for the host's reports, then the end.
+ */
+static const uint8_t image_loot_capture_delay[] = {
+	LOOT_ON,
+	0x04, 0x00,
+	0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xeb,
+	LOOT_OFF,
+	0x05, 0x00,
+};
+
+/*
+ * 0x4297 = TRUE
+ * STRING a
+ * WAIT_FOR_SCROLL_CHANGE
+ * 0x4297 = FALSE
+ * STRING b
+ *
+ * The capture on, a wait for a change of Scroll Lock, then the end: Scroll
+ * Lock gives no bit.
+ */
+static const uint8_t image_loot_capture_scroll[] = {
+	LOOT_ON,
+	0x04, 0x00,
+	0x09, 0xea,
+	LOOT_OFF,
+	0x05, 0x00,
+};
+
+/*
+ * ATTACKMODE OFF
+ * EXFIL TRUE
+ * ATTACKMODE HID
+ * STRING a
+ *
+ * A statement while the device is off: nothing is written while it is, the
+ * file appears at the configuration.
+ */
+static const uint8_t image_loot_no_host[] = {
+	0xf0, 0xf0, 0xf0, 0xf0,
+	LOOT_EXFIL_ONE,
+	0xf1, 0xf1, 0xf1, 0xf1,
+	0x04, 0x00,
+};
+
+/*
+ * LOOT_POOL(0x1234)
+ * EXFIL $V
+ * STRING a
+ *
+ * The statement under the keyboard alone, then the text.
+ */
+static const uint8_t image_loot_flush_time[] = {
+	LOOT_POOL(0x1234),
+	LOOT_EXFIL,
+	0x04, 0x00,
+};
+
+/*
+ * ATTACKMODE HID STORAGE
+ * 0x4297 = TRUE
+ * STRING a
+ * DELAY 1000
+ * 0x4297 = FALSE
+ * STRING b
+ *
+ * Under the lent set of both: the capture ends and the same set enters again.
+ */
+static const uint8_t image_loot_lent_end[] = {
+	0xf3, 0xf3, 0xf3, 0xf3,
+	LOOT_ON,
+	0x04, 0x00,
+	0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xeb,
+	LOOT_OFF,
+	0x05, 0x00,
+};
+
+/*
+ * 0x4297 = TRUE
+ * LOOT_POOL(0x1234)
+ * EXFIL $V
+ * STRING a
+ * DELAY 1000
+ * WAIT_FOR_SCROLL_CHANGE
+ * 0x4297 = FALSE
+ * STRING b
+ *
+ * The capture on, the statement's two bytes, the text, a delay in which the
+ * write is held slow while the capture adds a byte, a wait for Scroll Lock
+ * to end, the end of the capture with its write at once.
+ */
+static const uint8_t image_loot_write_in_flight[] = {
+	LOOT_POOL(0x1234),
+	LOOT_ON,
+	LOOT_EXFIL,
+	0x04, 0x00,
+	0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xeb,
+	0x09, 0xea,
+	LOOT_OFF,
+	0x05, 0x00,
+};
+
+/*
+ * LOOT_POOL(0x1234)
+ * EXFIL $V
+ * STRING a
+ * DELAY 1000
+ *
+ * A statement's two bytes pending under the keyboard alone, then the text and
+ * a delay; the scenario presses the button in it.
+ */
+static const uint8_t image_loot_arm_keyboard[] = {
+	LOOT_POOL(0x1234),
+	0x04, 0x00,
+	0x00, 0xff, 0x00, 0xf5,
+	LOOT_EXFIL,
+	0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xeb,
+	0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xeb,
+};
+
+/*
+ * ATTACKMODE STORAGE
+ * DELAY 500
+ * LOOT_POOL(0x1234)
+ * EXFIL $V
+ * DELAY 1000
+ *
+ * The drive alone with the default identity, lent; a statement's two bytes
+ * then go pending while the host has the card; the scenario presses the
+ * button in the delay after it.
+ */
+static const uint8_t image_loot_arm_drive[] = {
+	LOOT_POOL(0x1234),
+	0xf2, 0xf2, 0xf2, 0xf2,
+	0x00, 0xff, 0x00, 0xf5,
+	LOOT_EXFIL,
+	0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xeb,
+};
+
+/*
+ * ATTACKMODE STORAGE
+ * DELAY 500
+ * LOOT_POOL(0x1234)
+ * EXFIL $V
+ * DELAY 1000
+ *
+ * The same, for the scenario that suspends the bus before the statement and
+ * presses the button after it: the bytes are dropped at arming.
+ */
+static const uint8_t image_loot_arm_drop[] = {
+	LOOT_POOL(0x1234),
+	0xf2, 0xf2, 0xf2, 0xf2,
+	0x00, 0xff, 0x00, 0xf5,
+	LOOT_EXFIL,
+	0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xeb,
+};
+
+/*
+ * LED_OFF
+ * 0x4289 = TRUE
+ * 0x4297 = TRUE
+ * LOOT_POOL(0x1234)
+ * EXFIL $V
+ * STRING a
+ * DELAY 1000
+ * 0x4297 = FALSE
+ * STRING b
+ *
+ * The LED dark and the exfiltrating gate open: each captured bit opens the
+ * exfiltrating category for 200 ms after the last; the statement and the end
+ * of the capture do not.
+ */
+static const uint8_t image_loot_led[] = {
+	LOOT_POOL(0x1234),
+	0xea, 0xed,
+	0xe8, 0x01, 0x88, 0x42, 0x67, 0x42, 0x00, 0x00,
+	0xe8, 0x01, 0x89, 0x42, 0x68, 0x42, 0x00, 0x00,
+	LOOT_ON,
+	LOOT_EXFIL,
+	0x04, 0x00,
+	0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xeb,
+	LOOT_OFF,
+	0x05, 0x00,
+};
+
+/*
+ * 0x4297 = TRUE
+ * STRING a
+ * DELAY 500
+ * 0x4297 = TRUE again
+ * DELAY 500
+ * 0x4297 = FALSE
+ * 0x4297 = FALSE again
+ * STRING b
+ *
+ * The repeat of the non-zero value between bits changes nothing; the repeat
+ * of 0 after the end gives no bit, no byte and no card call.
+ */
+static const uint8_t image_loot_repeat_write[] = {
+	LOOT_ON,
+	0x04, 0x00,
+	0x00, 0xff, 0x00, 0xf5,
+	LOOT_ON,
+	0x00, 0xff, 0x00, 0xf5,
+	LOOT_OFF,
+	LOOT_OFF,
+	0x05, 0x00,
+};
+
+/*
+ * ATTACKMODE OFF
+ * LOOT_POOL(0x1234)
+ * EXFIL $V
+ * ATTACKMODE STORAGE
+ *
+ * A statement's two bytes pending when the drive alone is presented: the set
+ * is presented without a lend and owes it, and the look that finds it
+ * configured writes the bytes before the lend.
+ */
+static const uint8_t image_loot_owed_lend[] = {
+	0xf0, 0xf0, 0xf0, 0xf0,
+	LOOT_EXFIL_ONE,
+	0xf2, 0xf2, 0xf2, 0xf2,
+};
+
+/*
+ * 0x4297 = TRUE
+ * STRING a
+ * DELAY 500
+ * 0x4297 = FALSE
+ * STRING b
+ *
+ * The capture on with no bit, its end makes no card call, and no loot.bin
+ * appears.
+ */
+static const uint8_t image_loot_end_empty[] = {
+	LOOT_ON,
+	0x04, 0x00,
+	0x00, 0xff, 0x00, 0xf5,
+	LOOT_OFF,
+	0x05, 0x00,
+};
+
+/*
+ * 0x4297 = TRUE
+ * STRING a
+ *
+ * The capture on at the payload's end, which leaves it on: the host's
+ * changes after the end still give bits, and the looks after the end write
+ * them.
+ */
+static const uint8_t image_loot_after_end[] = {
+	0xe8, 0x01, 0x89, 0x42, 0x67, 0x42, 0x00, 0x00,
+	LOOT_ON,
+	0x04, 0x00,
+};
+
+/*
+ * LOOT_POOL(10000)
+ * ATTACKMODE STORAGE
+ * $_STORAGE_ACTIVITY_TIMEOUT = $V
+ * 0x4297 = TRUE
+ * EXFIL $V2 ... the capture's end writes, under the lent drive
+ *
+ * The time-out written long, then a capture's end whose write goes to the
+ * card under the lent drive: the stored bytes are no activity of the host.
+ */
+static const uint8_t image_loot_storage_activity[] = {
+	/* The pool: $T = 10000 (0x2710). */
+	0xe8, 0xe8, 0x10, 0x27, 0xe8, 0xe8,
+	0xf3, 0xf3, 0xf3, 0xf3,
+	LOOT_SET_REG1(0x4298),
+	LOOT_ON,
+	0x04, 0x00,
+	0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xeb,
+	LOOT_OFF,
+	0x05, 0x00,
+};
+
+/*
+ * ATTACKMODE OFF
+ * 0x4297 = TRUE
+ * LOOT_POOL(0x1234)
+ * EXFIL $V
+ * ATTACKMODE HID STORAGE
+ * STRING x
+ *
+ * The wait's loop ends with a capture on: the set of the keyboard and the
+ * drive is presented with the two bytes pending and owes its lend; the look
+ * that finds it configured makes a slow loot call, a byte arrives during it,
+ * and the look again after it writes no loot bytes.
+ */
+static const uint8_t image_loot_wait_loop[] = {
+	0xf0, 0xf0, 0xf0, 0xf0,
+	LOOT_ON,
+	LOOT_EXFIL_ONE,
+	0xf3, 0xf3, 0xf3, 0xf3,
+	0x1b, 0x00,
+};
+
+/*
+ * LOOT_POOL(0x1234)
+ * EXFIL $V
+ * STRING a
+ * STRING b
+ *
+ * A statement under the keyboard alone: the append at the flush time fails at
+ * the disk, the bytes are gone, and the payload goes on with b.
+ */
+static const uint8_t image_loot_write_fails[] = {
+	LOOT_POOL(0x1234),
+	LOOT_EXFIL,
+	0x04, 0x00, 0x05, 0x00,
+};
+
+/*
+ * LOOT_POOL(0x1234)
+ * EXFIL $V
+ * HIDE_PAYLOAD
+ * STRING a
+ *
+ * A hide and the statement's bytes in one flush: the removal's card call
+ * decides the loot's.
+ */
+static const uint8_t image_loot_flush_hide[] = {
+	LOOT_POOL(0x1234),
+	LOOT_EXFIL,
+	0xf8, 0xe9,
+	0x04, 0x00,
+};
+
+/*
+ * 0x4297 = TRUE
+ * STRING a
+ * DELAY 2500
+ * 0x4297 = FALSE
+ * STRING b
+ *
+ * The capture on through a delay of 2.5 s; the host's changes fill the buffer
+ * to half in the delay, the look's flush writes them, and the capture's end
+ * finds nothing pending.
+ */
+/*
+ * ATTACKMODE OFF
+ * EXFIL TRUE
+ * HIDE_PAYLOAD
+ * ATTACKMODE HID
+ * STRING a
+ *
+ * A statement and a hide while the device is off: the hide stays pending, its
+ * removal is made by the look that finds the host configured, and the
+ * scenario's disk fails that card call with no card while the loot's two
+ * bytes are young (the flush time is 60 s): they are dropped all the same.
+ */
+static const uint8_t image_loot_flush_hide_off[] = {
+	0xf0, 0xf0, 0xf0, 0xf0,
+	LOOT_EXFIL_ONE,
+	0xf8, 0xe9,
+	0xf1, 0xf1, 0xf1, 0xf1,
+	0x04, 0x00,
+};
+
+static const uint8_t image_loot_half_full[] = {
+	LOOT_ON,
+	0x04, 0x00,
+	LOOT_DELAY_2500,
+	LOOT_OFF,
+	0x05, 0x00,
+};
+/*
+ * VAR $D = 3000
+ * 0x4297 = TRUE
+ * STRING a
+ * DELAY $D
+ * 0x4297 = FALSE
+ * STRING b
+ *
+ * The capture on with an empty buffer through a delay of 3 s: the runner
+ * sleeps without the flush time's deadline; the host's eight changes make a
+ * byte, which posts the wake, and the deadline of the flush time then runs
+ * from it; the capture's end writes the byte.
+ */
+static const uint8_t image_loot_sleep_wake[] = {
+	LOOT_POOL(3000),
+	LOOT_ON,
+	0x04, 0x00,
+	0xe7, 0xe9, 0x00, 0x01,
+	LOOT_OFF,
+	0x05, 0x00,
+};
+
+/*
+ * ATTACKMODE OFF
+ * EXFIL TRUE
+ * DELAY 1000
+ * ATTACKMODE HID
+ * STRING a
+ *
+ * The statement while the device is off, then a delay: the bytes wait with no
+ * host configured and give the wait no deadline; at the presentation and the
+ * configuration the look writes them.
+ */
+static const uint8_t image_loot_no_host_deadline[] = {
+	0xf0, 0xf0, 0xf0, 0xf0,
+	LOOT_EXFIL_ONE,
+	0x00, 0xff, 0x00, 0xf5,
+	0x00, 0xff, 0x00, 0xf5,
+	0xf1, 0xf1, 0xf1, 0xf1,
+	0x04, 0x00,
+};
+/*
+ * ATTACKMODE HID STORAGE
+ * 0x4297 = TRUE
+ * STRING a
+ * WAIT_FOR_SCROLL_CHANGE
+ * 0x4297 = FALSE
+ * STRING b
+ *
+ * Under the lent set of both: the capture is on and the payload waits for a
+ * change of Scroll Lock; the host's changes fill the buffer, the set enters
+ * again, and the capture goes on after the new presentation.
+ */
+static const uint8_t image_loot_full_lent[] = {
+	0xf3, 0xf3, 0xf3, 0xf3,
+	LOOT_ON,
+	0x04, 0x00,
+	0x09, 0xea,
+	LOOT_OFF,
+	0x05, 0x00,
+};
+
+/*
+ * ATTACKMODE HID STORAGE
+ * 0x4297 = TRUE
+ * STRING a
+ * DELAY 4000
+ * 0x4297 = FALSE
+ * STRING b
+ *
+ * Under the lent set of both: the host's changes fill the buffer in the
+ * payload's delay; the run loop writes it between two steps.
+ */
+static const uint8_t image_loot_full_now_delay[] = {
+	0xf3, 0xf3, 0xf3, 0xf3,
+	LOOT_ON,
+	0x04, 0x00,
+	LOOT_DELAY_4000,
+	LOOT_OFF,
+	0x05, 0x00,
+};
+/*
+ * ATTACKMODE HID STORAGE
+ * BUTTON_DEF
+ *     STRING b
+ *     DELAY 4000
+ * END_BUTTON
+ * 0x4297 = TRUE
+ * STRING a
+ *
+ * Under the lent set of both, the capture on at the payload's end; a press
+ * after the end runs the handler's delay, in which the host's changes fill
+ * the buffer.
+ */
+static const uint8_t image_loot_full_now_handler[] = {
+	0xf3, 0xf3, 0xf3, 0xf3,
+	0xea, 0xee, 0x00, 0x01,
+	0x05, 0x00,
+	LOOT_DELAY_4000,
+	0xeb, 0xf4, 0x00, 0x01,
+	LOOT_ON,
+	0x04, 0x00,
+};
+/*
+ * ATTACKMODE HID STORAGE
+ * 0x4297 = TRUE
+ * STRING a
+ *
+ * Under the lent set of both, the payload ends with the capture left on: the
+ * host's changes after the end fill the buffer and the endless wait writes it.
+ */
+static const uint8_t image_loot_full_now_end[] = {
+	0xf3, 0xf3, 0xf3, 0xf3,
+	LOOT_ON,
+	0x04, 0x00,
+};
+
+/*
+ * ATTACKMODE HID STORAGE
+ * 0x4297 = TRUE
+ * STRING a
+ * WAIT_FOR_SCROLL_CHANGE
+ *
+ * Under the lent set of both: the payload waits for a change of Scroll Lock
+ * while the host's changes fill the buffer and the button is pressed.
+ */
+static const uint8_t image_loot_full_now_arm[] = {
+	0xf3, 0xf3, 0xf3, 0xf3,
+	LOOT_ON,
+	0x04, 0x00,
+	0x09, 0xea,
+};
+
+/*
+ * LOOT_POOL(0x1234)
+ * ATTACKMODE HID STORAGE
+ * 0x4297 = TRUE
+ * STRING a
+ * WAIT_FOR_SCROLL_CHANGE
+ * EXFIL $V
+ * STRING b
+ *
+ * Under the lent set of both: the host's changes fill the buffer to 62 bytes
+ * while the payload waits; Scroll Lock ends the wait; the statement's two
+ * bytes leave the buffer full and the port writes it now.
+ */
+static const uint8_t image_loot_full_now_once[] = {
+	LOOT_POOL(0x1234),
+	0xf3, 0xf3, 0xf3, 0xf3,
+	LOOT_ON,
+	0x04, 0x00,
+	0x09, 0xea,
+	LOOT_EXFIL,
+	0x05, 0x00,
+};
+
+/*
+ * LOOT_POOL(0x1234)
+ * 0x4297 = TRUE
+ * EXFIL $V
+ * STRING a
+ * DELAY 4000
+ * 0x4297 = FALSE
+ * STRING b
+ *
+ * The statement's two bytes, the capture on and a delay: the write of the
+ * statement is held at the disk while the capture fills the buffer to full.
+ */
+static const uint8_t image_loot_gated_half[] = {
+	LOOT_POOL(0x1234),
+	LOOT_ON,
+	LOOT_EXFIL,
+	0x04, 0x00,
+	LOOT_DELAY_4000,
+	LOOT_OFF,
+	0x05, 0x00,
+};
+/*
+ * LED_OFF
+ * 0x4288 = FALSE
+ * 0x4289 = FALSE
+ * 0x4297 = TRUE
+ * STRING a
+ * DELAY 1000
+ * 0x4297 = FALSE
+ * STRING b
+ *
+ * The LED dark, the injecting category hidden and the exfiltrating gate
+ * closed: captured bits open no light.
+ */
+static const uint8_t image_loot_led_gate[] = {
+	0xea, 0xed,
+	0xe8, 0x01, 0x88, 0x42, 0x67, 0x42, 0x00, 0x00,
+	0xe8, 0x01, 0x89, 0x42, 0x67, 0x42, 0x00, 0x00,
+	LOOT_ON,
+	0x04, 0x00,
+	0x00, 0xff, 0x00, 0xff, 0x00, 0xff, 0x00, 0xeb,
+	LOOT_OFF,
+	0x05, 0x00,
+};
+
+/* The reports of the key x: the key down, then its release. */
+
+/* One statement's two bytes of 0x1234, and the two statements of the statement case. */
+static const uint8_t loot_one_statement[] = {0x34, 0x12};
+static const uint8_t loot_statement_bytes[] = {0x34, 0x12, 0x34, 0x12};
+
+/* The statement's bytes and the captured byte 0x4D, in that order. */
+static const uint8_t loot_statement_and_4d[] = {0x34, 0x12, 0x4d};
+
+/* The statement's bytes of the constant TRUE (01 00) and the captured byte 0x4D. */
+static const uint8_t loot_true_and_4d[] = {0x01, 0x00, 0x4d};
+
+/* The captured byte 0x4D alone. */
+static const uint8_t loot_4d_byte[] = {0x4d};
+/* 32 statements of TRUE (01 00), the bytes that fill the scenario's 65-byte buffer. */
+static const uint8_t loot_64_true[] = {
+	0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00,
+	0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00,
+	0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00,
+	0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00,
+	0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00,
+};
+
+/* The byte that a report of both locks on, then both off, makes: 0x55. */
+static const uint8_t loot_32_55[] = {
+	0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+	0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+	0x55, 0x55,
+};
+static const uint8_t loot_64_55[] = {
+	0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+	0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+	0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+	0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+	0x55, 0x55, 0x55, 0x55,
+};
+/* The gated statement's two bytes (34 12), then 62 of 0x55: the stayed capture. */
+static const uint8_t loot_statement_62_55[] = {
+	0x34, 0x12, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+	0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+	0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+	0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+	0x55, 0x55, 0x55, 0x55,
+};
+/* 62 of 0x55, then the statement's two bytes (34 12): the statement left the buffer full. */
+static const uint8_t loot_62_55_statement[] = {
+	0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+	0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+	0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+	0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+	0x55, 0x55, 0x34, 0x12,
+};
+
+/*
+ * The loot file holds the @p len bytes of @p expected, read back from the
+ * disk's sectors as they are.
+ */
+static void check_loot(const uint8_t *expected, size_t len)
+{
+	uint8_t file[1024];
+	size_t n = 0U;
+
+	zassert_ok(disk_loot_read(file, sizeof(file), &n), "the volume holds no loot file");
+	zassert_equal(n, len, "the loot file holds %zu bytes, not %zu", n, len);
+	zassert_mem_equal(file, expected, len, "the loot file holds other bytes");
+}
+
+/* The volume holds no loot file. */
+static void check_no_loot(void)
+{
+	uint8_t file[16];
+	size_t n;
+
+	zassert_equal(disk_loot_read(file, sizeof(file), &n), -ENOENT,
+		      "the volume holds a loot file");
+}
+
+/* The card writes to the loot file so far: copies up to @p max of them, oldest first. */
+static size_t loot_writes_get(struct host_call *out, size_t max)
+{
+	struct host_call all[16];
+	const size_t n = host_calls(HOST_CALL_CARD_WRITE, all, ARRAY_SIZE(all));
+	size_t k = 0U;
+
+	zassert_true(n <= ARRAY_SIZE(all), "%zu card writes", n);
+	for (size_t i = 0U; i < n; i++) {
+		if (all[i].file == HOST_FILE_LOOT) {
+			if (k < max) {
+				out[k] = all[i];
+			}
+			k++;
+		}
+	}
+
+	return k;
+}
+
+/* Waits until at least @p count writes of the loot file have returned, copies them. */
+static size_t loot_writes_wait_ms(struct host_call *out, size_t count, int32_t timeout_ms)
+{
+	struct host_call calls[16];
+	size_t n = 0U;
+
+	zassert_true(count <= ARRAY_SIZE(calls));
+	(void)WAIT_FOR((n = loot_writes_get(calls, ARRAY_SIZE(calls))) >= count,
+		       timeout_ms * USEC_PER_MSEC, k_msleep(1));
+	zassert_true(n >= count, "%zu loot writes, not %zu", n, count);
+	for (size_t i = 0U; (out != NULL) && (i < count); i++) {
+		out[i] = calls[i];
+	}
+
+	return n;
+}
+
+/* As loot_writes_wait_ms(), waiting up to CALL_RECORD_MS. */
+static size_t loot_writes_wait(struct host_call *out, size_t count)
+{
+	return loot_writes_wait_ms(out, count, CALL_RECORD_MS);
+}
+
+/*
+ * The host's changes of the lock keys after the first report, which gives no
+ * bit: Caps Lock on (0), Num Lock on (1), Caps Lock off (0), Caps Lock on
+ * (0), Num Lock off (1), Num Lock on (1), Caps Lock off (0), Num Lock off
+ * (1). The bits 0,1,0,0,1,1,0,1 make the byte 0x4D.
+ */
+static void loot_send_4d(void)
+{
+	host_set_leds(0U);
+	host_set_leds(HID_KBD_LED_CAPS_LOCK);
+	host_set_leds(HID_KBD_LED_CAPS_LOCK | HID_KBD_LED_NUM_LOCK);
+	host_set_leds(HID_KBD_LED_NUM_LOCK);
+	host_set_leds(HID_KBD_LED_CAPS_LOCK | HID_KBD_LED_NUM_LOCK);
+	host_set_leds(HID_KBD_LED_CAPS_LOCK);
+	host_set_leds(HID_KBD_LED_CAPS_LOCK | HID_KBD_LED_NUM_LOCK);
+	host_set_leds(HID_KBD_LED_NUM_LOCK);
+	host_set_leds(0U);
+}
+
+/*
+ * Sends @p bytes of 0x55: the host's first report (0) must have set Caps Lock
+ * and Num Lock off. Each report then changes both locks: turning them on
+ * gives the bits 0 (Caps Lock) and 1 (Num Lock), turning them off again the
+ * same two, so four reports fill one byte.
+ */
+static void loot_send_55(size_t bytes)
+{
+	for (size_t i = 0U; i < (4U * bytes); i++) {
+		host_set_leds(((i & 1U) == 0U)
+				      ? (HID_KBD_LED_CAPS_LOCK | HID_KBD_LED_NUM_LOCK)
+				      : 0U);
+	}
+}
+
+/*
+ * The statement's two bytes in order: two exfil statements of 0x1234 give
+ * loot.bin the four bytes 34 12 34 12, in one append at the look when the
+ * flush time has passed, inside the record of a card write.
+ */
+ZTEST(start, test_loot_statement)
+{
+	struct host_call writes[2];
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_STATEMENT);
+
+	disk_prepare_volume(true, image_loot_statement, sizeof(image_loot_statement));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	loot_writes_wait(writes, 1U);
+	check_card_call(&writes[0], PNP_CARD_OK);
+	zassert_equal(writes[0].file, HOST_FILE_LOOT, "the append took another file");
+	check_loot(loot_statement_bytes, sizeof(loot_statement_bytes));
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * A full buffer is written at once, by the statement that fills it, and
+ * drops what comes after while it is full; the port writes the 64 bytes
+ * inside the step that fills it.
+ */
+ZTEST(start, test_loot_full_buffer)
+{
+	struct host_call writes[4];
+	size_t n;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_FULL_BUFFER);
+
+	disk_prepare_volume(true, image_loot_full_buffer, sizeof(image_loot_full_buffer));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
+		      "the kept request did not come back cancelled");
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
+	host_attach(&desc);
+	check_desc_default();
+	/* Off: no host is configured, so no look writes and the 32 statements fill the buffer. */
+	k_msleep(DRIVE_LOOK_MS + LATE_MS);
+	zassert_equal(loot_writes_get(writes, ARRAY_SIZE(writes)), 0U, "written while off");
+	check_no_loot();
+
+	host_configure();
+	check_interfaces(classes_keyboard, ARRAY_SIZE(classes_keyboard));
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	n = loot_writes_wait(writes, 1U);
+	zassert_equal(n, 1U, "%zu loot writes", n);
+	check_card_call(&writes[0], PNP_CARD_OK);
+	zassert_equal(writes[0].file, HOST_FILE_LOOT, "the append took another file");
+	check_loot(loot_64_true, sizeof(loot_64_true));
+	check_marked();
+	check_complete(1U, 0U);
+}
+
+/*
+ * A value that does not fit whole is dropped whole: with the scenario's
+ * buffer of 65 bytes, 32 statements fill 64 bytes and the 33rd, finding one
+ * free byte, is dropped; when the host configures the presented drive, the
+ * look writes the 64 bytes.
+ */
+ZTEST(start, test_loot_no_fit)
+{
+	struct host_call writes[2];
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_NO_FIT);
+
+	disk_prepare_volume(true, image_loot_no_fit, sizeof(image_loot_no_fit));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
+		      "the kept request did not come back cancelled");
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+
+	loot_writes_wait(writes, 1U);
+	check_card_call(&writes[0], PNP_CARD_OK);
+	check_loot(loot_64_true, sizeof(loot_64_true));
+	check_marked();
+	check_complete(1U, 0U);
+}
+
+/*
+ * The bits from 0x80 first: after the set's first report (no bit), eight
+ * changes of Caps Lock and Num Lock make 0x4D. A second write of the same
+ * non-zero value between bits, and a second write of 0 after the end, give
+ * no bit, no byte and no card call: the file holds one byte.
+ */
+ZTEST(start, test_loot_capture_bits)
+{
+	struct host_call writes[4];
+	const uint8_t expected[] = {0x4d};
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_CAPTURE_BITS);
+
+	disk_prepare_volume(true, image_loot_capture_bits, sizeof(image_loot_capture_bits));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	loot_send_4d();
+	loot_writes_wait_ms(writes, 1U, 4000);
+	check_card_call(&writes[0], PNP_CARD_OK);
+	check_loot(expected, sizeof(expected));
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	/* Nothing after the end of the capture. */
+	k_msleep(QUIET_MS);
+	zassert_equal(loot_writes_get(writes, ARRAY_SIZE(writes)), 1U, "a second loot write");
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * Caps before Num in one report: after the first report, one report that
+ * turns both locks on gives the Caps bit (0) first, then the Num bit (1);
+ * the capture ends with the two bits 0,1 padded with zeros, 0x40.
+ */
+ZTEST(start, test_loot_capture_both)
+{
+	struct host_call writes[2];
+	const uint8_t expected[] = {0x40};
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_CAPTURE_BOTH);
+
+	disk_prepare_volume(true, image_loot_capture_delay, sizeof(image_loot_capture_delay));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	host_set_leds(0U);
+	host_set_leds(HID_KBD_LED_CAPS_LOCK | HID_KBD_LED_NUM_LOCK);
+	loot_writes_wait(writes, 1U);
+	check_loot(expected, sizeof(expected));
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	check_complete(0U, 0U);
+}
+
+/*
+ * Scroll gives no bit and ends its wait: after the first report and a Caps
+ * Lock change (a 0 bit), a Scroll Lock change made with Caps Lock still on
+ * ends the wait and gives no bit; the capture's byte has only the one bit,
+ * padded to 0x00.
+ */
+ZTEST(start, test_loot_capture_scroll)
+{
+	struct host_call writes[2];
+	const uint8_t expected[] = {0x00};
+	int64_t at;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_CAPTURE_SCROLL);
+
+	disk_prepare_volume(true, image_loot_capture_scroll, sizeof(image_loot_capture_scroll));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	host_set_leds(0U);
+	host_set_leds(HID_KBD_LED_CAPS_LOCK);
+	at = k_uptime_get();
+	host_set_leds(HID_KBD_LED_CAPS_LOCK | HID_KBD_LED_SCROLL_LOCK);
+	check_went_on(reports_b, ARRAY_SIZE(reports_b), at);
+	loot_writes_wait(writes, 1U);
+	check_loot(expected, sizeof(expected));
+	check_complete(0U, 0U);
+}
+
+/*
+ * A short last byte: five bits 1,0,1,1,0 then the end: padded with zeros in
+ * its low three bits, 0b10110 -> 0xB0.
+ */
+ZTEST(start, test_loot_capture_short)
+{
+	struct host_call writes[2];
+	const uint8_t expected[] = {0xb0};
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_CAPTURE_SHORT);
+
+	disk_prepare_volume(true, image_loot_capture_delay, sizeof(image_loot_capture_delay));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	host_set_leds(0U);                                                      /* first report */
+	host_set_leds(HID_KBD_LED_NUM_LOCK);                                    /* Num 1 */
+	host_set_leds(HID_KBD_LED_CAPS_LOCK | HID_KBD_LED_NUM_LOCK);            /* Caps 0 */
+	host_set_leds(HID_KBD_LED_CAPS_LOCK);                                   /* Num 1 */
+	host_set_leds(HID_KBD_LED_CAPS_LOCK | HID_KBD_LED_NUM_LOCK);            /* Num 1 */
+	host_set_leds(HID_KBD_LED_NUM_LOCK);                                    /* Caps 0 */
+	loot_writes_wait(writes, 1U);
+	check_loot(expected, sizeof(expected));
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	check_complete(0U, 0U);
+}
+
+/*
+ * No write without a configured host: a statement made while the device is
+ * off writes nothing; the drive alone is presented and configured, and the
+ * look that finds it configured writes the bytes.
+ */
+ZTEST(start, test_loot_no_host)
+{
+	struct host_call writes[2];
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_NO_HOST);
+
+	disk_prepare_volume(true, image_loot_no_host, sizeof(image_loot_no_host));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
+		      "the kept request did not come back cancelled");
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
+	host_attach(&desc);
+	check_desc_default();
+	k_msleep(LOOT_FLUSH_SHORT_MS + LATE_MS);
+	zassert_equal(loot_writes_get(writes, ARRAY_SIZE(writes)), 0U, "written before the host");
+	check_no_loot();
+
+	host_configure();
+	check_interfaces(classes_keyboard, ARRAY_SIZE(classes_keyboard));
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	loot_writes_wait(writes, 1U);
+	check_card_call(&writes[0], PNP_CARD_OK);
+	check_loot(loot_64_true, 2U);
+	check_marked();
+	check_complete(1U, 0U);
+}
+
+/*
+ * The write within the flush time under the keyboard alone: a statement
+ * makes no card call at the statement (the bytes are not due), the runner
+ * sleeps to the flush time of 200 ms, and the look then writes them.
+ */
+ZTEST(start, test_loot_flush_time)
+{
+	struct host_call writes[2];
+	int64_t submitted;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_FLUSH_TIME);
+
+	disk_prepare_volume(true, image_loot_flush_time, sizeof(image_loot_flush_time));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	submitted = host_first_submit_ms(host_first_config_ms());
+	zassert_equal(loot_writes_get(writes, ARRAY_SIZE(writes)), 0U,
+		      "written at the statement");
+	loot_writes_wait(writes, 1U);
+	check_card_call(&writes[0], PNP_CARD_OK);
+	TC_PRINT("first report submitted at %lld ms, the loot written at %lld ms\n", submitted,
+		 writes[0].called_ms);
+	zassert_true(writes[0].called_ms >= (submitted + LOOT_FLUSH_SHORT_MS - LATE_MS),
+		     "written %lld ms after the report", writes[0].called_ms - submitted);
+	zassert_true(writes[0].called_ms <=
+			     (submitted + LOOT_FLUSH_SHORT_MS + LATE_MS +
+			      2 * k_ticks_to_ms_ceil32(1)),
+		     "written %lld ms after the report", writes[0].called_ms - submitted);
+	check_loot(loot_one_statement, sizeof(loot_one_statement));
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * Under a lent drive the write at the capture's end enters the same set
+ * again: the wait for a pause, the withdraw, the card call, the removal, the
+ * detach time, the lend, the presentation and the wait for the host; the
+ * file holds the byte.
+ */
+ZTEST(start, test_loot_lent_end)
+{
+	struct host_call presents[2];
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call quiet;
+	struct host_call card;
+	struct host_call lend;
+	const uint8_t expected[] = {0x4d};
+	int64_t joined;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_LENT_END);
+
+	disk_prepare_volume(true, image_loot_lent_end, sizeof(image_loot_lent_end));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	/* The lent statement's closing opens with the same steps as check_lent_statement(). */
+	check_identity_default();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_first_lend();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+
+	/* The capture's bits arrive in the delay; the capture's end enters the same set again. */
+	loot_send_4d();
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the set did not leave");
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_CARD_WRITE, &card, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	check_leave(&quiet, &withdraw, &removal);
+	check_card_call(&card, PNP_CARD_OK);
+	zassert_equal(card.file, HOST_FILE_LOOT, "the write took another file");
+	zassert_equal(card.functions, PNP_USB_FN_KEYBOARD | PNP_USB_FN_DRIVE,
+		      "set 0x%x presented at the card call", card.functions);
+	zassert_true(card.called_ms >= withdraw.returned_ms,
+		     "the card call came before the withdraw");
+	zassert_true(removal.called_ms >= card.returned_ms,
+		     "removed before the card call returned");
+	check_loot(expected, sizeof(expected));
+
+	host_attach(&desc);
+	check_desc_default();
+	lend_wait(2U, 1000, &lend);
+	check_lend_first(&lend, removal.returned_ms);
+	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
+	calls_get(HOST_CALL_PRESENT, presents, 2U);
+	zassert_true(presents[1].lent && (presents[1].called_ms >= lend.returned_ms),
+		     "the card was not lent before the presentation");
+	zassert_equal(host_first_submit_ms(quiet.called_ms), -1,
+		      "a report went out before the new configuration");
+
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	host_drive_lun(&lun);
+	check_medium();
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	check_prompt(joined);
+	check_marked();
+	check_complete(0U, 1U);
+}
+
+ZTEST(start, test_loot_write_in_flight)
+{
+	struct host_call writes[4];
+	int64_t at;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_WRITE_IN_FLIGHT);
+
+	disk_prepare_volume(true, image_loot_write_in_flight,
+			    sizeof(image_loot_write_in_flight));
+	disk_set_init(0, 0, true);
+	/* The flow writes nothing else: the disk's first write is the loot's. */
+	disk_set_write_gate(1U);
+	flow_start_kept();
+
+	check_identity_default();
+	host_set_leds(0U);
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	/* The statement's bytes are due at the flush time; the write is held. */
+	zassert_true(WAIT_FOR(disk_writes() >= 1U, 3000 * USEC_PER_MSEC, k_msleep(1)),
+		     "the loot write did not begin");
+	loot_send_4d();
+	disk_open_write_gate();
+	loot_writes_wait(writes, 1U);
+	check_card_call(&writes[0], PNP_CARD_OK);
+	zassert_equal(writes[0].file, HOST_FILE_LOOT, "the write took another file");
+	/* A byte arrived during the call: the byte 0x4D was captured and stays. */
+	at = k_uptime_get();
+	host_set_leds(HID_KBD_LED_SCROLL_LOCK);
+	check_went_on(reports_b, ARRAY_SIZE(reports_b), at);
+	loot_writes_wait(writes, 2U);
+	check_card_call(&writes[1], PNP_CARD_OK);
+	check_loot(loot_statement_and_4d, sizeof(loot_statement_and_4d));
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * Arming by the button's default action with two bytes pending from the
+ * keyboard alone: the leave's flush writes them before the armed drive is
+ * presented and lent.
+ */
+ZTEST(start, test_loot_arm_keyboard)
+{
+	struct host_call writes[2];
+	int64_t pressed;
+	int64_t removed;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_ARM_KEYBOARD);
+
+	disk_prepare_volume(true, image_loot_arm_keyboard, sizeof(image_loot_arm_keyboard));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	/* The EXFIL runs after the 500 ms delay that follows a. */
+	k_sleep(K_MSEC(500 + LATE_MS));
+	zassert_true(start_write_pending(), "the statement is not pending");
+	pressed = press();
+	removed = check_button_armed(PNP_START_ERROR_NONE, 1U);
+	check_armed_at_once(pressed, removed);
+	TC_PRINT("pressed at %lld ms, the set removed at %lld ms\n", pressed, removed);
+	calls_get(HOST_CALL_CARD_WRITE, &writes[0], 1U);
+	check_card_call(&writes[0], PNP_CARD_OK);
+	zassert_equal(writes[0].file, HOST_FILE_LOOT, "the write took another file");
+	zassert_true(writes[0].returned_ms <= removed, "written after the set left");
+	check_loot(loot_one_statement, sizeof(loot_one_statement));
+	check_marked();
+}
+
+/*
+ * Arming from the drive alone, presented and lent, with the payload's two
+ * bytes pending: the armed set is entered again, its leave writes the bytes
+ * between the withdraw and the removal, and the drive comes back with the
+ * medium.
+ */
+ZTEST(start, test_loot_arm_drive)
+{
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call quiet;
+	struct host_call card;
+	struct host_call lend;
+	int64_t pressed;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_ARM_DRIVE);
+
+	disk_prepare_volume(true, image_loot_arm_drive, sizeof(image_loot_arm_drive));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	check_first_lend();
+	/* The payload's wait ends once the hold-off has passed; EXFIL runs 500 ms later. */
+	k_sleep(K_TIMEOUT_ABS_MS(host_config_ms() + HOLD_OFF_MS + 500 + LATE_MS));
+	zassert_equal(loot_writes_get(NULL, 0U), 0U, "a look wrote under the lent drive");
+	zassert_true(start_write_pending(), "the statement is not pending");
+
+	pressed = press();
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the drive did not leave");
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_CARD_WRITE, &card, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	check_leave(&quiet, &withdraw, &removal);
+	check_card_call(&card, PNP_CARD_OK);
+	zassert_equal(card.file, HOST_FILE_LOOT, "the write took another file");
+	zassert_true((card.called_ms >= withdraw.returned_ms) &&
+			     (removal.called_ms >= card.returned_ms),
+		     "the loot was not written between the withdraw and the removal");
+	zassert_between_inclusive(quiet.called_ms - pressed, 0, LATE_MS,
+				  "the pause began %lld ms late", quiet.called_ms - pressed);
+	check_loot(loot_one_statement, sizeof(loot_one_statement));
+	check_marked();
+
+	host_attach(&desc);
+	check_desc_default();
+	lend_wait(2U, 1000, &lend);
+	check_lend_first(&lend, removal.returned_ms);
+	zassert_equal(lend.caller, HOST_CALLER_FLOW, "the worker lent");
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+	check_medium();
+	zassert_equal(host_calls(HOST_CALL_CARD_WRITE, NULL, 0U), 1U, "a second loot write");
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+	check_drive_down(0U, 1U, 1U);
+}
+
+/*
+ * Arming from the drive alone, presented and lent, with two bytes pending and
+ * the bus suspended: the predicate does not hold, arming drops the bytes and
+ * logs them, and the host keeps the drive. Once the bus resumes nothing is
+ * written: an armed device never takes the card back.
+ */
+ZTEST(start, test_loot_arm_drop)
+{
+	struct host_call lend;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_ARM_DROP);
+
+	disk_prepare_volume(true, image_loot_arm_drop, sizeof(image_loot_arm_drop));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	check_first_lend();
+	host_suspend();
+	k_sleep(K_TIMEOUT_ABS_MS(host_config_ms() + HOLD_OFF_MS + 500 + LATE_MS));
+	zassert_true(start_write_pending(), "the statement is not pending");
+	zassert_equal(loot_writes_get(NULL, 0U), 0U, "still lent, yet a write");
+	(void)press();
+
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	zassert_true(pnp_drive_is_lent(), "the host lost the drive");
+	zassert_false(start_write_pending(), "arming left the loot pending");
+	zassert_equal(loot_writes_get(NULL, 0U), 0U, "the loot was written");
+	check_no_loot();
+	host_resume();
+	k_msleep(DRIVE_LOOK_MS + LATE_MS);
+	zassert_equal(host_calls(HOST_CALL_CARD_WRITE, NULL, 0U), 0U, "written after arming");
+	zassert_equal(host_calls(HOST_CALL_LEND, NULL, 0U), 1U, "the card was lent again");
+	check_no_loot();
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+	lend_latest(&lend);
+	check_drive_down(0U, 0U, 1U);
+}
+
+/*
+ * A write that changes nothing does nothing: a second write of the same
+ * non-zero value between bits gives no bit, and a second write of 0 after the
+ * capture ended gives no byte and no card call. The file holds the one byte
+ * 0x4D.
+ */
+ZTEST(start, test_loot_repeat_write)
+{
+	struct host_call writes[4];
+	const uint8_t expected[] = {0x4d};
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_REPEAT_WRITE);
+
+	disk_prepare_volume(true, image_loot_repeat_write, sizeof(image_loot_repeat_write));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	loot_send_4d();
+	loot_writes_wait(writes, 1U);
+	zassert_equal(loot_writes_get(writes, ARRAY_SIZE(writes)), 1U, "more than one loot write");
+	check_loot(expected, sizeof(expected));
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	k_msleep(QUIET_MS);
+	zassert_equal(loot_writes_get(writes, ARRAY_SIZE(writes)), 1U,
+		      "a write after the repeat 0");
+	check_complete(0U, 0U);
+}
+
+/*
+ * An owed lend makes the bytes due: a leading OFF, a statement's two bytes,
+ * then the drive alone presented without a lend; the look that finds it
+ * configured writes the bytes before it lends the card.
+ */
+ZTEST(start, test_loot_owed_lend)
+{
+	struct host_call writes[2];
+	struct host_call lend;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_DUE_OWED_LEND);
+
+	disk_prepare_volume(true, image_loot_owed_lend, sizeof(image_loot_owed_lend));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
+		      "the kept request did not come back cancelled");
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+
+	loot_writes_wait(writes, 1U);
+	check_card_call(&writes[0], PNP_CARD_OK);
+	check_loot(loot_64_true, 2U);
+	check_marked();
+	lend_wait(1U, 1000, &lend);
+	zassert_true(lend.called_ms >= writes[0].returned_ms, "lent before the write returned");
+	check_medium();
+	check_complete(1U, 0U);
+}
+
+/*
+ * A capture that ends with no byte pending: the write of 0 makes no card
+ * call, and no loot.bin appears.
+ */
+ZTEST(start, test_loot_end_empty)
+{
+	struct host_call writes[2];
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_END_EMPTY);
+
+	disk_prepare_volume(true, image_loot_end_empty, sizeof(image_loot_end_empty));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	k_msleep(QUIET_MS);
+	zassert_equal(loot_writes_get(writes, ARRAY_SIZE(writes)), 0U, "a loot write was made");
+	check_no_loot();
+	check_complete(0U, 0U);
+}
+
+/*
+ * A capture left on at the payload's end still captures: the host changes a
+ * lock after the end, the bit is captured, and the looks after the end write
+ * their byte when it is due.
+ */
+ZTEST(start, test_loot_after_end)
+{
+	struct host_call writes[2];
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_AFTER_END);
+
+	disk_prepare_volume(true, image_loot_after_end, sizeof(image_loot_after_end));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	/*
+	 * After the end the runner waits on the event object; a lock report
+	 * posts the events bit, which wakes it for a look. Eight changes make a
+	 * byte, which the looks after the end write when it is due.
+	 */
+	loot_send_4d();
+	loot_writes_wait_ms(writes, 1U, 3000);
+	check_card_call(&writes[0], PNP_CARD_OK);
+	zassert_equal(writes[0].file, HOST_FILE_LOOT, "the write took another file");
+	check_loot(loot_4d_byte, sizeof(loot_4d_byte));
+	check_marked();
+	check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, 0);
+}
+
+/*
+ * The stored bytes do not count as host activity: the payload writes the
+ * storage time-out long (10 s) and a capture ends under the lent drive, whose
+ * write leaves the time left running from the write of the time-out and does
+ * not change the activity flag's value between the reads around it.
+ */
+ZTEST(start, test_loot_storage_activity)
+{
+	struct host_call presents[2];
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call quiet;
+	struct host_call card;
+	struct host_call lend;
+	const uint8_t expected[] = {0x4d};
+	uint16_t left_before;
+	uint16_t left_after;
+	int64_t written;
+	int64_t joined;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_STORAGE_ACTIVITY);
+
+	disk_prepare_volume(true, image_loot_storage_activity,
+			    sizeof(image_loot_storage_activity));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_first_lend();
+	host_drive_lun(&lun);
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	/* The payload writes the time-out once the hold-off has passed. */
+	written = host_config_ms() + HOLD_OFF_MS;
+	left_before = storage_left();
+	zassert_true(left_before > 9000U, "%u ms left", left_before);
+
+	/* The capture's end, under the lent drive, writes the byte with the set entered again. */
+	loot_send_4d();
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the set did not leave");
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_CARD_WRITE, &card, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	check_leave(&quiet, &withdraw, &removal);
+	check_card_call(&card, PNP_CARD_OK);
+	zassert_equal(card.file, HOST_FILE_LOOT, "the write took another file");
+	left_after = storage_left();
+	TC_PRINT("%u ms left before the write at %lld ms, %u ms after it returned at %lld ms\n",
+		 left_before, card.called_ms, left_after, card.returned_ms);
+	zassert_true(left_after <= left_before, "%u ms left after the write", left_after);
+	zassert_true(left_after > 0U, "the countdown ran out: the write reloaded it");
+	zassert_between_inclusive(left_after, 10000 - (k_uptime_get() - written) - LATE_MS,
+				  10000, "%u ms left", left_after);
+	check_loot(expected, sizeof(expected));
+
+	host_attach(&desc);
+	check_desc_default();
+	lend_wait(2U, 1000, &lend);
+	check_lend_first(&lend, removal.returned_ms);
+	calls_get(HOST_CALL_PRESENT, presents, 2U);
+	zassert_true(presents[1].lent && (presents[1].called_ms >= lend.returned_ms),
+		     "the card was not lent before the presentation");
+
+	host_configure();
+	zassert_true(pnp_usb_keyboard_ready(&joined), "the keyboard is not configured");
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	host_drive_lun(&lun);
+	check_medium();
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	check_marked();
+	check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	check_drive_down(0U, 1U, 1U);
+}
+
+/*
+ * The wait's loop ends with a capture on: a leading OFF, the capture on and a
+ * statement's value (two bytes pending), then the set of the keyboard and the
+ * drive, presented without a lend and owing it. The host configures it; the
+ * look that finds it configured makes a loot call whose initialisation is
+ * slow, and during it the host sends the first report (no bit) and eight
+ * lock changes (0x4D). The look again that the wait makes after the call
+ * writes no loot bytes; the wait returns after the hold-off; the run loop's
+ * look writes the stayed byte and lends; the report of x comes after.
+ */
+ZTEST(start, test_loot_wait_loop)
+{
+	struct host_call writes[4];
+	int64_t gap;
+	size_t n;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_WAIT_LOOP);
+
+	disk_prepare_volume(true, image_loot_wait_loop, sizeof(image_loot_wait_loop));
+	disk_set_init(0, 0, true);
+	/* The start's read is the first initialisation, the look's loot call the second. */
+	disk_set_init_at(2U, 0, PAST_HOLD_INIT_MS);
+	flow_start_kept();
+
+	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
+		      "the kept request did not come back cancelled");
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+
+	/* The look's loot call is slow past the hold-off; the host sends its changes during it. */
+	zassert_true(WAIT_FOR(disk_inits() >= 2U, 2000 * USEC_PER_MSEC, k_msleep(1)),
+		     "the look's loot call did not begin");
+	loot_send_4d();
+	zassert_true(WAIT_FOR((n = loot_writes_get(writes, ARRAY_SIZE(writes))) >= 1U,
+			      (PAST_HOLD_INIT_MS + 2000) * USEC_PER_MSEC, k_msleep(1)),
+		     "the loot call did not return");
+	check_card_call(&writes[0], PNP_CARD_OK);
+	zassert_equal(writes[0].file, HOST_FILE_LOOT, "the write took another file");
+
+	/* The report of x comes after the wait's hold-off; meanwhile the stayed byte is written. */
+	check_typed(reports_x, ARRAY_SIZE(reports_x));
+	loot_writes_wait(writes, 2U);
+	check_card_call(&writes[1], PNP_CARD_OK);
+	zassert_equal(writes[1].file, HOST_FILE_LOOT, "the write took another file");
+	zassert_true(writes[1].called_ms >= writes[0].returned_ms, "the second write came first");
+	/*
+	 * Between the slow call's return and the second loot call there are two
+	 * looks: the look again, which makes no call, and the run loop's look,
+	 * which writes the stayed byte and lends.
+	 */
+	n = host_looks(writes[0].returned_ms, writes[1].called_ms, &gap);
+	TC_PRINT("%zu looks between the slow call's return at %lld ms and the second call at "
+		 "%lld ms\n", n, writes[0].returned_ms, writes[1].called_ms);
+	zassert_true(n >= 2U, "%zu looks between the calls", n);
+	check_loot(loot_true_and_4d, sizeof(loot_true_and_4d));
+	check_marked();
+	check_complete(1U, 0U);
+}
+
+/*
+ * The LED category with its gate and its tail: each captured bit opens the
+ * exfiltrating category (green, 10 Hz); the tail closes it 200 ms after the
+ * last bit; the gate 0x4289 hides it; the statement and the write of 0 do
+ * not open it. LED_OFF turns the payload's colour off, and the injecting
+ * category is hidden by its flag so that only the capture's bits and their
+ * tail light the LED.
+ */
+ZTEST(start, test_loot_led)
+{
+	struct host_call writes[2];
+	int64_t since;
+	int64_t at;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_LED);
+
+	disk_prepare_volume(true, image_loot_led, sizeof(image_loot_led));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	zassert_true(pnp_usb_keyboard_ready(&since), "the keyboard is not configured");
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	/* The statement and a delay: the LED is dark, and no bit opened the category. */
+	at = host_first_submit_ms(since);
+	k_sleep(K_TIMEOUT_ABS_MS(at + 100 + LATE_MS));
+	zassert_equal(fake_led_first_on(PNP_STATUS_LED_GREEN, at + LATE_MS), -1,
+		      "the statement or the delay lit the LED");
+	/* A captured bit opens the category: green in 10 Hz blinks (a period of 100 ms). */
+	host_set_leds(0U);
+	at = k_uptime_get();
+	host_set_leds(HID_KBD_LED_CAPS_LOCK | HID_KBD_LED_NUM_LOCK);
+	k_sleep(K_TIMEOUT_ABS_MS(at + EXFIL_TAIL_MS + LATE_MS));
+	zassert_true(fake_led_first_on(PNP_STATUS_LED_GREEN, at) >= 0,
+		     "no green after the captured bit");
+	check_led_blink(PNP_STATUS_LED_GREEN, at, at + EXFIL_TAIL_MS + LATE_MS, 100U, 2U);
+	/* The tail ends 200 ms after the last bit, and the capture's end does not open it again. */
+	loot_writes_wait_ms(writes, 1U, 3000);
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	k_msleep(EXFIL_TAIL_MS + LATE_MS);
+	zassert_equal(fake_led_first_on(PNP_STATUS_LED_GREEN,
+					 k_uptime_get() - QUIET_MS + LATE_MS),
+		      -1, "the capture's end lit the LED");
+	check_end(PNP_STATUS_LED_OFF, 0U, 0U);
+}
+
+/*
+ * The record of a card write around the append: the record is valid at the
+ * disk write of loot.bin and clear when the card call returns; a start that
+ * finds the record valid arms as for the payload file's write.
+ */
+ZTEST(start, test_loot_record)
+{
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_RECORD);
+
+	disk_prepare_volume(true, image_loot_statement, sizeof(image_loot_statement));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	loot_writes_wait(NULL, 1U);
+	check_marked();
+	zassert_true(disk_marked_writes() > 0U, "no marked write of the disk");
+	check_complete(0U, 0U);
+}
+
+
+/*
+ * A failing append: the statement's two bytes are due at the flush time, the
+ * disk write fails, the bytes are gone, no second attempt follows at a later
+ * look, and the payload goes on with b.
+ */
+ZTEST(start, test_loot_write_fails)
+{
+	struct host_call writes[2];
+	int64_t end;
+	int64_t gap;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_WRITE_FAILS);
+
+	disk_prepare_volume(true, image_loot_write_fails, sizeof(image_loot_write_fails));
+	disk_set_init(0, 0, true);
+	/* The flow writes nothing else: the disk's first write is the loot's. */
+	disk_set_write_fail(1U, -EIO);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	loot_writes_wait(writes, 1U);
+	check_card_call(&writes[0], PNP_CARD_FAILED);
+	zassert_equal(writes[0].file, HOST_FILE_LOOT, "the append took another file");
+	{
+		uint8_t file[16];
+		size_t len = 0U;
+
+		zassert_ok(disk_loot_read(file, sizeof(file), &len),
+			   "the failed append left no file");
+		zassert_equal(len, 0U, "the failed append left %zu bytes", len);
+	}
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	zassert_true(host_looks(writes[0].returned_ms, end, &gap) > 0U, "no look after the write");
+	zassert_equal(loot_writes_get(writes, ARRAY_SIZE(writes)), 1U, "the append was made again");
+	{
+		uint8_t file[16];
+		size_t len = 0U;
+
+		zassert_ok(disk_loot_read(file, sizeof(file), &len), "the loot file was removed");
+		zassert_equal(len, 0U, "a later append left %zu bytes", len);
+	}
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+
+/*
+ * A call earlier in the same flush that found no card skips the loot call: a
+ * hide and the statement's bytes go in one flush, the removal's card call
+ * fails with no card, and the loot's bytes are dropped without a call.
+ */
+ZTEST(start, test_loot_no_card_earlier)
+{
+	struct host_call removal;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_NO_CARD_EARLIER);
+
+	disk_prepare_volume(true, image_loot_flush_hide, sizeof(image_loot_flush_hide));
+	disk_set_init(0, 0, true);
+	/* The start's read is the card's first initialisation, the removal its second. */
+	disk_set_init_at(2U, -ENODEV, 0);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	(void)removal;
+	calls_get(HOST_CALL_CARD_REMOVE, &removal, 1U);
+	check_card_call(&removal, PNP_CARD_NO_CARD);
+	zassert_equal(loot_writes_get(NULL, 0U), 0U, "a loot call was made");
+	check_file(image_loot_flush_hide, sizeof(image_loot_flush_hide));
+	check_no_loot();
+	check_no_write();
+	check_complete(0U, 0U);
+}
+
+/*
+ * A suspend during the payload file's card call of a flush that also holds
+ * loot bytes: the predicate is asked again before the loot call and says no,
+ * so no loot call is made and the bytes stay; after the resume the loot bytes
+ * are written.
+ */
+ZTEST(start, test_loot_reask)
+{
+	struct host_call removal;
+	struct host_call writes[2];
+	int64_t resumed;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_REASK);
+
+	disk_prepare_volume(true, image_loot_flush_hide, sizeof(image_loot_flush_hide));
+	disk_set_init(0, 0, true);
+	/* The start's read is the card's first initialisation, the removal its second. */
+	disk_set_init_at(2U, 0, PAST_HOLD_INIT_MS);
+	flow_start_kept();
+
+	check_identity_default();
+	zassert_true(WAIT_FOR(disk_inits() >= 2U, 2000 * USEC_PER_MSEC, k_msleep(1)),
+		     "the removal did not begin");
+	host_suspend();
+	zassert_true(WAIT_FOR(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U) >= 1U,
+			      (PAST_HOLD_INIT_MS + 1000) * USEC_PER_MSEC, k_msleep(1)),
+		     "the removal did not return");
+	k_msleep(SUSPEND_SHORT_MS);
+	zassert_equal(loot_writes_get(NULL, 0U), 0U, "a loot call while suspended");
+	check_no_loot();
+
+	resumed = k_uptime_get();
+	host_resume();
+	loot_writes_wait(writes, 1U);
+	check_card_call(&writes[0], PNP_CARD_OK);
+	zassert_true(writes[0].called_ms >= resumed, "the loot was written before the resume");
+	check_loot(loot_statement_bytes, 2U);
+	check_no_file();
+	calls_get(HOST_CALL_CARD_REMOVE, &removal, 1U);
+	check_card_call(&removal, PNP_CARD_OK);
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * Half full is a due reason on its own: with the capture on and the host's
+ * changes filling the buffer to half (32 bytes of 0x55) in the payload's
+ * delay, the look's flush writes them without waiting the flush time, and
+ * the capture's end writes nothing more.
+ */
+ZTEST(start, test_loot_half_full)
+{
+	struct host_call writes[2];
+	int64_t at;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_HALF_FULL);
+
+	disk_prepare_volume(true, image_loot_half_full, sizeof(image_loot_half_full));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	host_set_leds(0U);
+	loot_send_55(31U);
+	zassert_equal(loot_writes_get(NULL, 0U), 0U, "written before half full");
+	/*
+	 * The 32nd byte makes the buffer half full: two more reports of both
+	 * locks give four bits, then two reports of none four more. The scenario
+	 * sets the flush time to 60 s, so a write that came at the flush time
+	 * would be far away; the half-full rule writes it within a few tens of
+	 * milliseconds of the last report.
+	 */
+	at = k_uptime_get();
+	host_set_leds(HID_KBD_LED_CAPS_LOCK | HID_KBD_LED_NUM_LOCK);
+	host_set_leds(0U);
+	host_set_leds(HID_KBD_LED_CAPS_LOCK | HID_KBD_LED_NUM_LOCK);
+	host_set_leds(0U);
+	loot_writes_wait_ms(writes, 1U, 500);
+	check_card_call(&writes[0], PNP_CARD_OK);
+	zassert_true(writes[0].called_ms < at + 200, "waited %lld ms",
+		     writes[0].called_ms - at);
+	check_loot(loot_32_55, sizeof(loot_32_55));
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * The runner sleeps without a deadline on an empty buffer and wakes at the
+ * first byte: with the capture on and the buffer empty during a delay of
+ * 3 s, the looks are the sparse ones of the test's own waits; a captured
+ * first byte posts the events bit and the look wakes at once (the deadline of
+ * the flush time then runs and the capture's end writes the byte).
+ */
+ZTEST(start, test_loot_sleep_wake)
+{
+	struct host_call writes[2];
+	int64_t quiet;
+	int64_t sent;
+	int64_t gap;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_SLEEP_WAKE);
+
+	disk_prepare_volume(true, image_loot_sleep_wake, sizeof(image_loot_sleep_wake));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	quiet = k_uptime_get();
+	k_msleep(800);
+	/* The delay alone: the flow looks when its own wake of the delay comes. */
+	zassert_true(host_looks(quiet, k_uptime_get(), &gap) <= 2U,
+		     "%zu looks inside the delay", host_looks(quiet, k_uptime_get(), &gap));
+
+	host_set_leds(0U);
+	sent = k_uptime_get();
+	/* Eight Caps Lock changes make the byte 0x00, which posts the runner's wake. */
+	for (size_t i = 0U; i < 8U; i++) {
+		host_set_leds(((i & 1U) == 0U) ? HID_KBD_LED_CAPS_LOCK : 0U);
+	}
+	zassert_true(WAIT_FOR(host_looks(sent, k_uptime_get(), &gap) > 0U,
+			      100 * USEC_PER_MSEC, k_msleep(1)),
+		     "no look at the captured byte");
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	loot_writes_wait_ms(writes, 1U, 2500);
+	check_card_call(&writes[0], PNP_CARD_OK);
+	{
+		const uint8_t expected[] = {0x00};
+
+		check_loot(expected, sizeof(expected));
+	}
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * Bytes pending with no configured host give no deadline and no spin: the
+ * statement while the device is off leaves two bytes that wait through a
+ * delay of 1000 ms with no look at the flush time of 200 ms and no card call;
+ * at the presentation and the configuration the look writes them.
+ */
+ZTEST(start, test_loot_no_host_deadline)
+{
+	struct host_call writes[2];
+	int64_t quiet;
+	int64_t gap;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_NO_HOST_DEADLINE);
+
+	disk_prepare_volume(true, image_loot_no_host_deadline,
+			    sizeof(image_loot_no_host_deadline));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
+		      "the kept request did not come back cancelled");
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
+	host_attach(&desc);
+	check_desc_default();
+	quiet = k_uptime_get();
+	k_msleep(LOOT_FLUSH_SHORT_MS + 250);
+	zassert_equal(loot_writes_get(NULL, 0U), 0U, "written with no host");
+	zassert_true(host_looks(quiet, k_uptime_get(), &gap) <= 2U,
+		     "%zu looks in the delay", host_looks(quiet, k_uptime_get(), &gap));
+	check_no_loot();
+
+	host_configure();
+	check_interfaces(classes_keyboard, ARRAY_SIZE(classes_keyboard));
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	loot_writes_wait(writes, 1U);
+	check_card_call(&writes[0], PNP_CARD_OK);
+	check_loot(loot_true_and_4d, 2U);
+	check_marked();
+	check_complete(1U, 0U);
+}
+
+/*
+ * The gate 0x4289 hides the exfiltrating category: with the gate closed and
+ * the payload's colour off, a captured bit lights nothing, and the capture's
+ * end still writes the byte.
+ */
+ZTEST(start, test_loot_led_gate)
+{
+	struct host_call writes[2];
+	int64_t since;
+	int64_t at;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_LED_GATE);
+
+	disk_prepare_volume(true, image_loot_led_gate, sizeof(image_loot_led_gate));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	zassert_true(pnp_usb_keyboard_ready(&since), "the keyboard is not configured");
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	at = host_first_submit_ms(since);
+	host_set_leds(0U);
+	host_set_leds(HID_KBD_LED_CAPS_LOCK | HID_KBD_LED_NUM_LOCK);
+	host_set_leds(HID_KBD_LED_NUM_LOCK);
+	k_msleep(150 + LATE_MS);
+	zassert_equal(fake_led_first_on(PNP_STATUS_LED_GREEN, at + LATE_MS), -1,
+		      "green with the gate closed");
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	loot_writes_wait(writes, 1U);
+	check_card_call(&writes[0], PNP_CARD_OK);
+	{
+		const uint8_t expected[] = {0x40};
+
+		check_loot(expected, sizeof(expected));
+	}
+	check_end(PNP_STATUS_LED_OFF, 0U, 0U);
+}
+
+/*
+ * A call earlier in the same flush that found no card at all, while the
+ * predicate no longer holds: the earlier call's status decides first, so
+ * the loot's bytes are dropped without a call and are not kept for later.
+ */
+ZTEST(start, test_loot_no_card_suspend)
+{
+	struct host_call removal;
+	int64_t resumed;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_NO_CARD_SUSPEND);
+
+	disk_prepare_volume(true, image_loot_flush_hide, sizeof(image_loot_flush_hide));
+	disk_set_init(0, 0, true);
+	/* The start's read is the card's first initialisation, the removal its second. */
+	disk_set_init_at(2U, -ENODEV, PAST_HOLD_INIT_MS);
+	flow_start_kept();
+
+	check_identity_default();
+	zassert_true(WAIT_FOR(disk_inits() >= 2U, 2000 * USEC_PER_MSEC, k_msleep(1)),
+		     "the removal did not begin");
+	host_suspend();
+	zassert_true(WAIT_FOR(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U) >= 1U,
+			      (PAST_HOLD_INIT_MS + 1000) * USEC_PER_MSEC, k_msleep(1)),
+		     "the removal did not return");
+	calls_get(HOST_CALL_CARD_REMOVE, &removal, 1U);
+	check_card_call(&removal, PNP_CARD_NO_CARD);
+	k_msleep(SUSPEND_SHORT_MS);
+	zassert_equal(loot_writes_get(NULL, 0U), 0U, "a loot call was made");
+
+	resumed = k_uptime_get();
+	host_resume();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	k_msleep(QUIET_MS);
+	{
+		int64_t gap;
+
+		zassert_true(host_looks(resumed, k_uptime_get(), &gap) > 0U,
+			     "no look after the resume");
+	}
+	zassert_equal(loot_writes_get(NULL, 0U), 0U, "the loot was written after the resume");
+	check_no_loot();
+	check_file(image_loot_flush_hide, sizeof(image_loot_flush_hide));
+	check_no_write();
+	check_complete(0U, 0U);
+}
+
+/*
+ * Under the lent set of both, the host's changes fill the buffer to full
+ * while the payload waits: the run loop writes it between two steps by
+ * entering the set again, and the capture goes on after the new
+ * presentation (its first report gives no bit, the next changes do).
+ */
+ZTEST(start, test_loot_full_lent)
+{
+	struct host_call presents[4];
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call quiet;
+	struct host_call card;
+	struct host_call lend;
+	const uint8_t expected[128] = {
+		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
+	};
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_FULL_LENT);
+
+	disk_prepare_volume(true, image_loot_full_lent, sizeof(image_loot_full_lent));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_first_lend();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+
+	/* The first batch: the buffer fills, and the run loop enters the set again. */
+	host_set_leds(0U);
+	loot_send_55(64U);
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the set did not leave");
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_CARD_WRITE, &card, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	check_leave(&quiet, &withdraw, &removal);
+	check_card_call(&card, PNP_CARD_OK);
+	zassert_equal(card.file, HOST_FILE_LOOT, "the write took another file");
+	zassert_true((card.called_ms >= withdraw.returned_ms) &&
+			     (removal.called_ms >= card.returned_ms),
+		     "the loot was not written between the withdraw and the removal");
+	check_loot(expected, 64U);
+
+	host_attach(&desc);
+	check_desc_default();
+	lend_wait(2U, 1000, &lend);
+	check_lend_first(&lend, removal.returned_ms);
+	host_configure();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	host_drive_lun(&lun);
+	check_medium();
+
+	/* The capture goes on after the new presentation: first report, then 64 more bytes. */
+	host_set_leds(0U);
+	loot_send_55(64U);
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the set did not leave again");
+	{
+		struct host_call q2;
+		struct host_call w2;
+		struct host_call c2;
+		struct host_call r2;
+
+		calls_get(HOST_CALL_QUIET, &q2, 2U);
+		calls_get(HOST_CALL_WITHDRAW, &w2, 2U);
+		calls_get(HOST_CALL_CARD_WRITE, &c2, 2U);
+		calls_get(HOST_CALL_REMOVE, &r2, 2U);
+		check_leave(&q2, &w2, &r2);
+		check_card_call(&c2, PNP_CARD_OK);
+		zassert_equal(c2.file, HOST_FILE_LOOT, "the second write took another file");
+		zassert_true((c2.called_ms >= w2.returned_ms) &&
+				     (r2.called_ms >= c2.returned_ms),
+			     "the second write came outside the leave");
+	}
+	check_loot(expected, sizeof(expected));
+	host_attach(&desc);
+	check_desc_default();
+	lend_wait(3U, 1000, &lend);
+	calls_get(HOST_CALL_PRESENT, presents, 3U);
+	zassert_true(presents[2].lent, "the card was not lent at the third presentation");
+	host_configure();
+	host_drive_lun(&lun);
+	check_medium();
+	/* Scroll Lock ends the payload's wait; the capture stays on, the byte holds no bit. */
+	host_set_leds(0U);
+	host_set_leds(HID_KBD_LED_SCROLL_LOCK);
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	check_complete(0U, 2U);
+}
+
+/*
+ * The "full now" flag carried out during a delay of the payload: under the
+ * lent set of both the capture fills the buffer in the delay, the run loop
+ * wakes and enters the set again, and the drive comes back lent.
+ */
+ZTEST(start, test_loot_full_now_delay)
+{
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call quiet;
+	struct host_call card;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_FULL_NOW_DELAY);
+
+	disk_prepare_volume(true, image_loot_full_now_delay, sizeof(image_loot_full_now_delay));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_first_lend();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+
+	host_set_leds(0U);
+	loot_send_55(64U);
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the set did not leave");
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_CARD_WRITE, &card, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	check_leave(&quiet, &withdraw, &removal);
+	check_card_call(&card, PNP_CARD_OK);
+	zassert_equal(card.file, HOST_FILE_LOOT, "the write took another file");
+	check_loot(loot_64_55, sizeof(loot_64_55));
+
+	host_attach(&desc);
+	check_desc_default();
+	{
+		struct host_call lend;
+
+		lend_wait(2U, 1000, &lend);
+		check_lend_first(&lend, removal.returned_ms);
+	}
+	host_configure();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	host_drive_lun(&lun);
+	check_medium();
+	/* The delay goes on; at its end the capture ends with nothing pending, then b. */
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	zassert_equal(loot_writes_get(NULL, 0U), 1U, "a second loot write");
+	check_marked();
+	check_complete(0U, 1U);
+}
+
+/*
+ * The "full now" flag carried out after the payload's end, while the endless
+ * wait looks after each wake, with the capture still on.
+ */
+ZTEST(start, test_loot_full_now_end)
+{
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call quiet;
+	struct host_call card;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_FULL_NOW_END);
+
+	disk_prepare_volume(true, image_loot_full_now_end, sizeof(image_loot_full_now_end));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_first_lend();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+
+	host_set_leds(0U);
+	loot_send_55(64U);
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the set did not leave");
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_CARD_WRITE, &card, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	check_leave(&quiet, &withdraw, &removal);
+	check_card_call(&card, PNP_CARD_OK);
+	zassert_equal(card.file, HOST_FILE_LOOT, "the write took another file");
+	check_loot(loot_64_55, sizeof(loot_64_55));
+
+	host_attach(&desc);
+	check_desc_default();
+	{
+		struct host_call lend;
+
+		lend_wait(2U, 1000, &lend);
+		check_lend_first(&lend, removal.returned_ms);
+	}
+	host_configure();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	host_drive_lun(&lun);
+	check_medium();
+	check_marked();
+	check_complete(0U, 1U);
+}
+
+/*
+ * The "full now" flag carried out while a handler runs after the payload's
+ * end: the handler branch calls run(), which looks and calls loot_now()
+ * first; the handler's delay holds the host's changes.
+ */
+ZTEST(start, test_loot_full_now_handler)
+{
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call quiet;
+	struct host_call card;
+	int64_t pressed;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_FULL_NOW_HANDLER);
+
+	disk_prepare_volume(true, image_loot_full_now_handler, sizeof(image_loot_full_now_handler));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_first_lend();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+
+	pressed = press();
+	check_state(PNP_START_RUNNING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+
+	host_set_leds(0U);
+	loot_send_55(64U);
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the set did not leave");
+	(void)pressed;
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_CARD_WRITE, &card, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	check_leave(&quiet, &withdraw, &removal);
+	check_card_call(&card, PNP_CARD_OK);
+	zassert_equal(card.file, HOST_FILE_LOOT, "the write took another file");
+	check_loot(loot_64_55, sizeof(loot_64_55));
+
+	host_attach(&desc);
+	check_desc_default();
+	{
+		struct host_call lend;
+
+		lend_wait(2U, 1000, &lend);
+		check_lend_first(&lend, removal.returned_ms);
+	}
+	host_configure();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	host_drive_lun(&lun);
+	check_medium();
+	check_state(PNP_START_COMPLETE, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	check_marked();
+	check_complete(0U, 1U);
+}
+
+/*
+ * A request for arming pending in the look that takes the "full now" flag:
+ * the flag is cleared and no write is made by it; the arming carries the
+ * pending bytes by its own rule (the leave's write between the withdraw and
+ * the removal), and the armed drive stays lent.
+ */
+ZTEST(start, test_loot_full_now_arm)
+{
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call quiet;
+	struct host_call card;
+	struct host_call lend;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_FULL_NOW_ARM);
+
+	disk_prepare_volume(true, image_loot_full_now_arm, sizeof(image_loot_full_now_arm));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_first_lend();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+
+	host_set_leds(0U);
+	loot_send_55(64U);
+	(void)press();
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, STATE_WAIT_MS);
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the set did not leave");
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_CARD_WRITE, &card, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	check_leave(&quiet, &withdraw, &removal);
+	check_card_call(&card, PNP_CARD_OK);
+	zassert_equal(card.file, HOST_FILE_LOOT, "the write took another file");
+	zassert_true((card.called_ms >= withdraw.returned_ms) &&
+			     (removal.called_ms >= card.returned_ms),
+		     "the loot was not written between the withdraw and the removal");
+	check_loot(loot_64_55, sizeof(loot_64_55));
+
+	host_attach(&desc);
+	check_desc_default();
+	lend_wait(2U, 1000, &lend);
+	check_lend_first(&lend, removal.returned_ms);
+	host_configure();
+	check_interfaces(classes_drive, ARRAY_SIZE(classes_drive));
+	host_drive_lun(&lun);
+	check_medium();
+	zassert_true(pnp_drive_is_lent(), "the host lost the drive");
+	zassert_equal(loot_writes_get(NULL, 0U), 1U, "a second loot write");
+	check_state(PNP_START_ARMING, PNP_START_ERROR_NONE, 0);
+	check_drive_down(0U, 1U, 1U);
+}
+
+/*
+ * The capture fills the buffer and the port's own write (a statement that
+ * leaves it full) writes it first: the flag is cleared by the take, the run
+ * loop finds nothing pending and makes no call, so under the lent drive
+ * there is one new connection, not two.
+ */
+ZTEST(start, test_loot_full_now_once)
+{
+	struct host_call withdraw;
+	struct host_call removal;
+	struct host_call quiet;
+	struct host_call card;
+	struct host_call lend;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_FULL_NOW_ONCE);
+
+	disk_prepare_volume(true, image_loot_full_now_once, sizeof(image_loot_full_now_once));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	check_first_lend();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+
+	/* 62 bytes captured, then Scroll Lock ends the wait and the statement fills the buffer. */
+	host_set_leds(0U);
+	loot_send_55(62U);
+	host_set_leds(HID_KBD_LED_SCROLL_LOCK);
+	zassert_ok(host_wait_removed(K_SECONDS(3)), "the set did not leave");
+	/* The new connection comes once: a second would remove the set again. */
+	k_msleep(QUIET_MS);
+	zassert_equal(host_calls(HOST_CALL_REMOVE, NULL, 0U), 1U, "a second connection");
+	calls_get(HOST_CALL_QUIET, &quiet, 1U);
+	calls_get(HOST_CALL_WITHDRAW, &withdraw, 1U);
+	calls_get(HOST_CALL_CARD_WRITE, &card, 1U);
+	calls_get(HOST_CALL_REMOVE, &removal, 1U);
+	check_leave(&quiet, &withdraw, &removal);
+	check_card_call(&card, PNP_CARD_OK);
+	zassert_equal(card.file, HOST_FILE_LOOT, "the write took another file");
+	check_loot(loot_62_55_statement, sizeof(loot_62_55_statement));
+
+	host_attach(&desc);
+	check_desc_default();
+	lend_wait(2U, 1000, &lend);
+	check_lend_first(&lend, removal.returned_ms);
+	host_configure();
+	check_interfaces(classes_both, ARRAY_SIZE(classes_both));
+	host_drive_lun(&lun);
+	check_medium();
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	zassert_equal(loot_writes_get(NULL, 0U), 1U, "a second loot write");
+	check_marked();
+	check_complete(0U, 1U);
+}
+
+/*
+ * The capture filling the buffer during a gated write: the statement's write
+ * is held at the disk while the host's changes fill the buffer to full (the
+ * bytes in flight still count); when the call returns the "full now" flag is
+ * cleared, the first append holds the statement's two bytes, and the stayed
+ * bytes are written by the next look's flush.
+ */
+ZTEST(start, test_loot_gated_half)
+{
+	struct host_call writes[4];
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_GATED_HALF);
+
+	disk_prepare_volume(true, image_loot_gated_half, sizeof(image_loot_gated_half));
+	disk_set_init(0, 0, true);
+	/* The flow writes nothing else: the disk's first write is the loot's. */
+	disk_set_write_gate(1U);
+	flow_start_kept();
+
+	check_identity_default();
+	host_set_leds(0U);
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	zassert_true(WAIT_FOR(disk_writes() >= 1U, 3000 * USEC_PER_MSEC, k_msleep(1)),
+		     "the loot write did not begin");
+	/* 62 bytes captured during the call: the buffer holds 64 with the two in flight. */
+	loot_send_55(62U);
+	disk_open_write_gate();
+	loot_writes_wait(writes, 2U);
+	check_card_call(&writes[0], PNP_CARD_OK);
+	check_card_call(&writes[1], PNP_CARD_OK);
+	zassert_equal(writes[0].file, HOST_FILE_LOOT, "the write took another file");
+	zassert_equal(writes[1].file, HOST_FILE_LOOT, "the write took another file");
+	check_loot(loot_statement_62_55, sizeof(loot_statement_62_55));
+	check_typed(reports_b, ARRAY_SIZE(reports_b));
+	zassert_equal(loot_writes_get(NULL, 0U), 2U, "a third loot write");
+	check_marked();
+	check_complete(0U, 0U);
+}
+
+/*
+ * An earlier call that found no card drops the loot's bytes even when they
+ * are not due: the hide's removal is made by a look's flush (force false)
+ * and fails with no card, while the statement's two bytes are young and the
+ * upload time is 60 s. No loot call is made and the bytes are gone; the
+ * payload goes on with a.
+ */
+ZTEST(start, test_loot_no_card_young)
+{
+	struct host_call removal;
+
+	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_NO_CARD_YOUNG);
+
+	disk_prepare_volume(true, image_loot_flush_hide_off, sizeof(image_loot_flush_hide_off));
+	disk_set_init(0, 0, true);
+	/* The start's read is the card's first initialisation, the removal its second. */
+	disk_set_init_at(2U, -ENODEV, 0);
+	flow_start_kept();
+
+	zassert_equal(host_kept_result(&desc, K_SECONDS(3)), -ECONNRESET,
+		      "the kept request did not come back cancelled");
+	zassert_ok(host_wait_removed(K_SECONDS(1)), "the device did not leave the bus");
+	host_attach(&desc);
+	check_desc_default();
+	host_configure();
+	check_interfaces(classes_keyboard, ARRAY_SIZE(classes_keyboard));
+	calls_get(HOST_CALL_CARD_REMOVE, &removal, 1U);
+	check_card_call(&removal, PNP_CARD_NO_CARD);
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	k_msleep(QUIET_MS);
+	zassert_equal(loot_writes_get(NULL, 0U), 0U, "a loot call was made");
+	check_no_loot();
+	check_file(image_loot_flush_hide_off, sizeof(image_loot_flush_hide_off));
+	check_complete(1U, 0U);
+}
+
+/* clang-format on */
+
 static void *start_setup(void)
 {
 	disk_register();

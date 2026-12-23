@@ -19,7 +19,8 @@
  * configured, for the payload and the LED. button.c records the presses of
  * the device's button and keeps the payload's press variable.
  * locks.c keeps the host's lock keys as the host reports them, and their
- * saved state.
+ * saved state, and hands the changes to the capture. loot.c keeps the
+ * exfiltration buffer and the capture of the lock keys.
  */
 
 #ifndef PLUGNPWN_APP_START_PRIV_H_

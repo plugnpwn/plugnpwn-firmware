@@ -27,6 +27,12 @@
  * no presentation, and changes nothing. In the runner's thread the port reads
  * the state, the saved state and the reply, and the payload's save copies the
  * state to the saved state.
+ *
+ * Each change is also handed to the capture of the exfiltration buffer, in
+ * the same order: a Caps Lock change is a 0 bit and a Num Lock change a 1
+ * bit, and a Scroll Lock change is no bit. The capture is read under its own
+ * lock inside the hand-over, and the hand-over runs after this listener's
+ * lock is released; it takes no other lock and does not block.
  */
 
 #include <stdbool.h>
@@ -101,8 +107,18 @@ void start_locks_report(uint8_t leds, void *user_data)
 	k_spin_unlock(&lock, key);
 
 	for (size_t i = 0U; i < ARRAY_SIZE(lock_bits); i++) {
-		if ((changed & lock_bits[i]) != 0U) {
-			start_event_add(((now & lock_bits[i]) != 0U) ? lock_on[i] : lock_off[i]);
+		if ((changed & lock_bits[i]) == 0U) {
+			continue;
+		}
+
+		start_event_add(((now & lock_bits[i]) != 0U) ? lock_on[i] : lock_off[i]);
+
+		if (i == 0U) {
+			/* Caps Lock: a 0 bit. */
+			start_loot_bit(0U);
+		} else if (i == 1U) {
+			/* Num Lock: a 1 bit. */
+			start_loot_bit(1U);
 		}
 	}
 }

@@ -40,6 +40,8 @@
 #define CARD_PATH  CARD_MOUNT "/inject.bin"
 /* The seed file: its first bytes seed the payload's draws. */
 #define SEED_PATH  CARD_MOUNT "/seed.bin"
+/* The loot file: the exfil statement's bytes and the captured lock keys. */
+#define LOOT_PATH  CARD_MOUNT "/loot.bin"
 
 /*
  * The most bytes of the seed file that the start reads, and the bytes of a
@@ -67,6 +69,8 @@ enum start_led_cat {
 	START_LED_ENUMERATION,
 	/* In the host's storage countdown, from each read or write for its tail. */
 	START_LED_STORAGE_TRANSFER,
+	/* From each captured lock key bit for its tail. */
+	START_LED_EXFILTRATING,
 	/* While reports go out, and one blink period after the last. */
 	START_LED_INJECTING,
 	/* In the host's storage countdown, while time is left. */
@@ -90,6 +94,7 @@ void start_led_flag(uint16_t id, uint16_t value);
 void start_led_running(bool running);
 void start_led_waiting(bool waiting);
 void start_led_injecting(bool sending);
+void start_led_exfiltrating(void);
 void start_led_arm(void);
 
 /* card_read.c */
@@ -117,7 +122,15 @@ void start_write_keep(void);
 void start_write_drop(void);
 bool start_write_pending(void);
 bool start_write_allowed(void);
-bool start_write_flush(void);
+/* May write: the predicate holds and the firmware owns the card. */
+bool start_write_may(void);
+/*
+ * Writes the pending work, the payload file's intent then the seed file's
+ * then the loot's bytes; @p lend_owed tells the loot's due rule whether a
+ * lend is owed, @p force writes the loot's bytes whatever their age, @p loot
+ * lets the call write them at all. Returns whether it made a card call.
+ */
+bool start_write_flush(bool lend_owed, bool force, bool loot);
 /* The first seed that a use made: taken unless a hide holds or the seed file has work. */
 void start_write_seed_first(void);
 /* Arming's own call, after any leave of arming: gives up a first seed still pending. */
@@ -224,6 +237,33 @@ void start_button_drop(void);
 uint32_t start_button_dropped(void);
 uint16_t start_button_push(void);
 void start_button_push_set(uint16_t value);
+
+/* loot.c */
+
+/* The exfil statement: the value's two bytes, little-endian; true when the buffer is full. */
+bool start_loot_exfil(uint16_t value);
+/* $_EXFIL_MODE_ENABLED written non-zero: the capture turns on. */
+void start_loot_capture_on(void);
+/* $_EXFIL_MODE_ENABLED written 0: the capture ends; true when it was on. */
+bool start_loot_capture_end(void);
+/* One captured bit; opens the LED for a bit that the capture took. */
+void start_loot_bit(uint8_t bit);
+/* The buffer holds a byte. */
+bool start_loot_pending(void);
+/* The pending bytes are due: half full, the flush time, a lend owed, a capture's end. */
+bool start_loot_due(bool lend_owed);
+/* The uptime at which the oldest pending byte is due; false when none is pending. */
+bool start_loot_deadline(int64_t *deadline_ms);
+/* Takes the pending bytes for a write: copies them out, clears the ended and "full now" flags. */
+size_t start_loot_take(const uint8_t **bytes, int64_t *taken_ms);
+/* After the card call: the stayed bytes move to the front and the count falls. */
+void start_loot_written(size_t n, int64_t taken_ms);
+/* At arming: the pending bytes are dropped and logged. */
+void start_loot_drop(void);
+/* Reads and clears the "full now" flag of the capture. */
+bool start_loot_now_take(void);
+/* The bytes dropped since the last write, for the log of the next write. */
+uint32_t start_loot_dropped_take(void);
 
 /* locks.c */
 

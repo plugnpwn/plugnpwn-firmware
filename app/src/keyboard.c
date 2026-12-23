@@ -180,6 +180,12 @@ static bool takeover = true;
  */
 static bool lend_owed;
 
+/*
+ * The look is the look again that the wait for the host makes at once after a
+ * look that made a card call: its flush writes no loot bytes.
+ */
+static bool look_again;
+
 /* The card worker has its word. */
 static bool word_given;
 
@@ -415,7 +421,7 @@ static void leave_set(void)
 		drive_withdraw();
 	}
 
-	(void)start_write_flush();
+	(void)start_write_flush(false, true, true);
 	start_storage_configured(false);
 
 	err = pnp_usb_device_remove();
@@ -641,7 +647,7 @@ void start_usb_look(void)
 	 * no time-out is counted from a reading that a card call has aged.
 	 */
 	if (ready) {
-		look.card_call = start_write_flush();
+		look.card_call = start_write_flush(lend_owed, false, !look_again);
 	}
 
 	/*
@@ -697,7 +703,8 @@ bool start_keyboard_can_send(int64_t *deadline_ms)
  * the hold-off has passed, or until an end is requested. Its looks make the
  * owed lend. It decides on no look that made a card call, which can outlast
  * the hold-off while the host takes the configuration back: it looks again
- * first.
+ * first, and that look again, which only refreshes what the call aged, writes
+ * no loot bytes, so the wait ends once no other card call comes.
  */
 static void host_wait(enum start_wait kind)
 {
@@ -715,7 +722,9 @@ static void host_wait(enum start_wait kind)
 		int64_t deadline;
 
 		if (look.card_call) {
+			look_again = true;
 			start_look();
+			look_again = false;
 			continue;
 		}
 
@@ -820,7 +829,7 @@ void start_usb_write(void)
 	}
 
 	if (!pnp_drive_is_lent()) {
-		(void)start_write_flush();
+		(void)start_write_flush(false, true, true);
 		return;
 	}
 

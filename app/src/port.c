@@ -194,6 +194,16 @@ static void port_led(void *ctx, enum pnp_vm_led led)
 	start_led_user(led);
 }
 
+/* The exfil statement: the value's two bytes; a buffer that it leaves full is written now. */
+static void port_exfil(void *ctx, uint16_t value)
+{
+	ARG_UNUSED(ctx);
+
+	if (start_loot_exfil(value)) {
+		start_usb_write();
+	}
+}
+
 static void port_attackmode(void *ctx, const struct pnp_vm_attackmode *mode)
 {
 	struct start_identity id;
@@ -350,7 +360,7 @@ static void port_payload_file(void *ctx, enum pnp_vm_payload_file what)
 const struct pnp_vm_port start_port = {
 	.report = port_report,
 	.led = port_led,
-	.exfil = NULL,
+	.exfil = port_exfil,
 	.attackmode = port_attackmode,
 	.reserved_get = port_reserved_get,
 	.reserved_set = port_reserved_set,

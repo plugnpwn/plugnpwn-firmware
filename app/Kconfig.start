@@ -91,6 +91,29 @@ config PNP_START_DRIVE_QUIET_LIMIT_MS
 	  at most: the card is then withdrawn without the pause, and the host
 	  may see its command fail.
 
+config PNP_LOOT_BUFFER_SIZE
+	int "Size of the exfiltration buffer [bytes]"
+	default 4096
+	range 64 65536
+	help
+	  The number of bytes of the exfiltration buffer in RAM. The buffer
+	  holds the bytes that are to be appended to loot.bin and are not
+	  written yet, from the payload's exfil statements and from the captured
+	  lock keys. Bytes that arrive when the buffer is full are dropped and
+	  counted. The writer keeps a second buffer of the same size, for the
+	  bytes it takes for a write.
+
+config PNP_LOOT_FLUSH_MS
+	int "Age of the oldest pending byte before it is written [ms]"
+	default 1000
+	range 1 60000
+	help
+	  How old the oldest pending byte becomes before a look of the runner
+	  writes the buffered bytes to the card while the drive is not lent.
+	  Written or not, the bytes are also flushed at the card writer's other
+	  points, and when the buffer is at least half full, when a capture
+	  ends, and when a lend of the drive is owed.
+
 config PNP_START_DRIVE_VENDOR
 	string "Vendor text of the drive"
 	default "Generic"

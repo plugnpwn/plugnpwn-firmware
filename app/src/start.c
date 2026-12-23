@@ -44,7 +44,9 @@
  *
  * The payload's events reach the machine at the looks. The listeners of the
  * host's lock keys and of the drive's commands add each event to a pending
- * set, and post the runner when the set gains it. Every look delivers the
+ * set, and post the runner when the set gains it. A captured byte of the
+ * exfiltration buffer posts the runner's events bit, without an event, at its
+ * first byte, half its size and its size. Every look delivers the
  * pending events in the order of their enumeration, then takes the button's
  * presses, then reads whether the host is active on the drive, and delivers
  * storage idle at each look that finds it inactive; the machine drops an
@@ -52,6 +54,13 @@
  * the machine until its event, the handler or a request for an end. While the
  * last look found the host active, no wait of the runner outlasts the host's
  * countdown, so that a look follows the countdown's end.
+ *
+ * A wait also ends no later than the flush time of the exfiltration buffer's
+ * oldest pending byte, while the host has the device configured, the bus is
+ * awake and the firmware owns the card. A capture that fills the buffer posts
+ * the runner, and the run loop takes the capture's "full now" flag after each
+ * of its looks and writes the buffer before its next step; arming ends the
+ * capture in memory before the flow arms.
  *
  * Every look takes the button's presses, oldest first; a press during a pause
  * waits for the next look. The first look of a start comes once the payload
@@ -449,6 +458,21 @@ void start_look(void)
 	storage_look();
 }
 
+/*
+ * The "full now" flag of the exfiltration capture: a capture that fills the
+ * buffer cannot write the card from the device stack's thread, so the run
+ * loop writes it between two steps. The flag is cleared in every case; the
+ * write is made only when no end is requested or armed and bytes are pending.
+ */
+static void loot_now(void)
+{
+	const bool now = start_loot_now_take();
+
+	if (now && !look_drops() && start_loot_pending()) {
+		start_usb_write();
+	}
+}
+
 void start_wait(int64_t deadline_ms)
 {
 	k_timeout_t timeout = K_FOREVER;
@@ -469,6 +493,19 @@ void start_wait(int64_t deadline_ms)
 	 */
 	if (storage_kept) {
 		deadline_ms = MIN(deadline_ms, k_uptime_get() + start_storage_left());
+	}
+
+	/*
+	 * While bytes are pending and a look could write them (the host has the
+	 * device configured, the bus is awake and the firmware owns the card), no
+	 * wait outlasts the oldest pending byte's flush time.
+	 */
+	if (start_write_may()) {
+		int64_t loot_ms;
+
+		if (start_loot_deadline(&loot_ms)) {
+			deadline_ms = MIN(deadline_ms, loot_ms);
+		}
 	}
 
 	/* From a request until the runner takes it up, every wait returns at once. */
@@ -554,6 +591,7 @@ static void run(void)
 		enum pnp_vm_status status;
 
 		start_look();
+		loot_now();
 		if (start_requested()) {
 			carry_out();
 			return;
@@ -796,6 +834,7 @@ FUNC_NORETURN void pnp_start_run(pnp_start_led_output_t led_output)
 	 * that the machine took steps the machine again.
 	 */
 	start_look();
+	loot_now();
 	for (;;) {
 		if (start_requested()) {
 			carry_out();
@@ -808,5 +847,6 @@ FUNC_NORETURN void pnp_start_run(pnp_start_led_output_t led_output)
 		}
 
 		start_wait(START_NO_DEADLINE);
+		loot_now();
 	}
 }

@@ -74,6 +74,16 @@ bool disk_deinit_stack(size_t *used, size_t *size);
 void disk_set_write_fail(uint32_t nth, int err);
 
 /*
+ * The @p nth write of sectors since the preparation, counted from 1, waits
+ * until disk_open_write_gate() is called: the card call then runs while the
+ * case goes on.
+ */
+void disk_set_write_gate(uint32_t nth);
+
+/* Lets a gated write go on. */
+void disk_open_write_gate(void);
+
+/*
  * The writes of sectors that reached the disk since its last preparation,
  * those during which the record of a card write was valid, and the uptimes at
  * which the first and the latest came, or -1 before the first.
@@ -95,6 +105,9 @@ int disk_file_read(uint8_t *buf, size_t size, size_t *len);
 
 /* Reads /seed.bin in the same way. */
 int disk_seed_read(uint8_t *buf, size_t size, size_t *len);
+
+/* Reads /loot.bin in the same way. */
+int disk_loot_read(uint8_t *buf, size_t size, size_t *len);
 
 /*
  * Puts /seed.bin with the @p len bytes of @p data on the volume, a file of no

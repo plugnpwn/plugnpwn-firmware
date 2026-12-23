@@ -17,6 +17,7 @@ target_sources(app PRIVATE
   src/keyboard.c
   src/led.c
   src/locks.c
+  src/loot.c
   src/main.c
   src/port.c
   src/seed.c

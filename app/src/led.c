@@ -8,12 +8,18 @@
  * user layer, unless a category of the system layer is active and not hidden:
  * then the highest of them. The categories, the highest first: the two
  * terminal ones, boot, the change of persona, enumeration, the host's storage
- * transfer, injecting, the host's storage activity with time left and run out,
- * processing and idle. The payload's five LED flags are the renderer's
- * gates 0 to 4. The two terminal categories have no gate, so that they show
- * through LED_OFF and the flags, and only the first one latched is shown.
- * Arming takes the payload's colour and flags back to their start: the
+ * transfer, exfiltrating, injecting, the host's storage activity with time
+ * left and run out, processing and idle. The payload's five LED flags are the
+ * renderer's gates 0 to 4. The two terminal categories have no gate, so that
+ * they show through LED_OFF and the flags, and only the first one latched is
+ * shown. Arming takes the payload's colour and flags back to their start: the
  * device's own categories show again, whatever the payload set.
+ *
+ * The exfiltrating category is opened by each captured lock key bit and
+ * closed 200 ms after the last, by a delayed work item; the capture's bit is
+ * handed over in the device stack's thread, which the LED library's own
+ * spinlock and the work calls allow. Arming closes the category and cancels
+ * its work item.
  */
 
 #include <stdbool.h>
@@ -44,6 +50,8 @@ LOG_MODULE_DECLARE(app, CONFIG_APP_LOG_LEVEL);
 /* $_LED_SHOW_STORAGE_ACTIVITY and $_STORAGE_LEDS_ENABLED. */
 #define GATE_ACTIVITY  ((int8_t)(0x4285U - LED_FLAG_FIRST))
 #define GATE_STORAGE   ((int8_t)(0x4287U - LED_FLAG_FIRST))
+/* $_EXFIL_LEDS_ENABLED. */
+#define GATE_EXFIL     ((int8_t)(LED_FLAG_LAST - LED_FLAG_FIRST))
 
 /* The blink periods: 2 Hz, 4 Hz and 5 Hz. */
 #define PERIOD_2HZ_MS 500U
@@ -53,13 +61,17 @@ LOG_MODULE_DECLARE(app, CONFIG_APP_LOG_LEVEL);
 /* Injecting lasts one blink period after the last report. */
 #define INJECTING_TAIL_MS PERIOD_4HZ_MS
 
+/* Exfiltrating blinks at 10 Hz and lasts 200 ms after the last captured bit. */
+#define PERIOD_10HZ_MS       (PERIOD_5HZ_MS / 2U)
+#define EXFILTRATING_TAIL_MS PERIOD_5HZ_MS
+
 /* No terminal category is latched. */
 #define TERMINAL_NONE ((atomic_val_t)START_LED_COUNT)
 
 BUILD_ASSERT(LED_FLAG_LAST - LED_FLAG_FIRST < PNP_STATUS_LED_GATES,
 	     "each LED flag needs a gate of its own");
 BUILD_ASSERT(START_LED_COUNT <= PNP_STATUS_LED_MAX_CATEGORIES,
-	     "the status LED needs CONFIG_PNP_STATUS_LED_MAX_CATEGORIES=11");
+	     "the status LED needs CONFIG_PNP_STATUS_LED_MAX_CATEGORIES=12");
 
 /* clang-format off */
 static const struct pnp_status_led_category categories[START_LED_COUNT] = {
@@ -101,6 +113,13 @@ static const struct pnp_status_led_category categories[START_LED_COUNT] = {
 		.alt = PNP_STATUS_LED_GREEN,
 		.period_ms = PERIOD_5HZ_MS,
 		.gate = GATE_STORAGE,
+	},
+	/* The captured lock keys' bit. */
+	[START_LED_EXFILTRATING] = {
+		.colour = PNP_STATUS_LED_GREEN,
+		.alt = PNP_STATUS_LED_OFF,
+		.period_ms = PERIOD_10HZ_MS,
+		.gate = GATE_EXFIL,
 	},
 	[START_LED_INJECTING] = {
 		.colour = PNP_STATUS_LED_GREEN,
@@ -154,6 +173,15 @@ static void injecting_end(struct k_work *work)
 }
 
 static K_WORK_DELAYABLE_DEFINE(injecting_work, injecting_end);
+
+static void exfiltrating_end(struct k_work *work)
+{
+	ARG_UNUSED(work);
+
+	start_led_close(START_LED_EXFILTRATING);
+}
+
+static K_WORK_DELAYABLE_DEFINE(exfiltrating_work, exfiltrating_end);
 
 void start_led_init(pnp_start_led_output_t led_output)
 {
@@ -278,9 +306,33 @@ void start_led_injecting(bool sending)
 	(void)k_work_reschedule(&injecting_work, K_MSEC(INJECTING_TAIL_MS));
 }
 
+/* Each captured lock key bit: the category opens and stays open 200 ms after the last. */
+void start_led_exfiltrating(void)
+{
+	if (!led_ready) {
+		return;
+	}
+
+	/*
+	 * A bit that the listener took just before arming: the listener runs in
+	 * the device stack's thread, and the armed device shows no capture. The
+	 * check is before the cancel and the open, and start_led_arm() cancels
+	 * the work and closes the category after the state is ARMING.
+	 */
+	if (pnp_start_state() == PNP_START_ARMING) {
+		return;
+	}
+
+	(void)k_work_cancel_delayable(&exfiltrating_work);
+	start_led_open(START_LED_EXFILTRATING);
+	(void)k_work_reschedule(&exfiltrating_work, K_MSEC(EXFILTRATING_TAIL_MS));
+}
+
 void start_led_arm(void)
 {
 	/* The categories of a running or ended payload, and the start's own. */
+	(void)k_work_cancel_delayable(&exfiltrating_work);
+	start_led_close(START_LED_EXFILTRATING);
 	start_led_close(START_LED_PROCESSING);
 	start_led_close(START_LED_IDLE);
 	start_led_close(START_LED_BOOT);

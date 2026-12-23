@@ -37,6 +37,11 @@
  * lock keys copies the state to the saved state. A restore needs nothing of
  * the port beyond those reads: the machine strikes the keys itself. A wait of
  * the payload is only logged: the runner's looks deliver its events.
+ *
+ * The exfil statement appends its two bytes to the exfiltration buffer, and
+ * a buffer that it leaves full is written now. A write of $_EXFIL_MODE_ENABLED
+ * turns the capture of the lock keys on, and a write of 0 that finds it on
+ * ends it, the buffer's bytes then being written now if any are pending.
  */
 
 #include <errno.h>
@@ -77,6 +82,9 @@ LOG_MODULE_DECLARE(app, CONFIG_APP_LOG_LEVEL);
 
 /* $_RANDOM_SEED. */
 #define RESERVED_RANDOM_SEED 0x42F2U
+
+/* $_EXFIL_MODE_ENABLED. */
+#define RESERVED_EXFIL_MODE 0x4297U
 
 BUILD_ASSERT(PNP_VM_REPORT_SIZE == PNP_USB_KEYBOARD_REPORT_SIZE,
 	     "the machine's reports must be the keyboard's");
@@ -194,6 +202,16 @@ static void port_led(void *ctx, enum pnp_vm_led led)
 	start_led_user(led);
 }
 
+/* The exfil statement: the value's two bytes; a buffer that it leaves full is written now. */
+static void port_exfil(void *ctx, uint16_t value)
+{
+	ARG_UNUSED(ctx);
+
+	if (start_loot_exfil(value)) {
+		start_usb_write();
+	}
+}
+
 static void port_attackmode(void *ctx, const struct pnp_vm_attackmode *mode)
 {
 	struct start_identity id;
@@ -290,6 +308,14 @@ static void port_reserved_set(void *ctx, uint16_t id, uint16_t value)
 	if (id == RESERVED_BUTTON_PUSH) {
 		start_button_push_set(value);
 	}
+
+	if (id == RESERVED_EXFIL_MODE) {
+		if (value != 0U) {
+			start_loot_capture_on();
+		} else if (start_loot_capture_end() && start_loot_pending()) {
+			start_usb_write();
+		}
+	}
 }
 
 /* The machine is blocked before the call; the looks deliver the events. */
@@ -350,7 +376,7 @@ static void port_payload_file(void *ctx, enum pnp_vm_payload_file what)
 const struct pnp_vm_port start_port = {
 	.report = port_report,
 	.led = port_led,
-	.exfil = NULL,
+	.exfil = port_exfil,
 	.attackmode = port_attackmode,
 	.reserved_get = port_reserved_get,
 	.reserved_set = port_reserved_set,

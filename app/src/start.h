@@ -53,6 +53,19 @@
  * and arming gives it up unless a leave of a set that arming makes has made
  * it. A hide and a restore of the payload's file take the seed file along
  * where the seed is the file's.
+ * The payload's exfil statement appends its value's two bytes, little-endian,
+ * to the exfiltration buffer in RAM, and a write of $_EXFIL_MODE_ENABLED other
+ * than 0 turns on the capture of the host's lock keys into the same buffer: a
+ * Caps Lock change is a 0 bit, a Num Lock change a 1 bit, packed from the most
+ * significant bit of a byte down, and Scroll Lock or the first report of a set
+ * gives no bit. The buffer's bytes are appended to loot.bin at the root of the
+ * card while a host has the device configured, the bus is not suspended and
+ * the host does not have the card: at the card writer's own points, when the
+ * buffer is at least half full, when its oldest byte is old enough, when a
+ * capture has ended, and when a lend of the drive is owed; a capture that
+ * fills the buffer under a lent drive is written by the drive leaving and
+ * presenting again. A buffer that is full drops new bytes and counts them.
+ * The status LED has an exfiltrating category, opened by each captured bit.
  * The flow reports its state and the error that it latched. The status LED
  * shows each stage, and a terminal indication when the payload could not run
  * or ended early, or when no card could be lent to the host. While a host has

@@ -667,3 +667,125 @@ tests:
   app.start.seed_read_suspend:
     extra_configs:
       - CONFIG_TEST_START_SEED_READ_SUSPEND=y
+  app.start.loot_statement:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_STATEMENT=y
+  app.start.loot_no_fit:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_NO_FIT=y
+      - CONFIG_PNP_LOOT_BUFFER_SIZE=65
+  app.start.loot_full_buffer:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_FULL_BUFFER=y
+  app.start.loot_capture_bits:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_CAPTURE_BITS=y
+  app.start.loot_capture_both:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_CAPTURE_BOTH=y
+  app.start.loot_capture_scroll:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_CAPTURE_SCROLL=y
+  app.start.loot_capture_short:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_CAPTURE_SHORT=y
+  app.start.loot_no_host:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_NO_HOST=y
+      - CONFIG_PNP_LOOT_FLUSH_MS=200
+  app.start.loot_flush_time:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_FLUSH_TIME=y
+      - CONFIG_PNP_LOOT_FLUSH_MS=200
+  app.start.loot_lent_end:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_LENT_END=y
+  app.start.loot_write_in_flight:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_WRITE_IN_FLIGHT=y
+  app.start.loot_arm_keyboard:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_ARM_KEYBOARD=y
+  app.start.loot_arm_drive:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_ARM_DRIVE=y
+  app.start.loot_arm_drop:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_ARM_DROP=y
+  app.start.loot_led:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_LED=y
+  app.start.loot_repeat_write:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_REPEAT_WRITE=y
+  app.start.loot_owed_lend:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_DUE_OWED_LEND=y
+  app.start.loot_end_empty:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_END_EMPTY=y
+  app.start.loot_after_end:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_AFTER_END=y
+  app.start.loot_storage_activity:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_STORAGE_ACTIVITY=y
+  app.start.loot_wait_loop:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_WAIT_LOOP=y
+  app.start.loot_record:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_RECORD=y
+  app.start.loot_write_fails:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_WRITE_FAILS=y
+  app.start.loot_no_card_earlier:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_NO_CARD_EARLIER=y
+  app.start.loot_reask:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_REASK=y
+  app.start.loot_no_card_suspend:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_NO_CARD_SUSPEND=y
+  app.start.loot_half_full:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_HALF_FULL=y
+      # Far longer than the reports take, so only half full makes the bytes due.
+      - CONFIG_PNP_LOOT_FLUSH_MS=60000
+  app.start.loot_sleep_wake:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_SLEEP_WAKE=y
+  app.start.loot_no_host_deadline:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_NO_HOST_DEADLINE=y
+      - CONFIG_PNP_LOOT_FLUSH_MS=200
+  app.start.loot_led_gate:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_LED_GATE=y
+  app.start.loot_full_lent:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_FULL_LENT=y
+  app.start.loot_full_now_delay:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_FULL_NOW_DELAY=y
+  app.start.loot_full_now_end:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_FULL_NOW_END=y
+  app.start.loot_full_now_handler:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_FULL_NOW_HANDLER=y
+  app.start.loot_full_now_arm:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_FULL_NOW_ARM=y
+  app.start.loot_full_now_once:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_FULL_NOW_ONCE=y
+  app.start.loot_gated_half:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_GATED_HALF=y
+      - CONFIG_PNP_LOOT_FLUSH_MS=200
+  app.start.loot_no_card_young:
+    extra_configs:
+      - CONFIG_TEST_START_LOOT_NO_CARD_YOUNG=y
+      - CONFIG_PNP_LOOT_FLUSH_MS=60000

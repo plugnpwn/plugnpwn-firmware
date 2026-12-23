@@ -13,7 +13,9 @@
  *
  * Each case runs in an image of its own, chosen by a Kconfig option of the
  * test: the flow keeps static state, and the early connect comes once per
- * boot. Every case ends with the device off the bus and nothing queued.
+ * boot. The image registers that case alone (START_CASE), so ztest runs it
+ * right after the boot and the console carries nothing of the other cases.
+ * Every case ends with the device off the bus and nothing queued.
  *
  * The image holds no supervisor library: the test gives the flow its start
  * cause, a power-on unless the case sets another. The flow's thread and the
@@ -3558,10 +3560,19 @@ static void stacks_print(void)
 	k_thread_foreach(stack_print, NULL);
 }
 
-ZTEST(start, test_default_keyboard)
-{
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_DEFAULT_KEYBOARD);
+/*
+ * A case and the option that selects it. The image registers the selected case
+ * with ztest and only compiles the others: they are not run, not skipped and
+ * not printed. The registered case defines the constant that the end of the
+ * file asserts, so an image that registers no case does not build. ZTEST()
+ * must not begin a line: twister reads a line that begins with it as a case.
+ */
+#define START_CASE(name, option)                                                                   \
+	COND_CODE_1(option, (enum { START_CASE_REGISTERED = 1 }; ZTEST(start, name)),              \
+		    (static void __maybe_unused start_##name(void)))
 
+START_CASE(test_default_keyboard, CONFIG_TEST_START_DEFAULT_KEYBOARD)
+{
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, 0, true);
 	flow_start_kept();
@@ -3571,10 +3582,8 @@ ZTEST(start, test_default_keyboard)
 	check_complete(0U, 0U);
 }
 
-ZTEST(start, test_statement_keyboard)
+START_CASE(test_statement_keyboard, CONFIG_TEST_START_STATEMENT_KEYBOARD)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STATEMENT_KEYBOARD);
-
 	disk_prepare_volume(true, image_statement, sizeof(image_statement));
 	disk_set_init(0, 0, true);
 	flow_start_kept();
@@ -3585,10 +3594,8 @@ ZTEST(start, test_statement_keyboard)
 }
 
 /* Ids written in the statement: the keyboard enumerates with them, and the payload reads them. */
-ZTEST(start, test_id_literal)
+START_CASE(test_id_literal, CONFIG_TEST_START_ID_LITERAL)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_ID_LITERAL);
-
 	disk_prepare_volume(true, image_id_literal, sizeof(image_id_literal));
 	disk_set_init(0, 0, true);
 	flow_start_kept();
@@ -3598,12 +3605,10 @@ ZTEST(start, test_id_literal)
 	check_complete(0U, 0U);
 }
 
-ZTEST(start, test_id_variable)
+START_CASE(test_id_variable, CONFIG_TEST_START_ID_VARIABLE)
 {
 	int64_t joined;
 	int64_t end;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_ID_VARIABLE);
 
 	disk_prepare_volume(true, image_id_variable, sizeof(image_id_variable));
 	disk_set_init(0, 0, true);
@@ -3630,12 +3635,10 @@ ZTEST(start, test_id_variable)
 }
 
 /* An image cut inside its opening pool: the machine faults before any identity. */
-ZTEST(start, test_unclosed_pool)
+START_CASE(test_unclosed_pool, CONFIG_TEST_START_UNCLOSED_POOL)
 {
 	struct host_call lend;
 	int64_t presented;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_UNCLOSED_POOL);
 
 	disk_prepare_volume(true, image_statement, UNCLOSED_LEN);
 	disk_set_init(0, 0, true);
@@ -3649,12 +3652,10 @@ ZTEST(start, test_unclosed_pool)
 }
 
 /* No card: the lend finds none either, and the host finds no medium. */
-ZTEST(start, test_no_card)
+START_CASE(test_no_card, CONFIG_TEST_START_NO_CARD)
 {
 	struct host_call lend;
 	int64_t presented;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_NO_CARD);
 
 	disk_prepare_empty();
 	disk_set_init(-ENODEV, 0, true);
@@ -3668,12 +3669,10 @@ ZTEST(start, test_no_card)
 }
 
 /* A card that does not initialise counts as no card, at the start and at the lend. */
-ZTEST(start, test_card_fails)
+START_CASE(test_card_fails, CONFIG_TEST_START_CARD_FAILS)
 {
 	struct host_call lend;
 	int64_t presented;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CARD_FAILS);
 
 	disk_prepare_empty();
 	disk_set_init(-EIO, 0, true);
@@ -3687,12 +3686,10 @@ ZTEST(start, test_card_fails)
 }
 
 /* A card without a volume is lent like any other: the host finds the medium. */
-ZTEST(start, test_no_volume)
+START_CASE(test_no_volume, CONFIG_TEST_START_NO_VOLUME)
 {
 	struct host_call lend;
 	int64_t presented;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_NO_VOLUME);
 
 	disk_prepare_empty();
 	disk_set_init(0, 0, true);
@@ -3705,12 +3702,10 @@ ZTEST(start, test_no_volume)
 	check_drive_down(0U, 0U, 1U);
 }
 
-ZTEST(start, test_no_file)
+START_CASE(test_no_file, CONFIG_TEST_START_NO_FILE)
 {
 	struct host_call lend;
 	int64_t presented;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_NO_FILE);
 
 	disk_prepare_volume(false, NULL, 0U);
 	disk_set_init(0, 0, true);
@@ -3723,12 +3718,10 @@ ZTEST(start, test_no_file)
 	check_drive_down(0U, 0U, 1U);
 }
 
-ZTEST(start, test_odd_file)
+START_CASE(test_odd_file, CONFIG_TEST_START_ODD_FILE)
 {
 	struct host_call lend;
 	int64_t presented;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_ODD_FILE);
 
 	/* The first three bytes of a payload. */
 	disk_prepare_volume(true, image_hello, 3U);
@@ -3742,12 +3735,10 @@ ZTEST(start, test_odd_file)
 	check_drive_down(0U, 0U, 1U);
 }
 
-ZTEST(start, test_empty_file)
+START_CASE(test_empty_file, CONFIG_TEST_START_EMPTY_FILE)
 {
 	struct host_call lend;
 	int64_t presented;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_EMPTY_FILE);
 
 	disk_prepare_volume(true, NULL, 0U);
 	disk_set_init(0, 0, true);
@@ -3760,12 +3751,10 @@ ZTEST(start, test_empty_file)
 	check_drive_down(0U, 0U, 1U);
 }
 
-ZTEST(start, test_big_file)
+START_CASE(test_big_file, CONFIG_TEST_START_BIG_FILE)
 {
 	struct host_call lend;
 	int64_t presented;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BIG_FILE);
 
 	disk_prepare_volume(true, image_big, sizeof(image_big));
 	disk_set_init(0, 0, true);
@@ -3784,14 +3773,12 @@ ZTEST(start, test_big_file)
  * deadline. The read ends on its own and its result is dropped; the worker
  * then lends the card, and the medium appears without a new enumeration.
  */
-ZTEST(start, test_kept_deadline)
+START_CASE(test_kept_deadline, CONFIG_TEST_START_KEPT_DEADLINE)
 {
 	struct pnp_usb_early_status status;
 	struct host_call present;
 	struct host_call lend;
 	int64_t deadline;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_KEPT_DEADLINE);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, SLOW_INIT_MS, false);
@@ -3842,14 +3829,12 @@ ZTEST(start, test_kept_deadline)
  * and the drive alone is presented then, without a request to answer. The
  * worker lends the card once the read has ended.
  */
-ZTEST(start, test_stale_request)
+START_CASE(test_stale_request, CONFIG_TEST_START_STALE_REQUEST)
 {
 	struct pnp_usb_early_status status;
 	struct host_call present;
 	struct host_call lend;
 	int64_t cap;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STALE_REQUEST);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, SLOW_INIT_MS, false);
@@ -3900,11 +3885,9 @@ ZTEST(start, test_stale_request)
  * The statement after it connects the stack by itself, once the detach time
  * has passed.
  */
-ZTEST(start, test_leading_off)
+START_CASE(test_leading_off, CONFIG_TEST_START_LEADING_OFF)
 {
 	struct pnp_usb_early_status status;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LEADING_OFF);
 
 	disk_prepare_volume(true, image_leading_off, sizeof(image_leading_off));
 	disk_set_init(0, 0, true);
@@ -3936,13 +3919,11 @@ ZTEST(start, test_leading_off)
  * OFF in mid-payload: the keyboard leaves, the reports of the payload while it
  * is away are lost, and a later statement presents it again.
  */
-ZTEST(start, test_mid_off)
+START_CASE(test_mid_off, CONFIG_TEST_START_MID_OFF)
 {
 	const struct host_report *reports;
 	int64_t joined;
 	size_t n;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_MID_OFF);
 
 	disk_prepare_volume(true, image_mid_off, sizeof(image_mid_off));
 	disk_set_init(0, 0, true);
@@ -3989,13 +3970,11 @@ ZTEST(start, test_mid_off)
  * enumeration. The drive answers INQUIRY with the options' texts and the
  * application's version.
  */
-ZTEST(start, test_storage_first)
+START_CASE(test_storage_first, CONFIG_TEST_START_STORAGE_FIRST)
 {
 	struct host_call present;
 	struct host_call lend;
 	int64_t deadline;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_FIRST);
 
 	disk_prepare_volume(true, image_storage, sizeof(image_storage));
 	disk_set_init(0, 0, true);
@@ -4035,12 +4014,10 @@ ZTEST(start, test_storage_first)
  * presentation, which follows it at once and answers the kept request. The
  * payload reads mode 3 and the default ids.
  */
-ZTEST(start, test_hid_storage)
+START_CASE(test_hid_storage, CONFIG_TEST_START_HID_STORAGE)
 {
 	struct host_call present;
 	struct host_call lend;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_HID_STORAGE);
 
 	disk_prepare_volume(true, image_hid_storage, sizeof(image_hid_storage));
 	disk_set_init(0, 0, true);
@@ -4070,13 +4047,11 @@ ZTEST(start, test_hid_storage)
  * byte, the payload reads Caps Lock as 1, so its next key is the key 2, and
  * that key goes out at the delay's end.
  */
-ZTEST(start, test_output_report)
+START_CASE(test_output_report, CONFIG_TEST_START_OUTPUT_REPORT)
 {
 	const uint8_t both = HID_KBD_LED_NUM_LOCK | HID_KBD_LED_CAPS_LOCK;
 	const struct host_report *reports;
 	int64_t released;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_OUTPUT_REPORT);
 
 	disk_prepare_volume(true, image_caps_read, sizeof(image_caps_read));
 	disk_set_init(0, 0, true);
@@ -4112,7 +4087,7 @@ ZTEST(start, test_output_report)
  * set of both takes the drive's place only after a pause of the host, with
  * the card withdrawn before the removal, and its key comes at once.
  */
-ZTEST(start, test_storage_reports)
+START_CASE(test_storage_reports, CONFIG_TEST_START_STORAGE_REPORTS)
 {
 	struct host_call removals[2];
 	struct host_call lends[2];
@@ -4122,8 +4097,6 @@ ZTEST(start, test_storage_reports)
 	int64_t removed;
 	int64_t joined;
 	size_t count;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_REPORTS);
 
 	disk_prepare_volume(true, image_storage_reports, sizeof(image_storage_reports));
 	disk_set_init(0, 0, true);
@@ -4181,10 +4154,8 @@ ZTEST(start, test_storage_reports)
 }
 
 /* A payload types, then reaches a statement that this firmware cannot carry out: the early end. */
-ZTEST(start, test_unsupported_end)
+START_CASE(test_unsupported_end, CONFIG_TEST_START_UNSUPPORTED_END)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_UNSUPPORTED_END);
-
 	disk_prepare_volume(true, image_unsupported, sizeof(image_unsupported));
 	disk_set_init(0, 0, true);
 	flow_start_kept();
@@ -4197,10 +4168,8 @@ ZTEST(start, test_unsupported_end)
 }
 
 /* A HOLD, then one whose key unit the end of the image cuts off: the flow lets the key go. */
-ZTEST(start, test_truncated_hold)
+START_CASE(test_truncated_hold, CONFIG_TEST_START_TRUNCATED_HOLD)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_TRUNCATED_HOLD);
-
 	disk_prepare_volume(true, image_holds, HOLDS_CUT_LEN);
 	disk_set_init(0, 0, true);
 	flow_start_kept();
@@ -4212,10 +4181,8 @@ ZTEST(start, test_truncated_hold)
 }
 
 /* The truncated HOLD, and a host that does not take the release at once. */
-ZTEST(start, test_truncated_unpolled)
+START_CASE(test_truncated_unpolled, CONFIG_TEST_START_TRUNCATED_UNPOLLED)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_TRUNCATED_UNPOLLED);
-
 	disk_prepare_volume(true, image_holds, HOLDS_CUT_LEN);
 	disk_set_init(0, 0, true);
 	flow_start_kept();
@@ -4231,13 +4198,11 @@ ZTEST(start, test_truncated_unpolled)
  * faulting step, so the payload runs, with nothing latched, until the host
  * takes it. Only then does the payload end early.
  */
-ZTEST(start, test_unsupported_unpolled)
+START_CASE(test_unsupported_unpolled, CONFIG_TEST_START_UNSUPPORTED_UNPOLLED)
 {
 	const struct host_report *reports;
 	int64_t typed;
 	int64_t end;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_UNSUPPORTED_UNPOLLED);
 
 	disk_prepare_volume(true, image_unsupported, sizeof(image_unsupported));
 	disk_set_init(0, 0, true);
@@ -4273,11 +4238,9 @@ ZTEST(start, test_unsupported_unpolled)
  * A payload that runs to its end: RUNNING from its first identity on, while it
  * waits for the host and inside its delay, then COMPLETE with no error.
  */
-ZTEST(start, test_running_complete)
+START_CASE(test_running_complete, CONFIG_TEST_START_RUNNING_COMPLETE)
 {
 	const struct host_report *reports;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_RUNNING_COMPLETE);
 
 	disk_prepare_volume(true, image_delay, sizeof(image_delay));
 	disk_set_init(0, 0, true);
@@ -4303,13 +4266,11 @@ ZTEST(start, test_running_complete)
  * enumeration category over the payload's red, and the new configuration
  * closes it. The state stays COMPLETE.
  */
-ZTEST(start, test_after_complete)
+START_CASE(test_after_complete, CONFIG_TEST_START_AFTER_COMPLETE)
 {
 	int64_t reset;
 	int64_t joined;
 	int64_t end;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_AFTER_COMPLETE);
 
 	disk_prepare_volume(true, image_a_red, sizeof(image_a_red));
 	disk_set_init(0, 0, true);
@@ -4340,11 +4301,9 @@ ZTEST(start, test_after_complete)
  * present the keyboard again, and the third arms the device, which presents
  * the drive alone in the keyboard's place.
  */
-ZTEST(start, test_never_configured)
+START_CASE(test_never_configured, CONFIG_TEST_START_NEVER_CONFIGURED)
 {
 	int64_t answered;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_NEVER_CONFIGURED);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, 0, true);
@@ -4367,10 +4326,8 @@ ZTEST(start, test_never_configured)
  * The same host at a statement in mid-payload: the payload's next
  * instruction, an LED command, never runs.
  */
-ZTEST(start, test_statement_no_host)
+START_CASE(test_statement_no_host, CONFIG_TEST_START_STATEMENT_NO_HOST)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STATEMENT_NO_HOST);
-
 	disk_prepare_volume(true, image_statement_red, sizeof(image_statement_red));
 	disk_set_init(0, 0, true);
 	flow_start_kept();
@@ -4382,10 +4339,8 @@ ZTEST(start, test_statement_no_host)
 }
 
 /* The same when the statement is the payload's last instruction: ARMING, not COMPLETE. */
-ZTEST(start, test_last_statement_no_host)
+START_CASE(test_last_statement_no_host, CONFIG_TEST_START_LAST_STATEMENT_NO_HOST)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LAST_STATEMENT_NO_HOST);
-
 	disk_prepare_volume(true, image_statement_red, STATEMENT_LAST_LEN);
 	disk_set_init(0, 0, true);
 	flow_start_kept();
@@ -4399,11 +4354,9 @@ ZTEST(start, test_last_statement_no_host)
  * A host that suspends the bus after each presentation and never configures
  * the keyboard: the suspend does not stop the time-out.
  */
-ZTEST(start, test_suspend_unconfigured)
+START_CASE(test_suspend_unconfigured, CONFIG_TEST_START_SUSPEND_UNCONFIGURED)
 {
 	int64_t answered;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SUSPEND_UNCONFIGURED);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, 0, true);
@@ -4430,13 +4383,11 @@ ZTEST(start, test_suspend_unconfigured)
  * then two more time-outs that present the keyboard again. Only the third
  * after the configuration arms the device.
  */
-ZTEST(start, test_count_restarts)
+START_CASE(test_count_restarts, CONFIG_TEST_START_COUNT_RESTARTS)
 {
 	int64_t answered;
 	int64_t joined;
 	int64_t reset;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_COUNT_RESTARTS);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, 0, true);
@@ -4471,12 +4422,10 @@ ZTEST(start, test_count_restarts)
  * A host that configures the keyboard shortly before the time-out: the
  * hold-off runs past it, and the keyboard is not presented again.
  */
-ZTEST(start, test_late_configure)
+START_CASE(test_late_configure, CONFIG_TEST_START_LATE_CONFIGURE)
 {
 	int64_t answered;
 	int64_t since;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LATE_CONFIGURE);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, 0, true);
@@ -4505,14 +4454,12 @@ ZTEST(start, test_late_configure)
  * again from that look, not from the presentation. The configuration after
  * the time-out adds no hold-off.
  */
-ZTEST(start, test_configure_reset)
+START_CASE(test_configure_reset, CONFIG_TEST_START_CONFIGURE_RESET)
 {
 	int64_t answered;
 	int64_t joined;
 	int64_t resumed;
 	int64_t since;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CONFIGURE_RESET);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, 0, true);
@@ -4551,15 +4498,13 @@ ZTEST(start, test_configure_reset)
  * A bus reset inside the payload's delay, and a new configuration: it adds no
  * hold-off, and the rest of the payload goes out at the delay's end.
  */
-ZTEST(start, test_reset_reconfigure)
+START_CASE(test_reset_reconfigure, CONFIG_TEST_START_RESET_RECONFIGURE)
 {
 	const struct host_report *reports;
 	int64_t released;
 	int64_t submitted;
 	int64_t first;
 	int64_t since;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_RESET_RECONFIGURE);
 
 	disk_prepare_volume(true, image_delay, sizeof(image_delay));
 	disk_set_init(0, 0, true);
@@ -4594,11 +4539,9 @@ ZTEST(start, test_reset_reconfigure)
  * stays on the bus, the payload waits, and the report arrives once after the
  * configuration.
  */
-ZTEST(start, test_reset_late_configure)
+START_CASE(test_reset_late_configure, CONFIG_TEST_START_RESET_LATE_CONFIGURE)
 {
 	int64_t since;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_RESET_LATE_CONFIGURE);
 
 	disk_prepare_volume(true, image_delay, sizeof(image_delay));
 	disk_set_init(0, 0, true);
@@ -4625,13 +4568,11 @@ ZTEST(start, test_reset_late_configure)
  * configuration, and arrives once. A report that the host took just before a
  * reset does not go again: the next one to arrive is the one after it.
  */
-ZTEST(start, test_reset_in_flight)
+START_CASE(test_reset_in_flight, CONFIG_TEST_START_RESET_IN_FLIGHT)
 {
 	const struct host_report *reports;
 	int64_t since;
 	size_t n;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_RESET_IN_FLIGHT);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, 0, true);
@@ -4671,11 +4612,9 @@ ZTEST(start, test_reset_in_flight)
  * three enumeration time-outs: the device stays connected, and the payload
  * waits. When the host asks, the reports arrive in order, each once.
  */
-ZTEST(start, test_polled_late)
+START_CASE(test_polled_late, CONFIG_TEST_START_POLLED_LATE)
 {
 	int64_t since;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_POLLED_LATE);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, 0, true);
@@ -4701,11 +4640,9 @@ ZTEST(start, test_polled_late)
  * once. The fifth, the e's key-down, is refused with another error: it is
  * dropped, and the e's release arrives after the H.
  */
-ZTEST(start, test_refused_submit)
+START_CASE(test_refused_submit, CONFIG_TEST_START_REFUSED_SUBMIT)
 {
 	static const int refusals[] = {-EACCES, 0, 0, -EPERM, 0, 0, -EIO};
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_REFUSED_SUBMIT);
 
 	host_refuse_submits(refusals, ARRAY_SIZE(refusals));
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
@@ -4725,12 +4662,10 @@ ZTEST(start, test_refused_submit)
  * the e's key-down: the flow only counts and logs them, so the payload goes on
  * running with nothing latched, and every report arrives once.
  */
-ZTEST(start, test_udc_errors)
+START_CASE(test_udc_errors, CONFIG_TEST_START_UDC_ERRORS)
 {
 	const struct host_report *reports;
 	size_t n;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_UDC_ERRORS);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, 0, true);
@@ -4758,13 +4693,11 @@ ZTEST(start, test_udc_errors)
 }
 
 /* A short suspend in mid-payload: the payload goes on, and no report is lost. */
-ZTEST(start, test_suspend_short)
+START_CASE(test_suspend_short, CONFIG_TEST_START_SUSPEND_SHORT)
 {
 	const struct host_report *reports;
 	int64_t suspended;
 	size_t n;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SUSPEND_SHORT);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, 0, true);
@@ -4800,13 +4733,11 @@ ZTEST(start, test_suspend_short)
  * After the resume the host receives the key's release and the rest of the
  * payload, each report once.
  */
-ZTEST(start, test_suspend_key_down)
+START_CASE(test_suspend_key_down, CONFIG_TEST_START_SUSPEND_KEY_DOWN)
 {
 	const struct host_report *reports;
 	int64_t suspended;
 	size_t n;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SUSPEND_KEY_DOWN);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, 0, true);
@@ -4844,15 +4775,13 @@ ZTEST(start, test_suspend_key_down)
  * command after it takes effect then. The report after it waits, and arrives
  * after the resume.
  */
-ZTEST(start, test_suspend_in_delay)
+START_CASE(test_suspend_in_delay, CONFIG_TEST_START_SUSPEND_IN_DELAY)
 {
 	const struct host_report *reports;
 	int64_t suspended;
 	int64_t released;
 	int64_t resumed;
 	int64_t red;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SUSPEND_IN_DELAY);
 
 	disk_prepare_volume(true, image_delay_red, sizeof(image_delay_red));
 	disk_set_init(0, 0, true);
@@ -4888,7 +4817,7 @@ ZTEST(start, test_suspend_in_delay)
  * the bus is suspended looks again every SUSPENDED_LOOK_MS, and is submitted
  * within that time and a margin of the resume.
  */
-ZTEST(start, test_resume_lost)
+START_CASE(test_resume_lost, CONFIG_TEST_START_RESUME_LOST)
 {
 	const struct host_report *reports;
 	int64_t suspended;
@@ -4897,8 +4826,6 @@ ZTEST(start, test_resume_lost)
 	int64_t resuming;
 	int64_t resumed;
 	size_t count;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_RESUME_LOST);
 
 	disk_prepare_volume(true, image_delay, sizeof(image_delay));
 	disk_set_init(0, 0, true);
@@ -4939,13 +4866,11 @@ ZTEST(start, test_resume_lost)
  * the report waits for the new configuration, which adds no hold-off, and
  * arrives once.
  */
-ZTEST(start, test_suspend_reset)
+START_CASE(test_suspend_reset, CONFIG_TEST_START_SUSPEND_RESET)
 {
 	int64_t first;
 	int64_t since;
 	int64_t suspended;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SUSPEND_RESET);
 
 	disk_prepare_volume(true, image_delay, sizeof(image_delay));
 	disk_set_init(0, 0, true);
@@ -4979,12 +4904,10 @@ ZTEST(start, test_suspend_reset)
  * Wakes inside a delay of the payload, a suspend and a resume, then a bus reset
  * and a new configuration: the report after the delay goes out at its end.
  */
-ZTEST(start, test_delay_wakes)
+START_CASE(test_delay_wakes, CONFIG_TEST_START_DELAY_WAKES)
 {
 	const struct host_report *reports;
 	int64_t released;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_DELAY_WAKES);
 
 	disk_prepare_volume(true, image_red_long_delay, sizeof(image_red_long_delay));
 	disk_set_init(0, 0, true);
@@ -5013,12 +4936,10 @@ ZTEST(start, test_delay_wakes)
 }
 
 /* LED_OFF, then the early end: its red blinking shows through LED_OFF. */
-ZTEST(start, test_led_off_early_end)
+START_CASE(test_led_off_early_end, CONFIG_TEST_START_LED_OFF_EARLY_END)
 {
 	int64_t since;
 	int64_t end;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LED_OFF_EARLY_END);
 
 	disk_prepare_volume(true, image_off_cut_hold, sizeof(image_off_cut_hold));
 	disk_set_init(0, 0, true);
@@ -5038,13 +4959,11 @@ ZTEST(start, test_led_off_early_end)
  * again, the change of persona shows from the arming's removal on, and the
  * enumeration category and the host's storage countdown after it.
  */
-ZTEST(start, test_led_off_no_host)
+START_CASE(test_led_off_no_host, CONFIG_TEST_START_LED_OFF_NO_HOST)
 {
 	int64_t armed;
 	int64_t since;
 	int64_t shown;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LED_OFF_NO_HOST);
 
 	disk_prepare_volume(true, image_off_statement, sizeof(image_off_statement));
 	disk_set_init(0, 0, true);
@@ -5067,14 +4986,12 @@ ZTEST(start, test_led_off_no_host)
  * A bare LED_R shows between key strokes, and injecting's green blink paints
  * over it while keys go out. The payload ends red.
  */
-ZTEST(start, test_led_red_strokes)
+START_CASE(test_led_red_strokes, CONFIG_TEST_START_LED_RED_STROKES)
 {
 	const struct host_report *reports;
 	int64_t since;
 	int64_t a;
 	int64_t b;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LED_RED_STROKES);
 
 	disk_prepare_volume(true, image_red_strokes, sizeof(image_red_strokes));
 	disk_set_init(0, 0, true);
@@ -5101,10 +5018,8 @@ ZTEST(start, test_led_red_strokes)
 }
 
 /* A payload that ends on a bare LED_R stays red: an LED command leaves no idle green. */
-ZTEST(start, test_led_red_end)
+START_CASE(test_led_red_end, CONFIG_TEST_START_LED_RED_END)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LED_RED_END);
-
 	disk_prepare_volume(true, image_a_red, sizeof(image_a_red));
 	disk_set_init(0, 0, true);
 	flow_start_kept();
@@ -5119,7 +5034,7 @@ ZTEST(start, test_led_red_end)
  * and again from a bus reset inside a delay of the payload to the new
  * configuration. The payload's red shows in between.
  */
-ZTEST(start, test_led_enumeration)
+START_CASE(test_led_enumeration, CONFIG_TEST_START_LED_ENUMERATION)
 {
 	const struct host_report *reports;
 	int64_t answered;
@@ -5129,8 +5044,6 @@ ZTEST(start, test_led_enumeration)
 	int64_t reset;
 	int64_t a;
 	int64_t b;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LED_ENUMERATION);
 
 	disk_prepare_volume(true, image_red_long_delay, sizeof(image_red_long_delay));
 	disk_set_init(0, 0, true);
@@ -5177,13 +5090,11 @@ ZTEST(start, test_led_enumeration)
  * enumeration, and leaves idle green at the end. The configuration of the new
  * identity adds no hold-off.
  */
-ZTEST(start, test_system_leds_off)
+START_CASE(test_system_leds_off, CONFIG_TEST_START_SYSTEM_LEDS_OFF)
 {
 	int64_t since;
 	int64_t connected;
 	int64_t joined;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SYSTEM_LEDS_OFF);
 
 	disk_prepare_volume(true, image_system_off, sizeof(image_system_off));
 	disk_set_init(0, 0, true);
@@ -5214,12 +5125,10 @@ ZTEST(start, test_system_leds_off)
  * FALSE on $_INJECTING_LEDS_ENABLED hides processing and injecting: the
  * payload runs and types in the dark. Idle green shows at the end.
  */
-ZTEST(start, test_injecting_leds_off)
+START_CASE(test_injecting_leds_off, CONFIG_TEST_START_INJECTING_LEDS_OFF)
 {
 	int64_t since;
 	int64_t end;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_INJECTING_LEDS_OFF);
 
 	disk_prepare_volume(true, image_injecting_off, sizeof(image_injecting_off));
 	disk_set_init(0, 0, true);
@@ -5233,11 +5142,9 @@ ZTEST(start, test_injecting_leds_off)
 }
 
 /* LED_OFF, then the end: the payload types in the dark, and the end shows no idle green. */
-ZTEST(start, test_led_off_end)
+START_CASE(test_led_off_end, CONFIG_TEST_START_LED_OFF_END)
 {
 	int64_t since;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LED_OFF_END);
 
 	disk_prepare_volume(true, image_off_a, sizeof(image_off_a));
 	disk_set_init(0, 0, true);
@@ -5256,13 +5163,11 @@ ZTEST(start, test_led_off_end)
  * form. A report before the first identity is dropped at once. The card worker
  * lends the card for the drive's presentation.
  */
-ZTEST(start, test_storage_registers)
+START_CASE(test_storage_registers, CONFIG_TEST_START_STORAGE_REGISTERS)
 {
 	struct host_call withdraw;
 	struct host_call quiet;
 	struct host_call removal;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_REGISTERS);
 
 	disk_prepare_volume(true, image_storage_registers, sizeof(image_storage_registers));
 	disk_set_init(0, 0, true);
@@ -5294,10 +5199,8 @@ ZTEST(start, test_storage_registers)
  * presents no set with the drive without it, and the keyboard keeps it empty.
  * The card worker lends the card for the drive's presentation.
  */
-ZTEST(start, test_empty_serial)
+START_CASE(test_empty_serial, CONFIG_TEST_START_EMPTY_SERIAL)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_EMPTY_SERIAL);
-
 	disk_prepare_volume(true, image_empty_serial, sizeof(image_empty_serial));
 	disk_set_init(0, 0, true);
 	flow_start_kept();
@@ -5321,12 +5224,10 @@ ZTEST(start, test_empty_serial)
  * wait. A new product id, and then a new mode with the same ids, each present
  * their set again.
  */
-ZTEST(start, test_same_persona)
+START_CASE(test_same_persona, CONFIG_TEST_START_SAME_PERSONA)
 {
 	struct host_call lend;
 	int64_t joined;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SAME_PERSONA);
 
 	disk_prepare_volume(true, image_same_persona, sizeof(image_same_persona));
 	disk_set_init(0, 0, true);
@@ -5367,13 +5268,11 @@ ZTEST(start, test_same_persona)
  * The change of persona shows through the lend, and the enumeration category
  * through the wait for the host and the hold-off.
  */
-ZTEST(start, test_off_storage)
+START_CASE(test_off_storage, CONFIG_TEST_START_OFF_STORAGE)
 {
 	struct host_call lend;
 	int64_t connected;
 	int64_t removed;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_OFF_STORAGE);
 
 	disk_prepare_volume(true, image_leading_off_storage, sizeof(image_leading_off_storage));
 	disk_set_init(0, 0, true);
@@ -5419,7 +5318,7 @@ ZTEST(start, test_off_storage)
  * pause of the host and the withdraw, and the next configuration lends the
  * card again.
  */
-ZTEST(start, test_storage_lend_last)
+START_CASE(test_storage_lend_last, CONFIG_TEST_START_STORAGE_LEND_LAST)
 {
 	struct host_call withdraw;
 	struct host_call removal;
@@ -5427,8 +5326,6 @@ ZTEST(start, test_storage_lend_last)
 	struct host_call lend;
 	int64_t configured;
 	int64_t reset;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_LEND_LAST);
 
 	disk_prepare_volume(true, image_storage, sizeof(image_storage));
 	disk_set_init(0, 0, true);
@@ -5533,12 +5430,10 @@ static void check_reset_presented(int64_t returned_ms)
  * outlasts the hold-off: the host resets the bus while the lend runs, and
  * does not configure the set again. The set is presented again.
  */
-ZTEST(start, test_lend_last_reset)
+START_CASE(test_lend_last_reset, CONFIG_TEST_START_LEND_LAST_RESET)
 {
 	struct host_call lend;
 	int64_t reset;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LEND_LAST_RESET);
 
 	disk_prepare_volume(true, image_hid_storage_b, sizeof(image_hid_storage_b));
 	disk_set_init(0, 0, true);
@@ -5574,7 +5469,7 @@ ZTEST(start, test_lend_last_reset)
  * enumeration, and the host finds the medium. The armed device drops a report
  * at once, and its persona reads 0.
  */
-ZTEST(start, test_storage_no_host)
+START_CASE(test_storage_no_host, CONFIG_TEST_START_STORAGE_NO_HOST)
 {
 	struct host_call withdraws[2];
 	struct host_call removals[2];
@@ -5582,8 +5477,6 @@ ZTEST(start, test_storage_no_host)
 	struct host_call lends[3];
 	int64_t armed;
 	int64_t from;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_NO_HOST);
 
 	disk_prepare_volume(true, image_storage, sizeof(image_storage));
 	disk_set_init(0, 0, true);
@@ -5645,12 +5538,10 @@ ZTEST(start, test_storage_no_host)
  * the same, the drive shows no medium, the payload goes on, and nothing is
  * latched.
  */
-ZTEST(start, test_lend_no_card)
+START_CASE(test_lend_no_card, CONFIG_TEST_START_LEND_NO_CARD)
 {
 	struct host_call present;
 	struct host_call lend;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LEND_NO_CARD);
 
 	disk_prepare_volume(true, image_hid_storage_b, sizeof(image_hid_storage_b));
 	disk_set_init(0, 0, true);
@@ -5679,7 +5570,7 @@ ZTEST(start, test_lend_no_card)
  * change shows through the wait. The card worker lent the card for the drive's
  * presentation.
  */
-ZTEST(start, test_quiet_limit)
+START_CASE(test_quiet_limit, CONFIG_TEST_START_QUIET_LIMIT)
 {
 	struct host_call withdraw;
 	struct host_call removal;
@@ -5687,8 +5578,6 @@ ZTEST(start, test_quiet_limit)
 	int64_t stopped;
 	int64_t joined;
 	uint32_t reads;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_QUIET_LIMIT);
 
 	disk_prepare_volume(true, image_storage_keyboard, sizeof(image_storage_keyboard));
 	disk_set_init(0, 0, true);
@@ -5742,13 +5631,11 @@ ZTEST(start, test_quiet_limit)
  * hold-off runs from the look that saw the configuration. The card worker
  * lent the card for the drive's presentation.
  */
-ZTEST(start, test_storage_look_withheld)
+START_CASE(test_storage_look_withheld, CONFIG_TEST_START_STORAGE_LOOK_WITHHELD)
 {
 	int64_t answered;
 	int64_t configured;
 	int64_t end;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_LOOK_WITHHELD);
 
 	disk_prepare_volume(true, image_storage_long_delay, sizeof(image_storage_long_delay));
 	disk_set_init(0, 0, true);
@@ -5783,14 +5670,12 @@ ZTEST(start, test_storage_look_withheld)
  * host, and nothing is latched. The wait for the host times out and presents
  * the set again, with the card lent first, and the payload goes on under it.
  */
-ZTEST(start, test_present_fails)
+START_CASE(test_present_fails, CONFIG_TEST_START_PRESENT_FAILS)
 {
 	struct host_call presents[3];
 	struct host_call withdraw;
 	struct host_call lends[2];
 	int64_t joined;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_PRESENT_FAILS);
 
 	disk_prepare_volume(true, image_hid_storage_late, sizeof(image_hid_storage_late));
 	disk_set_init(0, 0, true);
@@ -5859,7 +5744,7 @@ ZTEST(start, test_present_fails)
  * DRIVE_QUIET_LIMIT_MS, and its indication is over once the drive has left.
  * The card worker lent the card for the drive's presentation.
  */
-ZTEST(start, test_off_quiet_limit)
+START_CASE(test_off_quiet_limit, CONFIG_TEST_START_OFF_QUIET_LIMIT)
 {
 	struct host_call withdraw;
 	struct host_call removal;
@@ -5867,8 +5752,6 @@ ZTEST(start, test_off_quiet_limit)
 	int64_t stopped;
 	int64_t end;
 	uint32_t reads;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_OFF_QUIET_LIMIT);
 
 	disk_prepare_volume(true, image_storage_off, sizeof(image_storage_off));
 	disk_set_init(0, 0, true);
@@ -5943,12 +5826,10 @@ static void low_entry(void *p1, void *p2, void *p3)
  * The flow still pauses between bursts of steps, so that a thread below it
  * runs, and the payload goes on running.
  */
-ZTEST(start, test_restart_only)
+START_CASE(test_restart_only, CONFIG_TEST_START_RESTART_ONLY)
 {
 	atomic_val_t runs;
 	int64_t since;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_RESTART_ONLY);
 
 	disk_prepare_volume(true, image_restart, sizeof(image_restart));
 	disk_set_init(0, 0, true);
@@ -5978,14 +5859,12 @@ ZTEST(start, test_restart_only)
  * drive as a statement would, and presents the saved keyboard again, which
  * the payload then reads.
  */
-ZTEST(start, test_restore_keyboard)
+START_CASE(test_restore_keyboard, CONFIG_TEST_START_RESTORE_KEYBOARD)
 {
 	struct host_call removals[2];
 	struct host_call withdraw;
 	struct host_call quiet;
 	int64_t joined;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_RESTORE_KEYBOARD);
 
 	disk_prepare_volume(true, image_restore_keyboard, sizeof(image_restore_keyboard));
 	disk_set_init(0, 0, true);
@@ -6020,12 +5899,10 @@ ZTEST(start, test_restore_keyboard)
  * A saved OFF, restored after a keyboard: the restore takes the keyboard off
  * the bus, and under it the payload reads 0 for the persona's variables.
  */
-ZTEST(start, test_restore_off)
+START_CASE(test_restore_off, CONFIG_TEST_START_RESTORE_OFF)
 {
 	struct host_call removal;
 	int64_t joined;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_RESTORE_OFF);
 
 	disk_prepare_volume(true, image_restore_off, sizeof(image_restore_off));
 	disk_set_init(0, 0, true);
@@ -6053,10 +5930,8 @@ ZTEST(start, test_restore_off)
 }
 
 /* A restore of an empty slot, and one of the persona presented, change nothing. */
-ZTEST(start, test_restore_idle)
+START_CASE(test_restore_idle, CONFIG_TEST_START_RESTORE_IDLE)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_RESTORE_IDLE);
-
 	disk_prepare_volume(true, image_restore_idle, sizeof(image_restore_idle));
 	disk_set_init(0, 0, true);
 	flow_start_kept();
@@ -6073,11 +5948,9 @@ ZTEST(start, test_restore_idle)
  * that found it empty in the first run presents the saved keyboard in the
  * second, at once after the leading statement's.
  */
-ZTEST(start, test_slot_restart)
+START_CASE(test_slot_restart, CONFIG_TEST_START_SLOT_RESTART)
 {
 	int64_t joined;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SLOT_RESTART);
 
 	disk_prepare_volume(true, image_slot_restart, sizeof(image_slot_restart));
 	disk_set_init(0, 0, true);
@@ -6134,11 +6007,9 @@ static uint16_t request_count_read(void)
  * one request. After a write of 65534, two more requests of the host read
  * 65535, the largest value of the variable.
  */
-ZTEST(start, test_request_count)
+START_CASE(test_request_count, CONFIG_TEST_START_REQUEST_COUNT)
 {
 	uint16_t value;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_REQUEST_COUNT);
 
 	disk_prepare_volume(true, image_request_count, sizeof(image_request_count));
 	disk_set_init(0, 0, true);
@@ -6169,10 +6040,8 @@ ZTEST(start, test_request_count)
  * that it reads, then writes the count with 2 added. Between two runs the host
  * requests the configuration descriptor, once, then twice.
  */
-ZTEST(start, test_request_restart)
+START_CASE(test_request_restart, CONFIG_TEST_START_REQUEST_RESTART)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_REQUEST_RESTART);
-
 	disk_prepare_volume(true, image_request_restart, sizeof(image_request_restart));
 	disk_set_init(0, 0, true);
 	flow_start_kept();
@@ -6195,11 +6064,9 @@ ZTEST(start, test_request_restart)
  * statement whose keyboard no host configures. The host configures the armed
  * device's drive once, and the port answers 8.
  */
-ZTEST(start, test_request_arming)
+START_CASE(test_request_arming, CONFIG_TEST_START_REQUEST_ARMING)
 {
 	uint16_t value;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_REQUEST_ARMING);
 
 	disk_prepare_volume(true, image_request_arming, sizeof(image_request_arming));
 	disk_set_init(0, 0, true);
@@ -6213,69 +6080,51 @@ ZTEST(start, test_request_arming)
 }
 
 /* Any start but a power-on arms the device, and the payload is not read. */
-ZTEST(start, test_cause_other)
+START_CASE(test_cause_other, CONFIG_TEST_START_CAUSE_OTHER)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CAUSE_OTHER);
-
 	check_cause(PNP_START_CAUSE_OTHER);
 }
 
-ZTEST(start, test_cause_update)
+START_CASE(test_cause_update, CONFIG_TEST_START_CAUSE_UPDATE)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CAUSE_UPDATE);
-
 	check_cause(PNP_START_CAUSE_UPDATE);
 }
 
-ZTEST(start, test_cause_restart)
+START_CASE(test_cause_restart, CONFIG_TEST_START_CAUSE_RESTART)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CAUSE_RESTART);
-
 	check_cause(PNP_START_CAUSE_RESTART);
 }
 
-ZTEST(start, test_cause_debug)
+START_CASE(test_cause_debug, CONFIG_TEST_START_CAUSE_DEBUG)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CAUSE_DEBUG);
-
 	check_cause(PNP_START_CAUSE_DEBUG);
 }
 
-ZTEST(start, test_cause_watchdog)
+START_CASE(test_cause_watchdog, CONFIG_TEST_START_CAUSE_WATCHDOG)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CAUSE_WATCHDOG);
-
 	check_cause(PNP_START_CAUSE_WATCHDOG);
 }
 
-ZTEST(start, test_cause_fault)
+START_CASE(test_cause_fault, CONFIG_TEST_START_CAUSE_FAULT)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CAUSE_FAULT);
-
 	check_cause(PNP_START_CAUSE_FAULT);
 }
 
 /* The rule names the power-on alone: a cause that the library does not know yet arms too. */
-ZTEST(start, test_cause_beyond)
+START_CASE(test_cause_beyond, CONFIG_TEST_START_CAUSE_BEYOND)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CAUSE_BEYOND);
-
 	check_cause(CAUSE_BEYOND);
 }
 
 /* A lend in arming that finds no card latches "no card". */
-ZTEST(start, test_cause_no_card)
+START_CASE(test_cause_no_card, CONFIG_TEST_START_CAUSE_NO_CARD)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CAUSE_NO_CARD);
-
 	check_cause_lend_fails(-ENODEV);
 }
 
 /* A card that does not initialise at the lend counts as no card. */
-ZTEST(start, test_cause_card_fails)
+START_CASE(test_cause_card_fails, CONFIG_TEST_START_CAUSE_CARD_FAILS)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CAUSE_CARD_FAILS);
-
 	check_cause_lend_fails(-EIO);
 }
 
@@ -6297,30 +6146,24 @@ static bool mark_is_valid(void)
  * another cause does. The device arms with no error and reads nothing of the
  * card.
  */
-ZTEST(start, test_mark_power)
+START_CASE(test_mark_power, CONFIG_TEST_START_MARK_POWER)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_MARK_POWER);
-
 	mark_plant(START_MARK_WORD, ~START_MARK_WORD);
 	check_cause(PNP_START_CAUSE_POWER);
 	zassert_false(mark_is_valid(), "the start left the record valid");
 }
 
 /* A start of another cause clears a valid record as well, and arms for its cause. */
-ZTEST(start, test_mark_cause)
+START_CASE(test_mark_cause, CONFIG_TEST_START_MARK_CAUSE)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_MARK_CAUSE);
-
 	mark_plant(START_MARK_WORD, ~START_MARK_WORD);
 	check_cause(PNP_START_CAUSE_WATCHDOG);
 	zassert_false(mark_is_valid(), "the start left the record valid");
 }
 
 /* A record with one word wrong is not valid: the payload runs, and the start leaves the record. */
-ZTEST(start, test_mark_word)
+START_CASE(test_mark_word, CONFIG_TEST_START_MARK_WORD)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_MARK_WORD);
-
 	mark_plant(START_MARK_WORD, START_MARK_WORD);
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, 0, true);
@@ -6341,12 +6184,10 @@ ZTEST(start, test_mark_word)
  * takes the early connect over at once. The flow lends the card at its first
  * look that finds the drive configured.
  */
-ZTEST(start, test_cause_lend_last)
+START_CASE(test_cause_lend_last, CONFIG_TEST_START_CAUSE_LEND_LAST)
 {
 	struct host_call present;
 	struct host_call lend;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_CAUSE_LEND_LAST);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, 0, false);
@@ -6391,13 +6232,11 @@ ZTEST(start, test_cause_lend_last)
  * until the read has given the card back, and then succeeds. The worker lends
  * nothing.
  */
-ZTEST(start, test_slow_lend_last)
+START_CASE(test_slow_lend_last, CONFIG_TEST_START_SLOW_LEND_LAST)
 {
 	struct host_call lends[LEND_RECORDS];
 	struct host_call lend;
 	size_t n;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SLOW_LEND_LAST);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, SLOW_INIT_MS, true);
@@ -6451,7 +6290,7 @@ ZTEST(start, test_slow_lend_last)
  * a pause of the host, and withdraws the drive; the removal that follows is
  * not refused. The change shows through the wait.
  */
-ZTEST(start, test_lend_change)
+START_CASE(test_lend_change, CONFIG_TEST_START_LEND_CHANGE)
 {
 	struct host_call withdraw;
 	struct host_call removal;
@@ -6461,8 +6300,6 @@ ZTEST(start, test_lend_change)
 	int64_t joined;
 	int64_t change;
 	int64_t shown;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LEND_CHANGE);
 
 	disk_prepare_volume(true, image_storage_keyboard, sizeof(image_storage_keyboard));
 	disk_set_init(0, 0, true);
@@ -6522,7 +6359,7 @@ ZTEST(start, test_lend_change)
  * the removal. The arming lends the card again before it presents the drive
  * alone, and the host finds the medium.
  */
-ZTEST(start, test_arm_from_both)
+START_CASE(test_arm_from_both, CONFIG_TEST_START_ARM_FROM_BOTH)
 {
 	struct host_call withdraws[3];
 	struct host_call removals[3];
@@ -6530,8 +6367,6 @@ ZTEST(start, test_arm_from_both)
 	struct host_call quiets[3];
 	struct host_call lends[4];
 	int64_t from;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_ARM_FROM_BOTH);
 
 	disk_prepare_volume(true, image_hid_storage_b, sizeof(image_hid_storage_b));
 	disk_set_init(0, 0, true);
@@ -6584,13 +6419,11 @@ ZTEST(start, test_arm_from_both)
  * drive presented, with no removal and no new enumeration, and lends the card
  * once more. By then the card initialises, and the host finds the medium.
  */
-ZTEST(start, test_arm_drive_unlent)
+START_CASE(test_arm_drive_unlent, CONFIG_TEST_START_ARM_DRIVE_UNLENT)
 {
 	struct host_call lends[4];
 	int64_t armed;
 	int64_t from;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_ARM_DRIVE_UNLENT);
 
 	disk_prepare_volume(true, image_storage, sizeof(image_storage));
 	disk_set_init(-ENODEV, 0, true);
@@ -6644,7 +6477,7 @@ ZTEST(start, test_arm_drive_unlent)
  * connect ends, and nothing is presented again. Nothing is latched, and the
  * LED shows nothing.
  */
-ZTEST(start, test_arm_present_fails)
+START_CASE(test_arm_present_fails, CONFIG_TEST_START_ARM_PRESENT_FAILS)
 {
 	struct pnp_usb_early_status status;
 	struct host_disconnects d;
@@ -6652,8 +6485,6 @@ ZTEST(start, test_arm_present_fails)
 	struct host_call present;
 	struct host_call lend;
 	int64_t deadline;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_ARM_PRESENT_FAILS);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, SLOW_LEND_MS, true);
@@ -6718,12 +6549,10 @@ ZTEST(start, test_arm_present_fails)
  * report is submitted, and the payload's instruction after the statement
  * never runs.
  */
-ZTEST(start, test_arm_no_timeout)
+START_CASE(test_arm_no_timeout, CONFIG_TEST_START_ARM_NO_TIMEOUT)
 {
 	int64_t reset;
 	size_t count;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_ARM_NO_TIMEOUT);
 
 	disk_prepare_volume(true, image_statement_red, sizeof(image_statement_red));
 	disk_set_init(0, 0, true);
@@ -6831,12 +6660,10 @@ static void image_with_register(uint8_t *out, const uint8_t *image, size_t len, 
  * before it, and before the text after it. A second hide finds no file, which
  * is no failure, and the payload goes on to its end.
  */
-ZTEST(start, test_write_hide_keyboard)
+START_CASE(test_write_hide_keyboard, CONFIG_TEST_START_WRITE_HIDE_KEYBOARD)
 {
 	const struct host_report *reports;
 	struct host_call cards[2];
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_HIDE_KEYBOARD);
 
 	disk_prepare_volume(true, image_hide_keyboard, sizeof(image_hide_keyboard));
 	disk_set_init(0, 0, true);
@@ -6908,18 +6735,14 @@ static void check_hide_detached(void)
 	check_complete(1U, 0U);
 }
 
-ZTEST(start, test_write_hide_detached)
+START_CASE(test_write_hide_detached, CONFIG_TEST_START_WRITE_HIDE_DETACHED)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_HIDE_DETACHED);
-
 	check_hide_detached();
 }
 
 /* With the lend at the configuration the order is the same. */
-ZTEST(start, test_write_hide_detached_last)
+START_CASE(test_write_hide_detached_last, CONFIG_TEST_START_WRITE_HIDE_DETACHED_LAST)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_HIDE_DETACHED_LAST);
-
 	check_hide_detached();
 }
 
@@ -6928,7 +6751,7 @@ ZTEST(start, test_write_hide_detached_last)
  * last statement: the payload ends, and nothing is written while the suspend
  * lasts. A look after the resume removes the file.
  */
-ZTEST(start, test_write_hide_suspended)
+START_CASE(test_write_hide_suspended, CONFIG_TEST_START_WRITE_HIDE_SUSPENDED)
 {
 	const struct host_report *reports;
 	struct host_call card;
@@ -6936,8 +6759,6 @@ ZTEST(start, test_write_hide_suspended)
 	int64_t resumed;
 	int64_t end;
 	int64_t gap;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_HIDE_SUSPENDED);
 
 	disk_prepare_volume(true, image_delay_hide, sizeof(image_delay_hide));
 	disk_set_init(0, 0, true);
@@ -6978,15 +6799,13 @@ ZTEST(start, test_write_hide_suspended)
  * and the payload goes on to its end while the suspend lasts, with no write
  * and no lend. At the resume the file is removed, and the card lent after.
  */
-ZTEST(start, test_write_suspend_at_once)
+START_CASE(test_write_suspend_at_once, CONFIG_TEST_START_WRITE_SUSPEND_AT_ONCE)
 {
 	struct host_call card;
 	struct host_call lend;
 	int64_t resumed;
 	int64_t joined;
 	int64_t end;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_SUSPEND_AT_ONCE);
 
 	disk_prepare_volume(true, image_off_hide_both, sizeof(image_off_hide_both));
 	disk_set_init(0, 0, true);
@@ -7040,13 +6859,11 @@ ZTEST(start, test_write_suspend_at_once)
  * during the removal, and does not configure the set again. The set is
  * presented again.
  */
-ZTEST(start, test_write_entry_reset)
+START_CASE(test_write_entry_reset, CONFIG_TEST_START_WRITE_ENTRY_RESET)
 {
 	struct host_call card;
 	struct host_call lend;
 	int64_t reset;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_ENTRY_RESET);
 
 	disk_prepare_volume(true, image_off_hide_both_b, sizeof(image_off_hide_both_b));
 	disk_set_init(0, 0, true);
@@ -7096,13 +6913,11 @@ ZTEST(start, test_write_entry_reset)
  * no drive, so nothing is lent. The host then configures the keyboard, and the
  * text arrives.
  */
-ZTEST(start, test_write_entry_reset_keyboard)
+START_CASE(test_write_entry_reset_keyboard, CONFIG_TEST_START_WRITE_ENTRY_RESET_KEYBOARD)
 {
 	struct host_call removal;
 	struct host_call card;
 	int64_t reset;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_ENTRY_RESET_KEYBOARD);
 
 	disk_prepare_volume(true, image_off_hide_keyboard_a, sizeof(image_off_hide_keyboard_a));
 	disk_set_init(0, 0, true);
@@ -7163,14 +6978,12 @@ ZTEST(start, test_write_entry_reset_keyboard)
  * file holds the image with the register's new value, written before the
  * text after the restore.
  */
-ZTEST(start, test_write_restore_keyboard)
+START_CASE(test_write_restore_keyboard, CONFIG_TEST_START_WRITE_RESTORE_KEYBOARD)
 {
 	uint8_t expected[sizeof(image_restore_now)];
 	const struct host_report *reports;
 	struct host_call write;
 	struct host_call card;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_RESTORE_KEYBOARD);
 
 	disk_prepare_volume(true, image_restore_now, sizeof(image_restore_now));
 	disk_set_init(0, 0, true);
@@ -7199,7 +7012,7 @@ ZTEST(start, test_write_restore_keyboard)
  * keyboard configured writes the file with the first store's value; a second
  * restore after the hold-off writes it at once with the second store's.
  */
-ZTEST(start, test_write_restore_waits)
+START_CASE(test_write_restore_waits, CONFIG_TEST_START_WRITE_RESTORE_WAITS)
 {
 	uint8_t expected[sizeof(image_restore_waits)];
 	struct host_call writes[2];
@@ -7207,8 +7020,6 @@ ZTEST(start, test_write_restore_waits)
 	int64_t joined;
 	int64_t end;
 	int64_t gap;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_RESTORE_WAITS);
 
 	disk_prepare_volume(true, image_restore_waits, sizeof(image_restore_waits));
 	disk_set_init(0, 0, true);
@@ -7250,13 +7061,11 @@ ZTEST(start, test_write_restore_waits)
  * finds the keyboard configured removes the file, and a restore after the
  * hold-off writes the image as it is, with the second store's value.
  */
-ZTEST(start, test_write_hide_drops)
+START_CASE(test_write_hide_drops, CONFIG_TEST_START_WRITE_HIDE_DROPS)
 {
 	uint8_t expected[sizeof(image_hide_drops)];
 	struct host_call write;
 	struct host_call card;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_HIDE_DROPS);
 
 	disk_prepare_volume(true, image_hide_drops, sizeof(image_hide_drops));
 	disk_set_init(0, 0, true);
@@ -7317,12 +7126,10 @@ static void no_room_build(uint8_t *image)
  * flow's buffer: nothing is kept, and the file holds the registers of the
  * write's moment, with the second store's value.
  */
-ZTEST(start, test_write_restore_no_room)
+START_CASE(test_write_restore_no_room, CONFIG_TEST_START_WRITE_RESTORE_NO_ROOM)
 {
 	uint8_t image[NO_ROOM_LEN];
 	struct host_call write;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_RESTORE_NO_ROOM);
 
 	no_room_build(image);
 	disk_prepare_volume(true, image, sizeof(image));
@@ -7403,10 +7210,8 @@ static void check_lent_statement(enum host_call_kind kind)
 	check_prompt(joined);
 }
 
-ZTEST(start, test_write_lent_hide)
+START_CASE(test_write_lent_hide, CONFIG_TEST_START_WRITE_LENT_HIDE)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_LENT_HIDE);
-
 	disk_prepare_volume(true, image_lent_hide, sizeof(image_lent_hide));
 	disk_set_init(0, 0, true);
 	flow_start_kept();
@@ -7417,11 +7222,9 @@ ZTEST(start, test_write_lent_hide)
 	check_complete(0U, 1U);
 }
 
-ZTEST(start, test_write_lent_restore)
+START_CASE(test_write_lent_restore, CONFIG_TEST_START_WRITE_LENT_RESTORE)
 {
 	uint8_t expected[sizeof(image_lent_restore)];
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_LENT_RESTORE);
 
 	disk_prepare_volume(true, image_lent_restore, sizeof(image_lent_restore));
 	disk_set_init(0, 0, true);
@@ -7440,7 +7243,7 @@ ZTEST(start, test_write_lent_restore)
  * leaves the set, and its leave removes the file between the withdraw and the
  * removal of the set.
  */
-ZTEST(start, test_write_lent_suspended)
+START_CASE(test_write_lent_suspended, CONFIG_TEST_START_WRITE_LENT_SUSPENDED)
 {
 	const struct host_report *reports;
 	struct host_call withdraw;
@@ -7450,8 +7253,6 @@ ZTEST(start, test_write_lent_suspended)
 	int64_t released;
 	int64_t resumed;
 	int64_t joined;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_LENT_SUSPENDED);
 
 	disk_prepare_volume(true, image_lent_suspended, sizeof(image_lent_suspended));
 	disk_set_init(0, 0, true);
@@ -7510,7 +7311,7 @@ ZTEST(start, test_write_lent_suspended)
  * image as it is at its own statement, not the registers that an earlier one
  * kept.
  */
-ZTEST(start, test_write_lent_restores)
+START_CASE(test_write_lent_restores, CONFIG_TEST_START_WRITE_LENT_RESTORES)
 {
 	uint8_t expected[sizeof(image_lent_restores)];
 	const struct host_report *reports;
@@ -7522,8 +7323,6 @@ ZTEST(start, test_write_lent_restores)
 	int64_t released;
 	int64_t resumed;
 	int64_t joined;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_LENT_RESTORES);
 
 	disk_prepare_volume(true, image_lent_restores, sizeof(image_lent_restores));
 	disk_set_init(0, 0, true);
@@ -7585,12 +7384,10 @@ ZTEST(start, test_write_lent_restores)
  * device once the port's call has returned. The text behind the statement
  * never goes out. The file was removed at the first leave only.
  */
-ZTEST(start, test_write_lent_no_host)
+START_CASE(test_write_lent_no_host, CONFIG_TEST_START_WRITE_LENT_NO_HOST)
 {
 	struct host_call card;
 	size_t count;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_LENT_NO_HOST);
 
 	disk_prepare_volume(true, image_lent_hide, sizeof(image_lent_hide));
 	disk_set_init(0, 0, true);
@@ -7626,7 +7423,7 @@ ZTEST(start, test_write_lent_no_host)
  * start's deadline, and a lend that outlasts the hold-off. The hide waits for
  * the lend's end, and the leave of the same set follows it at once.
  */
-ZTEST(start, test_write_worker_lend)
+START_CASE(test_write_worker_lend, CONFIG_TEST_START_WRITE_WORKER_LEND)
 {
 	struct host_call withdraw;
 	struct host_call removal;
@@ -7634,8 +7431,6 @@ ZTEST(start, test_write_worker_lend)
 	struct host_call lends[2];
 	struct host_call quiet;
 	struct host_call card;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_WORKER_LEND);
 
 	disk_prepare_volume(true, image_storage_hide, sizeof(image_storage_hide));
 	disk_set_init(0, 0, true);
@@ -7688,13 +7483,11 @@ ZTEST(start, test_write_worker_lend)
  * A card that does not initialise at a hide: the removal reports no card, the
  * file stays, and the payload goes on. The looks after it do not try again.
  */
-ZTEST(start, test_write_card_fails)
+START_CASE(test_write_card_fails, CONFIG_TEST_START_WRITE_CARD_FAILS)
 {
 	struct host_call card;
 	int64_t end;
 	int64_t gap;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_CARD_FAILS);
 
 	disk_prepare_volume(true, image_hide_a, sizeof(image_hide_a));
 	disk_set_init(0, 0, true);
@@ -7720,13 +7513,11 @@ ZTEST(start, test_write_card_fails)
  * A write of the disk that fails at a restore: the restore reports a failure,
  * and the payload goes on. The looks after it do not try again.
  */
-ZTEST(start, test_write_disk_fails)
+START_CASE(test_write_disk_fails, CONFIG_TEST_START_WRITE_DISK_FAILS)
 {
 	struct host_call write;
 	int64_t end;
 	int64_t gap;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_DISK_FAILS);
 
 	disk_prepare_volume(true, image_restore_a, sizeof(image_restore_a));
 	disk_set_init(0, 0, true);
@@ -7786,10 +7577,8 @@ static void check_armed_write(void)
  * third time-out takes the keyboard off and presents the drive alone, without
  * a lend.
  */
-ZTEST(start, test_write_arm_persona)
+START_CASE(test_write_arm_persona, CONFIG_TEST_START_WRITE_ARM_PERSONA)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_ARM_PERSONA);
-
 	disk_prepare_volume(true, image_off_hide_keyboard, sizeof(image_off_hide_keyboard));
 	disk_set_init(0, 0, true);
 	flow_start_kept();
@@ -7817,12 +7606,10 @@ ZTEST(start, test_write_arm_persona)
  * lend, and that no host configures. The third time-out arms the device,
  * which keeps the drive presented, with no removal and no new enumeration.
  */
-ZTEST(start, test_write_arm_drive)
+START_CASE(test_write_arm_drive, CONFIG_TEST_START_WRITE_ARM_DRIVE)
 {
 	int64_t armed;
 	int64_t from;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WRITE_ARM_DRIVE);
 
 	disk_prepare_volume(true, image_off_hide_storage, sizeof(image_off_hide_storage));
 	disk_set_init(0, 0, true);
@@ -7964,14 +7751,12 @@ static void check_transfer_blink(int64_t sent_ms, int64_t done_ms)
  * TEST UNIT READY starts the countdown again: red without the transfer blink
  * until it has run out, then green again.
  */
-ZTEST(start, test_storage_command)
+START_CASE(test_storage_command, CONFIG_TEST_START_STORAGE_COMMAND)
 {
 	int64_t configured;
 	int64_t seen;
 	int64_t sent;
 	int64_t done;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_COMMAND);
 
 	disk_prepare_volume(true, image_storage_red, sizeof(image_storage_red));
 	disk_set_init(0, 0, true);
@@ -8012,7 +7797,7 @@ ZTEST(start, test_storage_command)
  * the transfer blink shows over the green. Under reads that follow each other
  * the blink runs on at its period, and it ends 200 ms after the last read.
  */
-ZTEST(start, test_storage_read)
+START_CASE(test_storage_read, CONFIG_TEST_START_STORAGE_READ)
 {
 	struct fake_led_event events[32];
 	int64_t last_on = -1;
@@ -8022,8 +7807,6 @@ ZTEST(start, test_storage_read)
 	int64_t end;
 	size_t on = 0U;
 	size_t n;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_READ);
 
 	disk_prepare_volume(true, image_storage_activity_off, sizeof(image_storage_activity_off));
 	disk_set_init(0, 0, true);
@@ -8086,14 +7869,12 @@ ZTEST(start, test_storage_read)
  * time-out has passed, with no event of the host. TEST UNIT READY starts the
  * countdown again from the time-out written.
  */
-ZTEST(start, test_storage_timeout)
+START_CASE(test_storage_timeout, CONFIG_TEST_START_STORAGE_TIMEOUT)
 {
 	int64_t written;
 	int64_t sent;
 	int64_t done;
 	int64_t end;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_TIMEOUT);
 
 	disk_prepare_volume(true, image_storage_timeout, sizeof(image_storage_timeout));
 	disk_set_init(0, 0, true);
@@ -8135,14 +7916,12 @@ ZTEST(start, test_storage_timeout)
  * of 2000 ms written then shows red, and 0 written while the countdown runs
  * shows green at once. The host's commands find no time left after that.
  */
-ZTEST(start, test_storage_zero)
+START_CASE(test_storage_zero, CONFIG_TEST_START_STORAGE_ZERO)
 {
 	int64_t from;
 	int64_t joined;
 	int64_t green;
 	int64_t red;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_ZERO);
 
 	disk_prepare_volume(true, image_storage_zero, sizeof(image_storage_zero));
 	disk_set_init(0, 0, true);
@@ -8212,7 +7991,7 @@ ZTEST(start, test_storage_zero)
  * again, from the look that finds it configured: the payload reads the
  * activity.
  */
-ZTEST(start, test_storage_personas)
+START_CASE(test_storage_personas, CONFIG_TEST_START_STORAGE_PERSONAS)
 {
 	const struct host_report *reports;
 	struct host_call removals[2];
@@ -8221,8 +8000,6 @@ ZTEST(start, test_storage_personas)
 	int64_t red;
 	uint16_t kept;
 	uint16_t left;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_PERSONAS);
 
 	disk_prepare_volume(true, image_storage_personas, sizeof(image_storage_personas));
 	disk_set_init(0, 0, true);
@@ -8285,15 +8062,13 @@ ZTEST(start, test_storage_personas)
  * between, through the countdown, the read and the countdown's end, and
  * green never lights.
  */
-ZTEST(start, test_storage_latched)
+START_CASE(test_storage_latched, CONFIG_TEST_START_STORAGE_LATCHED)
 {
 	struct host_call lend;
 	int64_t presented;
 	size_t periods;
 	int64_t sent;
 	int64_t done;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_LATCHED);
 
 	disk_prepare_volume(true, image_statement, UNCLOSED_LEN);
 	disk_set_init(0, 0, true);
@@ -8327,7 +8102,7 @@ ZTEST(start, test_storage_latched)
  * once the countdown has run out; the blink until its tail has passed since
  * the read, and dark after it; and nothing.
  */
-ZTEST(start, test_storage_flags)
+START_CASE(test_storage_flags, CONFIG_TEST_START_STORAGE_FLAGS)
 {
 	struct fake_led_event events[8];
 	struct fake_led_event event;
@@ -8336,8 +8111,6 @@ ZTEST(start, test_storage_flags)
 	int64_t sent;
 	int64_t done;
 	size_t n;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_FLAGS);
 
 	disk_prepare_volume(true, image_storage_flags, sizeof(image_storage_flags));
 	disk_set_init(0, 0, true);
@@ -8404,12 +8177,10 @@ ZTEST(start, test_storage_flags)
  * countdown runs on and runs out while the bus is suspended: green shows over
  * the payload's red. The first command after the resume shows red again.
  */
-ZTEST(start, test_storage_suspend)
+START_CASE(test_storage_suspend, CONFIG_TEST_START_STORAGE_SUSPEND)
 {
 	int64_t sent;
 	int64_t done;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_SUSPEND);
 
 	disk_prepare_volume(true, image_storage_red, sizeof(image_storage_red));
 	disk_set_init(0, 0, true);
@@ -8457,7 +8228,7 @@ ZTEST(start, test_storage_suspend)
  * Once the drive is configured again, without the hold-off, the lend at the
  * look that starts the countdown leaves the red of its time left steady.
  */
-ZTEST(start, test_storage_own_calls)
+START_CASE(test_storage_own_calls, CONFIG_TEST_START_STORAGE_OWN_CALLS)
 {
 	struct host_call withdraw;
 	struct host_call removal;
@@ -8466,8 +8237,6 @@ ZTEST(start, test_storage_own_calls)
 	struct host_call card;
 	int64_t written;
 	uint16_t kept;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_OWN_CALLS);
 
 	disk_prepare_volume(true, image_storage_own_calls, sizeof(image_storage_own_calls));
 	disk_set_init(0, 0, true);
@@ -8532,7 +8301,7 @@ ZTEST(start, test_storage_own_calls)
  * the removal on the payload's red shows, without the green of a countdown
  * run out.
  */
-ZTEST(start, test_storage_leave)
+START_CASE(test_storage_leave, CONFIG_TEST_START_STORAGE_LEAVE)
 {
 	struct host_call withdraw;
 	struct host_call removal;
@@ -8541,8 +8310,6 @@ ZTEST(start, test_storage_leave)
 	int64_t sent;
 	int64_t done;
 	uint16_t kept;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_LEAVE);
 
 	disk_prepare_volume(true, image_storage_leave, sizeof(image_storage_leave));
 	disk_set_init(0, 0, true);
@@ -8597,7 +8364,7 @@ ZTEST(start, test_storage_leave)
  * above them, blinks red until the leave's end, and then the payload's red
  * holds. The time left stays.
  */
-ZTEST(start, test_storage_leave_reading)
+START_CASE(test_storage_leave_reading, CONFIG_TEST_START_STORAGE_LEAVE_READING)
 {
 	struct host_call removal;
 	uint32_t reads;
@@ -8605,8 +8372,6 @@ ZTEST(start, test_storage_leave_reading)
 	int64_t lit;
 	bool red;
 	bool green;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_LEAVE_READING);
 
 	disk_prepare_volume(true, image_storage_red_off, sizeof(image_storage_red_off));
 	disk_set_init(0, 0, true);
@@ -8648,13 +8413,11 @@ ZTEST(start, test_storage_leave_reading)
  * armed drive, then the host's storage countdown, without idle green, and the
  * transfer blink at a read.
  */
-ZTEST(start, test_storage_armed)
+START_CASE(test_storage_armed, CONFIG_TEST_START_STORAGE_ARMED)
 {
 	struct host_call lend;
 	int64_t sent;
 	int64_t done;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_ARMED);
 
 	disk_prepare_volume(true, image_storage_armed, sizeof(image_storage_armed));
 	disk_set_init(0, 0, true);
@@ -8818,7 +8581,7 @@ static void check_pieces_led(const int64_t *read_from, const int64_t *read_to, s
  * the countdown runs out, with green, one time-out after the take of the
  * piece before.
  */
-ZTEST(start, test_storage_data_read)
+START_CASE(test_storage_data_read, CONFIG_TEST_START_STORAGE_DATA_READ)
 {
 	int64_t read_from[3];
 	int64_t read_to[3];
@@ -8826,8 +8589,6 @@ ZTEST(start, test_storage_data_read)
 	int64_t idle;
 	int64_t to;
 	int64_t end;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_DATA_READ);
 
 	disk_prepare_volume(true, image_storage, sizeof(image_storage));
 	disk_set_init(0, 0, true);
@@ -8892,7 +8653,7 @@ ZTEST(start, test_storage_data_read)
  * that follow each other, until 200 ms after the class read the last piece:
  * after the end of the blink of the command alone.
  */
-ZTEST(start, test_storage_data_blink)
+START_CASE(test_storage_data_blink, CONFIG_TEST_START_STORAGE_DATA_BLINK)
 {
 	struct fake_led_event events[32];
 	int64_t from[BLINK_PIECES];
@@ -8905,8 +8666,6 @@ ZTEST(start, test_storage_data_blink)
 	int64_t end;
 	size_t on = 0U;
 	size_t n;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_DATA_BLINK);
 
 	disk_prepare_volume(true, image_storage_activity_off, sizeof(image_storage_activity_off));
 	disk_set_init(0, 0, true);
@@ -8974,12 +8733,10 @@ ZTEST(start, test_storage_data_blink)
  * piece that the class hands on: the last piece as well, whose write ends the
  * command.
  */
-ZTEST(start, test_storage_data_write)
+START_CASE(test_storage_data_write, CONFIG_TEST_START_STORAGE_DATA_WRITE)
 {
 	int64_t from;
 	int64_t to;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_DATA_WRITE);
 
 	disk_prepare_volume(true, image_storage_activity_off, sizeof(image_storage_activity_off));
 	disk_set_init(0, 0, true);
@@ -9031,15 +8788,13 @@ ZTEST(start, test_storage_data_write)
  * each. The wait lasts through the read, and ends one time-out after the take
  * of the piece before the last, when the class read the last piece.
  */
-ZTEST(start, test_storage_data_wait)
+START_CASE(test_storage_data_wait, CONFIG_TEST_START_STORAGE_DATA_WAIT)
 {
 	const struct host_report *reports;
 	int64_t released;
 	int64_t submitted;
 	int64_t from;
 	int64_t to;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_DATA_WAIT);
 
 	disk_prepare_volume(true, image_wait_idle, sizeof(image_wait_idle));
 	disk_set_init(0, 0, true);
@@ -9087,15 +8842,13 @@ ZTEST(start, test_storage_data_wait)
  * at once, and again when that countdown runs out. The take of the last piece
  * reads nothing, and wakes no one.
  */
-ZTEST(start, test_storage_data_raise)
+START_CASE(test_storage_data_raise, CONFIG_TEST_START_STORAGE_DATA_RAISE)
 {
 	int64_t sent;
 	int64_t from;
 	int64_t to;
 	int64_t end;
 	int64_t gap;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_DATA_RAISE);
 
 	disk_prepare_volume(true, image_hid_storage_b, sizeof(image_hid_storage_b));
 	disk_set_init(0, 0, true);
@@ -9145,14 +8898,12 @@ ZTEST(start, test_storage_data_raise)
  * wakes the runner for its event, but the pieces start no activity, and wake
  * no one.
  */
-ZTEST(start, test_storage_data_zero)
+START_CASE(test_storage_data_zero, CONFIG_TEST_START_STORAGE_DATA_ZERO)
 {
 	int64_t sent;
 	int64_t from;
 	int64_t end;
 	int64_t gap;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_STORAGE_DATA_ZERO);
 
 	disk_prepare_volume(true, image_storage_data_zero, sizeof(image_storage_data_zero));
 	disk_set_init(0, 0, true);
@@ -9344,11 +9095,9 @@ static void check_green_dark(int64_t from_ms, int64_t to_ms)
  * alone with the default identity answers the kept request, as at an error of
  * the start, with nothing latched.
  */
-ZTEST(start, test_button_card_read)
+START_CASE(test_button_card_read, CONFIG_TEST_START_BUTTON_CARD_READ)
 {
 	struct host_call lend;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_CARD_READ);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, 0, true);
@@ -9377,13 +9126,11 @@ ZTEST(start, test_button_card_read)
  * device arms with the error before any look, and its first look drops the
  * press unread. The armed device's waits sleep.
  */
-ZTEST(start, test_button_refused)
+START_CASE(test_button_refused, CONFIG_TEST_START_BUTTON_REFUSED)
 {
 	struct host_call lend;
 	int64_t presented;
 	int64_t quiet;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_REFUSED);
 
 	disk_prepare_volume(true, image_statement, UNCLOSED_LEN);
 	disk_set_init(0, 0, true);
@@ -9410,12 +9157,10 @@ ZTEST(start, test_button_refused)
  * A press inside the wait for the host of the first presentation: the wait
  * returns, and the run loop arms the device before the payload's first step.
  */
-ZTEST(start, test_button_first_wait)
+START_CASE(test_button_first_wait, CONFIG_TEST_START_BUTTON_FIRST_WAIT)
 {
 	int64_t pressed;
 	int64_t removed;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_FIRST_WAIT);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, 0, true);
@@ -9438,13 +9183,11 @@ ZTEST(start, test_button_first_wait)
  * that the payload writes holds from the next look, and a cooldown of 0
  * counts every press.
  */
-ZTEST(start, test_button_cooldown)
+START_CASE(test_button_cooldown, CONFIG_TEST_START_BUTTON_COOLDOWN)
 {
 	const struct host_report *reports;
 	int64_t pressed[6];
 	int64_t released;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_COOLDOWN);
 
 	disk_prepare_volume(true, image_button_cooldown, sizeof(image_button_cooldown));
 	disk_set_init(0, 0, true);
@@ -9497,13 +9240,11 @@ ZTEST(start, test_button_cooldown)
  * keeps its value across a change of persona and across a restart of the
  * payload.
  */
-ZTEST(start, test_button_push)
+START_CASE(test_button_push, CONFIG_TEST_START_BUTTON_PUSH)
 {
 	const struct host_report *reports;
 	int64_t released;
 	int64_t pressed;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_PUSH);
 
 	disk_prepare_volume(true, image_button_push, sizeof(image_button_push));
 	disk_set_init(0, 0, true);
@@ -9566,14 +9307,12 @@ ZTEST(start, test_button_push)
  * The button disabled by the payload: a press that counts sets the press
  * variable and does nothing more, while the payload runs and after its end.
  */
-ZTEST(start, test_button_disabled)
+START_CASE(test_button_disabled, CONFIG_TEST_START_BUTTON_DISABLED)
 {
 	const struct host_report *reports;
 	int64_t released;
 	int64_t pressed;
 	int64_t end;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_DISABLED);
 
 	disk_prepare_volume(true, image_button_disabled, sizeof(image_button_disabled));
 	disk_set_init(0, 0, true);
@@ -9613,15 +9352,13 @@ ZTEST(start, test_button_disabled)
  * it had left. A second press, past the cooldown while the handler runs, is
  * dropped: the handler does not run again.
  */
-ZTEST(start, test_button_handler_delay)
+START_CASE(test_button_handler_delay, CONFIG_TEST_START_BUTTON_HANDLER_DELAY)
 {
 	const struct host_report *reports;
 	int64_t released;
 	int64_t pressed;
 	int64_t closed;
 	int64_t left;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_HANDLER_DELAY);
 
 	disk_prepare_volume(true, image_button_delay, sizeof(image_button_delay));
 	disk_set_init(0, 0, true);
@@ -9658,12 +9395,10 @@ ZTEST(start, test_button_handler_delay)
  * the next step, and the payload's loop goes on after it, where a later press
  * runs it again.
  */
-ZTEST(start, test_button_handler_loop)
+START_CASE(test_button_handler_loop, CONFIG_TEST_START_BUTTON_HANDLER_LOOP)
 {
 	const struct host_report *reports;
 	int64_t pressed;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_HANDLER_LOOP);
 
 	disk_prepare_volume(true, image_button_loop, sizeof(image_button_loop));
 	disk_set_init(0, 0, true);
@@ -9686,11 +9421,9 @@ ZTEST(start, test_button_handler_loop)
  * press while the statement's keyboard waits for the host runs the handler
  * once the statement has returned, before the payload's next instruction.
  */
-ZTEST(start, test_button_handler_statement)
+START_CASE(test_button_handler_statement, CONFIG_TEST_START_BUTTON_HANDLER_STATEMENT)
 {
 	int64_t joined;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_HANDLER_STATEMENT);
 
 	disk_prepare_volume(true, image_button_statement, sizeof(image_button_statement));
 	disk_set_init(0, 0, true);
@@ -9719,14 +9452,12 @@ ZTEST(start, test_button_handler_statement)
  * A press after the payload cleared the flag of its handler: the default
  * action arms the device, and the handler does not run.
  */
-ZTEST(start, test_button_handler_cleared)
+START_CASE(test_button_handler_cleared, CONFIG_TEST_START_BUTTON_HANDLER_CLEARED)
 {
 	const struct host_report *reports;
 	int64_t pressed;
 	int64_t removed;
 	size_t count;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_HANDLER_CLEARED);
 
 	disk_prepare_volume(true, image_button_cleared, sizeof(image_button_cleared));
 	disk_set_init(0, 0, true);
@@ -9750,12 +9481,10 @@ ZTEST(start, test_button_handler_cleared)
  * the idle green for a running payload's; both come back once the handler
  * has ended.
  */
-ZTEST(start, test_button_handler_end)
+START_CASE(test_button_handler_end, CONFIG_TEST_START_BUTTON_HANDLER_END)
 {
 	int64_t pressed;
 	int64_t end;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_HANDLER_END);
 
 	disk_prepare_volume(true, image_button_end, sizeof(image_button_end));
 	disk_set_init(0, 0, true);
@@ -9781,11 +9510,9 @@ ZTEST(start, test_button_handler_end)
  * A restart in the handler after the payload's end: the payload runs again
  * from its start, and ends again.
  */
-ZTEST(start, test_button_handler_restart)
+START_CASE(test_button_handler_restart, CONFIG_TEST_START_BUTTON_HANDLER_RESTART)
 {
 	int64_t end;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_HANDLER_RESTART);
 
 	disk_prepare_volume(true, image_button_restart, sizeof(image_button_restart));
 	disk_set_init(0, 0, true);
@@ -9804,11 +9531,9 @@ ZTEST(start, test_button_handler_restart)
 }
 
 /* A fault in the handler after the payload's end: the early end, as for a fault in the payload. */
-ZTEST(start, test_button_handler_fault)
+START_CASE(test_button_handler_fault, CONFIG_TEST_START_BUTTON_HANDLER_FAULT)
 {
 	int64_t end;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_HANDLER_FAULT);
 
 	disk_prepare_volume(true, image_button_fault_inside, sizeof(image_button_fault_inside));
 	disk_set_init(0, 0, true);
@@ -9834,11 +9559,9 @@ ZTEST(start, test_button_handler_fault)
  * steps the machine, so the handler's LED command never runs and its text
  * never goes out.
  */
-ZTEST(start, test_button_handler_armed)
+START_CASE(test_button_handler_armed, CONFIG_TEST_START_BUTTON_HANDLER_ARMED)
 {
 	size_t count;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_HANDLER_ARMED);
 
 	disk_prepare_volume(true, image_button_statement, sizeof(image_button_statement));
 	disk_set_init(0, 0, true);
@@ -9869,13 +9592,11 @@ ZTEST(start, test_button_handler_armed)
  * wait: the look before the next step requests it, and the run loop arms the
  * device at once.
  */
-ZTEST(start, test_button_arm_steps)
+START_CASE(test_button_arm_steps, CONFIG_TEST_START_BUTTON_ARM_STEPS)
 {
 	const struct host_report *reports;
 	int64_t pressed;
 	int64_t removed;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_ARM_STEPS);
 
 	disk_prepare_volume(true, image_button_steps, sizeof(image_button_steps));
 	disk_set_init(0, 0, true);
@@ -9894,14 +9615,12 @@ ZTEST(start, test_button_arm_steps)
 }
 
 /* The default action inside a delay: the rest of the payload never runs. */
-ZTEST(start, test_button_arm_delay)
+START_CASE(test_button_arm_delay, CONFIG_TEST_START_BUTTON_ARM_DELAY)
 {
 	const struct host_report *reports;
 	int64_t pressed;
 	int64_t removed;
 	size_t count;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_ARM_DELAY);
 
 	disk_prepare_volume(true, image_delay, sizeof(image_delay));
 	disk_set_init(0, 0, true);
@@ -9924,12 +9643,10 @@ ZTEST(start, test_button_arm_delay)
  * is abandoned, and the payload's next instruction, an LED command, never
  * runs.
  */
-ZTEST(start, test_button_arm_statement)
+START_CASE(test_button_arm_statement, CONFIG_TEST_START_BUTTON_ARM_STATEMENT)
 {
 	int64_t pressed;
 	int64_t removed;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_ARM_STATEMENT);
 
 	disk_prepare_volume(true, image_statement_red, sizeof(image_statement_red));
 	disk_set_init(0, 0, true);
@@ -9949,13 +9666,11 @@ ZTEST(start, test_button_arm_statement)
 }
 
 /* The default action after the payload's end. */
-ZTEST(start, test_button_arm_complete)
+START_CASE(test_button_arm_complete, CONFIG_TEST_START_BUTTON_ARM_COMPLETE)
 {
 	int64_t pressed;
 	int64_t removed;
 	int64_t end;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_ARM_COMPLETE);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, 0, true);
@@ -9975,14 +9690,12 @@ ZTEST(start, test_button_arm_complete)
  * The default action after a fault ended the payload, with a handler defined:
  * the handler is passed over, and the device arms with the fault's error.
  */
-ZTEST(start, test_button_arm_fault)
+START_CASE(test_button_arm_fault, CONFIG_TEST_START_BUTTON_ARM_FAULT)
 {
 	int64_t pressed;
 	int64_t removed;
 	int64_t end;
 	size_t count;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_ARM_FAULT);
 
 	disk_prepare_volume(true, image_button_fault, sizeof(image_button_fault));
 	disk_set_init(0, 0, true);
@@ -10005,13 +9718,11 @@ ZTEST(start, test_button_arm_fault)
  * lends the card at once, the detach time having passed since the keyboard
  * left, and then presents the drive alone.
  */
-ZTEST(start, test_button_arm_off)
+START_CASE(test_button_arm_off, CONFIG_TEST_START_BUTTON_ARM_OFF)
 {
 	struct host_call lend;
 	int64_t removed;
 	int64_t pressed;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_ARM_OFF);
 
 	disk_prepare_volume(true, image_button_off, sizeof(image_button_off));
 	disk_set_init(0, 0, true);
@@ -10049,13 +9760,11 @@ ZTEST(start, test_button_arm_off)
  * the bus with no new enumeration, and takes the lend's result up when the
  * lend ends. No lend follows it.
  */
-ZTEST(start, test_button_arm_lend)
+START_CASE(test_button_arm_lend, CONFIG_TEST_START_BUTTON_ARM_LEND)
 {
 	struct host_call present;
 	struct host_call lend;
 	int64_t pressed;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_ARM_LEND);
 
 	disk_prepare_volume(true, image_storage, sizeof(image_storage));
 	disk_set_init(0, 0, true);
@@ -10093,12 +9802,10 @@ ZTEST(start, test_button_arm_lend)
  * Presses of an armed device: each wakes the runner once, whose look drops it
  * unread, and nothing changes. The waits sleep as without a press.
  */
-ZTEST(start, test_button_arming)
+START_CASE(test_button_arming, CONFIG_TEST_START_BUTTON_ARMING)
 {
 	struct host_call lend;
 	int64_t quiet;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_ARMING);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, 0, true);
@@ -10135,12 +9842,10 @@ ZTEST(start, test_button_arming)
  * so the device arms with the fault's error latched, as it does for the same
  * press after the early end.
  */
-ZTEST(start, test_button_reset_report)
+START_CASE(test_button_reset_report, CONFIG_TEST_START_BUTTON_RESET_REPORT)
 {
 	int64_t pressed;
 	int64_t removed;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_RESET_REPORT);
 
 	disk_prepare_volume(true, image_unsupported, sizeof(image_unsupported));
 	disk_set_init(0, 0, true);
@@ -10191,7 +9896,7 @@ static int64_t button_lent_hide_start(void)
  * bus: the same drive enters again, and its leave removes the file between
  * the withdraw and the removal. The drive comes back, lent again.
  */
-ZTEST(start, test_button_write_lent)
+START_CASE(test_button_write_lent, CONFIG_TEST_START_BUTTON_WRITE_LENT)
 {
 	struct host_call withdraw;
 	struct host_call removal;
@@ -10200,8 +9905,6 @@ ZTEST(start, test_button_write_lent)
 	struct host_call lend;
 	int64_t resumed;
 	int64_t pressed;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_WRITE_LENT);
 
 	(void)button_lent_hide_start();
 	resumed = k_uptime_get();
@@ -10247,13 +9950,11 @@ ZTEST(start, test_button_write_lent)
  * the host keeps the drive, lent, with the file in place, also after the
  * resume.
  */
-ZTEST(start, test_button_write_suspended)
+START_CASE(test_button_write_suspended, CONFIG_TEST_START_BUTTON_WRITE_SUSPENDED)
 {
 	int64_t resumed;
 	int64_t pressed;
 	int64_t end;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_WRITE_SUSPENDED);
 
 	end = button_lent_hide_start();
 	pressed = press_at(end + 100);
@@ -10291,15 +9992,13 @@ ZTEST(start, test_button_write_suspended)
  * inside the one that the fourth would start, runs the handler again: it does
  * so only if the look dropped the fourth.
  */
-ZTEST(start, test_button_presses)
+START_CASE(test_button_presses, CONFIG_TEST_START_BUTTON_PRESSES)
 {
 	const struct host_report *reports;
 	int64_t pressed[4];
 	int64_t released;
 	int64_t resumed;
 	int64_t later;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_PRESSES);
 
 	disk_prepare_volume(true, image_button_presses, sizeof(image_button_presses));
 	disk_set_init(0, 0, true);
@@ -10353,11 +10052,9 @@ ZTEST(start, test_button_presses)
  * is held: it is dropped and counted, and the count holds after the look. The
  * four presses recorded are taken in order, and the first counts.
  */
-ZTEST(start, test_button_full)
+START_CASE(test_button_full, CONFIG_TEST_START_BUTTON_FULL)
 {
 	const struct host_report *reports;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_BUTTON_FULL);
 
 	disk_prepare_volume(true, image_button_full, sizeof(image_button_full));
 	disk_set_init(0, 0, true);
@@ -10514,7 +10211,7 @@ static void check_test_keyboard(void)
  * the start fills the saved state, and the reply stays 1. The key going off
  * ends the wait.
  */
-ZTEST(start, test_lock_first)
+START_CASE(test_lock_first, CONFIG_TEST_START_LOCK_FIRST)
 {
 	static const uint8_t firsts[] = {
 		HID_KBD_LED_NUM_LOCK,
@@ -10522,8 +10219,6 @@ ZTEST(start, test_lock_first)
 		HID_KBD_LED_SCROLL_LOCK,
 	};
 	int64_t at;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_FIRST);
 
 	disk_prepare_volume(true, image_lock_first, sizeof(image_lock_first));
 	disk_set_init(0, 0, true);
@@ -10561,7 +10256,7 @@ ZTEST(start, test_lock_first)
  * on. Before the report that ends each wait, changes of the other lock keys,
  * and for a wait for Caps or Scroll Lock "on" the key going off, end nothing.
  */
-ZTEST(start, test_lock_waits)
+START_CASE(test_lock_waits, CONFIG_TEST_START_LOCK_WAITS)
 {
 	static const struct {
 		/* The reports that end nothing, then the one that ends the wait. */
@@ -10583,8 +10278,6 @@ ZTEST(start, test_lock_waits)
 		{{0x03, 0x02}, 2U, 0x06},
 	};
 	int64_t at;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_WAITS);
 
 	disk_prepare_volume(true, image_lock_waits, sizeof(image_lock_waits));
 	disk_set_init(0, 0, true);
@@ -10612,11 +10305,9 @@ ZTEST(start, test_lock_waits)
  * change by SET_REPORT and a change by an output report: each change ends a
  * wait, and the first report does not.
  */
-ZTEST(start, test_lock_ways)
+START_CASE(test_lock_ways, CONFIG_TEST_START_LOCK_WAYS)
 {
 	int64_t at;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_WAYS);
 
 	disk_prepare_volume(true, image_lock_ways, sizeof(image_lock_ways));
 	disk_set_init(0, 0, true);
@@ -10646,12 +10337,10 @@ ZTEST(start, test_lock_ways)
  * bits 3 to 7 alone differ. Neither ends a wait, and the variables read the
  * three lock keys alone.
  */
-ZTEST(start, test_lock_no_change)
+START_CASE(test_lock_no_change, CONFIG_TEST_START_LOCK_NO_CHANGE)
 {
 	const uint8_t others = 0xf8;
 	int64_t at;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_NO_CHANGE);
 
 	disk_prepare_volume(true, image_lock_no_change, sizeof(image_lock_no_change));
 	disk_set_init(0, 0, true);
@@ -10684,11 +10373,9 @@ ZTEST(start, test_lock_no_change)
  * the thread is let go delivers both changes, and the one into "on" ends the
  * wait, although the key is off by then.
  */
-ZTEST(start, test_lock_two_changes)
+START_CASE(test_lock_two_changes, CONFIG_TEST_START_LOCK_TWO_CHANGES)
 {
 	int64_t resumed;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_TWO_CHANGES);
 
 	disk_prepare_volume(true, image_lock_caps_on, sizeof(image_lock_caps_on));
 	disk_set_init(0, 0, true);
@@ -10733,18 +10420,14 @@ static void check_both_on(const uint8_t *image, size_t size)
 }
 
 /* The report that turns two lock keys on ends a wait for Caps Lock on. */
-ZTEST(start, test_lock_both_caps)
+START_CASE(test_lock_both_caps, CONFIG_TEST_START_LOCK_BOTH_CAPS)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_BOTH_CAPS);
-
 	check_both_on(image_lock_caps_on, sizeof(image_lock_caps_on));
 }
 
 /* The same report ends a wait for Num Lock on. */
-ZTEST(start, test_lock_both_num)
+START_CASE(test_lock_both_num, CONFIG_TEST_START_LOCK_BOTH_NUM)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_BOTH_NUM);
-
 	check_both_on(image_lock_num_on, sizeof(image_lock_num_on));
 }
 
@@ -10753,13 +10436,11 @@ ZTEST(start, test_lock_both_num)
  * dropped, and the wait goes on. Caps Lock going off does not end it either;
  * going on again does.
  */
-ZTEST(start, test_lock_before_wait)
+START_CASE(test_lock_before_wait, CONFIG_TEST_START_LOCK_BEFORE_WAIT)
 {
 	const struct host_report *reports;
 	int64_t released;
 	int64_t at;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_BEFORE_WAIT);
 
 	disk_prepare_volume(true, image_lock_before_wait, sizeof(image_lock_before_wait));
 	disk_set_init(0, 0, true);
@@ -10789,11 +10470,9 @@ ZTEST(start, test_lock_before_wait)
  * presented, so the variables keep the lock keys, and the same state reported
  * again is no change. Caps Lock going off ends the wait.
  */
-ZTEST(start, test_lock_bus_reset)
+START_CASE(test_lock_bus_reset, CONFIG_TEST_START_LOCK_BUS_RESET)
 {
 	int64_t at;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_BUS_RESET);
 
 	disk_prepare_volume(true, image_lock_caps_change, sizeof(image_lock_caps_change));
 	disk_set_init(0, 0, true);
@@ -10820,14 +10499,12 @@ ZTEST(start, test_lock_bus_reset)
  * turns on inside the handler's delay: the wait is over, so the payload goes
  * on with its next key at once after the handler's last one.
  */
-ZTEST(start, test_lock_handler)
+START_CASE(test_lock_handler, CONFIG_TEST_START_LOCK_HANDLER)
 {
 	const struct host_report *reports;
 	int64_t released;
 	int64_t closed;
 	int64_t pressed;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_HANDLER);
 
 	disk_prepare_volume(true, image_lock_handler, sizeof(image_lock_handler));
 	disk_set_init(0, 0, true);
@@ -10857,12 +10534,10 @@ ZTEST(start, test_lock_handler)
  * does not; the payload's save copies the state; a new presentation and the
  * first report to it leave it as it is.
  */
-ZTEST(start, test_lock_saved)
+START_CASE(test_lock_saved, CONFIG_TEST_START_LOCK_SAVED)
 {
 	const uint8_t num_scroll = HID_KBD_LED_NUM_LOCK | HID_KBD_LED_SCROLL_LOCK;
 	int64_t at;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_SAVED);
 
 	disk_prepare_volume(true, image_lock_saved, sizeof(image_lock_saved));
 	disk_set_init(0, 0, true);
@@ -10898,11 +10573,9 @@ ZTEST(start, test_lock_saved)
  * report then leaves the saved state as it is. The restore strikes the key
  * of each lock key that is on, then b.
  */
-ZTEST(start, test_lock_save_zeros)
+START_CASE(test_lock_save_zeros, CONFIG_TEST_START_LOCK_SAVE_ZEROS)
 {
 	int64_t at;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_SAVE_ZEROS);
 
 	disk_prepare_volume(true, image_lock_save_zeros, sizeof(image_lock_save_zeros));
 	disk_set_init(0, 0, true);
@@ -10926,12 +10599,10 @@ ZTEST(start, test_lock_save_zeros)
  * and of Scroll Lock, which differ from the saved state, and not that of Caps
  * Lock, which does not.
  */
-ZTEST(start, test_lock_restore)
+START_CASE(test_lock_restore, CONFIG_TEST_START_LOCK_RESTORE)
 {
 	const uint8_t caps_num = HID_KBD_LED_CAPS_LOCK | HID_KBD_LED_NUM_LOCK;
 	int64_t at;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_RESTORE);
 
 	disk_prepare_volume(true, image_lock_restore, sizeof(image_lock_restore));
 	disk_set_init(0, 0, true);
@@ -10956,11 +10627,9 @@ ZTEST(start, test_lock_restore)
  * come: the payload stays RUNNING. A press arms the device, and the drive,
  * which arming presents as well, stays on the bus.
  */
-ZTEST(start, test_lock_no_keyboard)
+START_CASE(test_lock_no_keyboard, CONFIG_TEST_START_LOCK_NO_KEYBOARD)
 {
 	int64_t configured;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOCK_NO_KEYBOARD);
 
 	disk_prepare_volume(true, image_lock_no_keyboard, sizeof(image_lock_no_keyboard));
 	disk_set_init(0, 0, true);
@@ -10991,13 +10660,11 @@ ZTEST(start, test_lock_no_keyboard)
  * and the wait does not take it. The next press that counts ends the wait,
  * and the handler does not run for it.
  */
-ZTEST(start, test_wait_button_before)
+START_CASE(test_wait_button_before, CONFIG_TEST_START_WAIT_BUTTON_BEFORE)
 {
 	const struct host_report *reports;
 	int64_t pressed[2];
 	int64_t released;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WAIT_BUTTON_BEFORE);
 
 	disk_prepare_volume(true, image_wait_button_before, sizeof(image_wait_button_before));
 	disk_set_init(0, 0, true);
@@ -11024,11 +10691,9 @@ ZTEST(start, test_wait_button_before)
  * the first and arms nothing; a press inside the cooldown does not end the
  * second, and the next press past the cooldown does.
  */
-ZTEST(start, test_wait_button_cooldown)
+START_CASE(test_wait_button_cooldown, CONFIG_TEST_START_WAIT_BUTTON_COOLDOWN)
 {
 	int64_t pressed[3];
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WAIT_BUTTON_COOLDOWN);
 
 	disk_prepare_volume(true, image_wait_button_twice, sizeof(image_wait_button_twice));
 	disk_set_init(0, 0, true);
@@ -11052,11 +10717,9 @@ ZTEST(start, test_wait_button_cooldown)
 }
 
 /* The button disabled by the payload: a press that counts still ends the wait for it. */
-ZTEST(start, test_wait_button_disabled)
+START_CASE(test_wait_button_disabled, CONFIG_TEST_START_WAIT_BUTTON_DISABLED)
 {
 	int64_t pressed;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WAIT_BUTTON_DISABLED);
 
 	disk_prepare_volume(true, image_wait_button_disabled, sizeof(image_wait_button_disabled));
 	disk_set_init(0, 0, true);
@@ -11077,11 +10740,9 @@ ZTEST(start, test_wait_button_disabled)
  * the handler, which types b and waits, RUNNING; the next press that counts
  * ends that wait, so the handler types c and ends.
  */
-ZTEST(start, test_wait_button_handler)
+START_CASE(test_wait_button_handler, CONFIG_TEST_START_WAIT_BUTTON_HANDLER)
 {
 	int64_t pressed[2];
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WAIT_BUTTON_HANDLER);
 
 	disk_prepare_volume(true, image_wait_button_handler, sizeof(image_wait_button_handler));
 	disk_set_init(0, 0, true);
@@ -11104,12 +10765,10 @@ ZTEST(start, test_wait_button_handler)
  * A command of the host inside the delay before the wait for the host's
  * activity does not end the wait; the next command does.
  */
-ZTEST(start, test_wait_storage_active)
+START_CASE(test_wait_storage_active, CONFIG_TEST_START_WAIT_STORAGE_ACTIVE)
 {
 	const struct host_report *reports;
 	int64_t released;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WAIT_STORAGE_ACTIVE);
 
 	disk_prepare_volume(true, image_wait_active, sizeof(image_wait_active));
 	disk_set_init(0, 0, true);
@@ -11138,15 +10797,13 @@ ZTEST(start, test_wait_storage_active)
  * activity waits for the host: the countdown starts again, and the wait ends
  * when it runs out, one time-out after the command.
  */
-ZTEST(start, test_wait_storage_idle)
+START_CASE(test_wait_storage_idle, CONFIG_TEST_START_WAIT_STORAGE_IDLE)
 {
 	const struct host_report *reports;
 	int64_t released;
 	int64_t submitted;
 	int64_t sent;
 	int64_t done;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WAIT_STORAGE_IDLE);
 
 	disk_prepare_volume(true, image_wait_idle, sizeof(image_wait_idle));
 	disk_set_init(0, 0, true);
@@ -11180,14 +10837,12 @@ ZTEST(start, test_wait_storage_idle)
  * keyboard alone, with no drive, and under the set of both once the countdown
  * has run out inside a delay. Each passes at once.
  */
-ZTEST(start, test_wait_storage_at_once)
+START_CASE(test_wait_storage_at_once, CONFIG_TEST_START_WAIT_STORAGE_AT_ONCE)
 {
 	const struct host_report *reports;
 	const int64_t delay_ms = 1500;
 	int64_t released;
 	int64_t submitted;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WAIT_STORAGE_AT_ONCE);
 
 	disk_prepare_volume(true, image_wait_idle_over, sizeof(image_wait_idle_over));
 	disk_set_init(0, 0, true);
@@ -11227,13 +10882,11 @@ ZTEST(start, test_wait_storage_at_once)
  * Commands of the host to an armed device: each wakes the runner at most
  * once, and the waits still sleep between them.
  */
-ZTEST(start, test_wait_armed)
+START_CASE(test_wait_armed, CONFIG_TEST_START_WAIT_ARMED)
 {
 	struct host_call lend;
 	size_t commands = 0U;
 	int64_t quiet;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_WAIT_ARMED);
 
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, 0, true);
@@ -11407,12 +11060,10 @@ static void check_both_files(const struct host_call calls[2])
  * second initialisation, as without a seed file, and the one that the case
  * slows. The start's session released the card once before the lend.
  */
-ZTEST(start, test_seed_session)
+START_CASE(test_seed_session, CONFIG_TEST_START_SEED_SESSION)
 {
 	struct host_call present;
 	struct host_call lend;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_SESSION);
 
 	disk_prepare_volume(true, image_storage, sizeof(image_storage));
 	disk_seed_put(seed_counting, sizeof(seed_counting));
@@ -11444,13 +11095,11 @@ ZTEST(start, test_seed_session)
  * draws that the generator's own test, tests/lib/prng, holds for this seed,
  * and $_RANDOM_SEED reads its first two bytes. Nothing is written.
  */
-ZTEST(start, test_seed_file)
+START_CASE(test_seed_file, CONFIG_TEST_START_SEED_FILE)
 {
 	/* The first eight draws below 26 from this seed. */
 	static const uint8_t draws[DRAW_KEYS] = {6, 22, 17, 0, 1, 9, 9, 24};
 	uint8_t expected[2U * DRAW_KEYS][REPORT_SIZE] = {0};
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_FILE);
 
 	disk_prepare_volume(true, image_draws, sizeof(image_draws));
 	disk_seed_put(seed_counting, sizeof(seed_counting));
@@ -11472,11 +11121,9 @@ ZTEST(start, test_seed_file)
 }
 
 /* A seed file longer than the 64 bytes that the start reads: those 64 are the seed. */
-ZTEST(start, test_seed_file_long)
+START_CASE(test_seed_file_long, CONFIG_TEST_START_SEED_FILE_LONG)
 {
 	uint8_t seed[100];
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_FILE_LONG);
 
 	for (size_t i = 0U; i < sizeof(seed); i++) {
 		seed[i] = (uint8_t)(0xa5U + (3U * i));
@@ -11498,11 +11145,9 @@ ZTEST(start, test_seed_file_long)
 }
 
 /* A seed file of one byte: the seed, which $_RANDOM_SEED reads as it is. */
-ZTEST(start, test_seed_file_byte)
+START_CASE(test_seed_file_byte, CONFIG_TEST_START_SEED_FILE_BYTE)
 {
 	static const uint8_t seed[] = {0xc3};
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_FILE_BYTE);
 
 	disk_prepare_volume(true, image_draws, sizeof(image_draws));
 	disk_seed_put(seed, sizeof(seed));
@@ -11550,10 +11195,8 @@ static void check_seed_made(enum pnp_card_status found)
 }
 
 /* No seed file: the payload's first draw asks the entropy source, once, and the seed is kept. */
-ZTEST(start, test_seed_made)
+START_CASE(test_seed_made, CONFIG_TEST_START_SEED_MADE)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_MADE);
-
 	disk_prepare_volume(true, image_draws, sizeof(image_draws));
 	disk_set_init(0, 0, true);
 	flow_start_kept();
@@ -11562,10 +11205,8 @@ ZTEST(start, test_seed_made)
 }
 
 /* A seed file of no byte holds no seed: the first draw makes one, which replaces the file. */
-ZTEST(start, test_seed_file_empty)
+START_CASE(test_seed_file_empty, CONFIG_TEST_START_SEED_FILE_EMPTY)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_FILE_EMPTY);
-
 	disk_prepare_volume(true, image_draws, sizeof(image_draws));
 	disk_seed_put(NULL, 0U);
 	disk_set_init(0, 0, true);
@@ -11582,7 +11223,7 @@ ZTEST(start, test_seed_file_empty)
  * $_RANDOM_SEED reads its first two, and the payload's keys come from it. A
  * warning, not asserted, tells of the failure.
  */
-ZTEST(start, test_seed_source_fails)
+START_CASE(test_seed_source_fails, CONFIG_TEST_START_SEED_SOURCE_FAILS)
 {
 	uint8_t seed[SEED_FILE_MAX];
 	struct host_call write;
@@ -11591,8 +11232,6 @@ ZTEST(start, test_seed_source_fails)
 	int64_t after;
 	int64_t ticks;
 	size_t n = 0U;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_SOURCE_FAILS);
 
 	source_fails = true;
 	disk_prepare_volume(true, image_draws, sizeof(image_draws));
@@ -11626,10 +11265,8 @@ ZTEST(start, test_seed_source_fails)
 }
 
 /* A payload that never draws: the entropy source is never asked. */
-ZTEST(start, test_seed_never)
+START_CASE(test_seed_never, CONFIG_TEST_START_SEED_NEVER)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_NEVER);
-
 	disk_prepare_volume(true, image_hello, sizeof(image_hello));
 	disk_set_init(0, 0, true);
 	flow_start_kept();
@@ -11643,10 +11280,8 @@ ZTEST(start, test_seed_never)
 }
 
 /* The draws go on across the payload's restarts: each run types the next key. */
-ZTEST(start, test_seed_restart)
+START_CASE(test_seed_restart, CONFIG_TEST_START_SEED_RESTART)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_RESTART);
-
 	disk_prepare_volume(true, image_draw_restart, sizeof(image_draw_restart));
 	disk_seed_put(seed_counting, sizeof(seed_counting));
 	disk_set_init(0, 0, true);
@@ -11663,12 +11298,10 @@ ZTEST(start, test_seed_restart)
  * of the payload's steps, and the payload's next keys are the generator's
  * next draws below 26.
  */
-ZTEST(start, test_seed_jitter)
+START_CASE(test_seed_jitter, CONFIG_TEST_START_SEED_JITTER)
 {
 	uint8_t expected[8][REPORT_SIZE] = {{0x00, 0x00, 0x04}, {0x00}, {0x00, 0x00, 0x05}, {0x00}};
 	struct pnp_prng prng;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_JITTER);
 
 	disk_prepare_volume(true, image_jitter_draws, sizeof(image_jitter_draws));
 	disk_seed_put(seed_counting, sizeof(seed_counting));
@@ -11697,7 +11330,7 @@ ZTEST(start, test_seed_jitter)
  * variable's value does. No card call came between the start's read and the
  * presentation.
  */
-ZTEST(start, test_seed_identifiers)
+START_CASE(test_seed_identifiers, CONFIG_TEST_START_SEED_IDENTIFIERS)
 {
 	struct host_call present;
 	struct pnp_prng prng;
@@ -11705,8 +11338,6 @@ ZTEST(start, test_seed_identifiers)
 	char serial[2] = {0};
 	uint16_t vid;
 	uint16_t pid;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_IDENTIFIERS);
 
 	disk_prepare_volume(true, image_identifiers, sizeof(image_identifiers));
 	disk_seed_put(seed_counting, sizeof(seed_counting));
@@ -11737,15 +11368,13 @@ ZTEST(start, test_seed_identifiers)
  * its sectors read again: after the next draw the flow reads and writes no
  * seed file either.
  */
-ZTEST(start, test_seed_unreadable)
+START_CASE(test_seed_unreadable, CONFIG_TEST_START_SEED_UNREADABLE)
 {
 	static const uint8_t seed[] = {0x5e, 0xed, 0xf1, 0x1e};
 	uint8_t expected[2U * 2U][REPORT_SIZE];
 	struct host_call removal;
 	struct host_call write;
 	struct pnp_prng prng;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_UNREADABLE);
 
 	disk_prepare_volume(true, image_draw_hide_restore, sizeof(image_draw_hide_restore));
 	disk_seed_put(seed, sizeof(seed));
@@ -11786,7 +11415,7 @@ ZTEST(start, test_seed_unreadable)
  * after the report that lets every key go. The seed's write comes after that
  * report, and before the next key reaches the host.
  */
-ZTEST(start, test_seed_held)
+START_CASE(test_seed_held, CONFIG_TEST_START_SEED_HELD)
 {
 	uint8_t expected[6][REPORT_SIZE] = {
 		{0x00, 0x00, 0x04}, {0x00, 0x00, 0x04},
@@ -11798,8 +11427,6 @@ ZTEST(start, test_seed_held)
 	struct host_call read;
 	struct pnp_prng prng;
 	int64_t released;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_HELD);
 
 	disk_prepare_volume(true, image_seed_held, sizeof(image_seed_held));
 	disk_set_init(0, 0, true);
@@ -11834,7 +11461,7 @@ ZTEST(start, test_seed_held)
  * is lent before its presentation, and no look writes the seed while the host
  * has the card.
  */
-ZTEST(start, test_seed_held_storage)
+START_CASE(test_seed_held_storage, CONFIG_TEST_START_SEED_HELD_STORAGE)
 {
 	uint8_t expected[3][REPORT_SIZE] = {
 		{0x00, 0x00, 0x04},
@@ -11845,8 +11472,6 @@ ZTEST(start, test_seed_held_storage)
 	struct host_call lend;
 	struct pnp_prng prng;
 	int64_t end;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_HELD_STORAGE);
 
 	disk_prepare_volume(true, image_seed_held_storage, sizeof(image_seed_held_storage));
 	disk_set_init(0, 0, true);
@@ -11910,11 +11535,9 @@ static void seed_both_start(void)
  * card worker lends the card for the presentation, and no look writes the
  * seed while the host has the card.
  */
-ZTEST(start, test_seed_lend_first)
+START_CASE(test_seed_lend_first, CONFIG_TEST_START_SEED_LEND_FIRST)
 {
 	int64_t end;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_LEND_FIRST);
 
 	seed_both_start();
 	check_first_lend();
@@ -11932,13 +11555,11 @@ ZTEST(start, test_seed_lend_first)
  * Without CONFIG_PNP_START_DRIVE_LEND_FIRST, the look that finds the set
  * configured writes the first seed, then lends the card.
  */
-ZTEST(start, test_seed_lend_last)
+START_CASE(test_seed_lend_last, CONFIG_TEST_START_SEED_LEND_LAST)
 {
 	struct host_call write;
 	struct host_call read;
 	struct host_call lend;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_LEND_LAST);
 
 	seed_both_start();
 	lend_wait(1U, 1000, &lend);
@@ -11966,7 +11587,7 @@ ZTEST(start, test_seed_lend_last)
  * set, and its leave writes the seed between the withdraw and the removal of
  * the set.
  */
-ZTEST(start, test_seed_lend_later)
+START_CASE(test_seed_lend_later, CONFIG_TEST_START_SEED_LEND_LATER)
 {
 	struct host_call presents[2];
 	struct host_call removals[2];
@@ -11976,8 +11597,6 @@ ZTEST(start, test_seed_lend_later)
 	struct host_call read;
 	struct host_call lend;
 	int64_t configured;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_LEND_LATER);
 
 	disk_prepare_volume(true, image_seed_lend_later, sizeof(image_seed_lend_later));
 	disk_set_init(0, 0, true);
@@ -12036,7 +11655,7 @@ ZTEST(start, test_seed_lend_later)
  * leave of the set, which may write, writes the seed between the withdraw and
  * the removal of the set. The drive alone comes back with the card lent.
  */
-ZTEST(start, test_seed_arm_write)
+START_CASE(test_seed_arm_write, CONFIG_TEST_START_SEED_ARM_WRITE)
 {
 	struct host_call withdraw;
 	struct host_call removal;
@@ -12045,8 +11664,6 @@ ZTEST(start, test_seed_arm_write)
 	struct host_call read;
 	struct host_call lend;
 	int64_t pressed;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_ARM_WRITE);
 
 	disk_prepare_volume(true, image_seed_arm, sizeof(image_seed_arm));
 	disk_set_init(0, 0, true);
@@ -12101,11 +11718,9 @@ ZTEST(start, test_seed_arm_write)
  * presented without the card, and the look that finds it configured, whose
  * flush comes before its lend, reads and writes no seed file.
  */
-ZTEST(start, test_seed_arm_drop)
+START_CASE(test_seed_arm_drop, CONFIG_TEST_START_SEED_ARM_DROP)
 {
 	struct host_call lends[2];
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_ARM_DROP);
 
 	disk_prepare_volume(true, image_seed_arm, sizeof(image_seed_arm));
 	disk_set_init(0, 0, true);
@@ -12150,14 +11765,12 @@ ZTEST(start, test_seed_arm_drop)
  * still reads the source's first two bytes, as the read takes a byte of the
  * writer's own, and the hide removes the payload file only.
  */
-ZTEST(start, test_seed_file_appears)
+START_CASE(test_seed_file_appears, CONFIG_TEST_START_SEED_FILE_APPEARS)
 {
 	static const uint8_t seed[] = {0x11, 0x22, 0x33};
 	struct host_call removal;
 	struct host_call read;
 	int64_t resumed;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_FILE_APPEARS);
 
 	zassert_not_equal(seed[0], source_bytes[0], "the case's file starts as the seed");
 	disk_prepare_volume(true, image_seed_appears, sizeof(image_seed_appears));
@@ -12198,14 +11811,12 @@ ZTEST(start, test_seed_file_appears)
  * file, then the seed file, and the restore writes both back, the seed file
  * with the 64 bytes of the seed.
  */
-ZTEST(start, test_seed_hide_file)
+START_CASE(test_seed_hide_file, CONFIG_TEST_START_SEED_HIDE_FILE)
 {
 	const struct host_report *reports;
 	struct host_call removals[2];
 	struct host_call writes[2];
 	uint8_t seed[100];
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_HIDE_FILE);
 
 	for (size_t i = 0U; i < sizeof(seed); i++) {
 		seed[i] = (uint8_t)(0x5aU + (7U * i));
@@ -12241,14 +11852,12 @@ ZTEST(start, test_seed_hide_file)
  * writes it, and from then on it is the file's. The hide removes both files,
  * and the restore writes both back, the seed file with the source's seed.
  */
-ZTEST(start, test_seed_hide_first)
+START_CASE(test_seed_hide_first, CONFIG_TEST_START_SEED_HIDE_FIRST)
 {
 	const struct host_report *reports;
 	struct host_call removals[2];
 	struct host_call writes[3];
 	struct host_call read;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_HIDE_FIRST);
 
 	disk_prepare_volume(true, image_draw_hide_restore, sizeof(image_draw_hide_restore));
 	disk_set_init(0, 0, true);
@@ -12281,12 +11890,10 @@ ZTEST(start, test_seed_hide_first)
  * No seed and no seed file: the hide makes one removal, the payload file's,
  * and the restore writes the payload file only.
  */
-ZTEST(start, test_seed_hide_none)
+START_CASE(test_seed_hide_none, CONFIG_TEST_START_SEED_HIDE_NONE)
 {
 	struct host_call removal;
 	struct host_call write;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_HIDE_NONE);
 
 	disk_prepare_volume(true, image_hide_restore_a, sizeof(image_hide_restore_a));
 	disk_set_init(0, 0, true);
@@ -12315,7 +11922,7 @@ ZTEST(start, test_seed_hide_none)
  * key write nothing. The restore writes the payload file, then the first
  * seed, with its read before it.
  */
-ZTEST(start, test_seed_hide_before)
+START_CASE(test_seed_hide_before, CONFIG_TEST_START_SEED_HIDE_BEFORE)
 {
 	uint8_t expected[4][REPORT_SIZE] = {{0x00}, {0x00}, {0x00, 0x00, 0x04}, {0x00}};
 	const struct host_report *reports;
@@ -12323,8 +11930,6 @@ ZTEST(start, test_seed_hide_before)
 	struct host_call removal;
 	struct host_call read;
 	struct pnp_prng prng;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_HIDE_BEFORE);
 
 	disk_prepare_volume(true, image_seed_hide_draw, sizeof(image_seed_hide_draw));
 	disk_set_init(0, 0, true);
@@ -12364,13 +11969,11 @@ ZTEST(start, test_seed_hide_before)
  * writes the payload file, then the seed file with the seed that the start
  * read, in place of other bytes that a host wrote there since.
  */
-ZTEST(start, test_seed_restore_file)
+START_CASE(test_seed_restore_file, CONFIG_TEST_START_SEED_RESTORE_FILE)
 {
 	static const uint8_t other[] = {0xaa, 0xbb, 0xcc};
 	const struct host_report *reports;
 	struct host_call writes[2];
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_RESTORE_FILE);
 
 	disk_prepare_volume(true, image_restore_a, sizeof(image_restore_a));
 	disk_seed_put(seed_counting, sizeof(seed_counting));
@@ -12399,11 +12002,9 @@ ZTEST(start, test_seed_restore_file)
  * the seed file: the seed file's removal is given up without a card call, and
  * both files stay.
  */
-ZTEST(start, test_seed_no_card)
+START_CASE(test_seed_no_card, CONFIG_TEST_START_SEED_NO_CARD)
 {
 	struct host_call card;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_NO_CARD);
 
 	disk_prepare_volume(true, image_hide_a, sizeof(image_hide_a));
 	disk_seed_put(seed_counting, sizeof(seed_counting));
@@ -12430,7 +12031,7 @@ ZTEST(start, test_seed_no_card)
  * with its read before it, all between the withdraw and the removal of the
  * set. The payload file holds the image with the drawn register.
  */
-ZTEST(start, test_seed_lent_restore)
+START_CASE(test_seed_lent_restore, CONFIG_TEST_START_SEED_LENT_RESTORE)
 {
 	uint8_t expected[sizeof(image_seed_lent_restore)];
 	struct host_call writes[2];
@@ -12439,8 +12040,6 @@ ZTEST(start, test_seed_lent_restore)
 	struct host_call quiet;
 	struct host_call read;
 	struct pnp_prng prng;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_LENT_RESTORE);
 
 	disk_prepare_volume(true, image_seed_lent_restore, sizeof(image_seed_lent_restore));
 	disk_set_init(0, 0, true);
@@ -12493,14 +12092,12 @@ ZTEST(start, test_seed_lent_restore)
  * call, so the wait for the host does not end on what it found, and a
  * time-out from the look after the read presents the keyboard again.
  */
-ZTEST(start, test_seed_look_counts)
+START_CASE(test_seed_look_counts, CONFIG_TEST_START_SEED_LOOK_COUNTS)
 {
 	static const uint8_t seed[] = {0x42};
 	struct host_call removal;
 	struct host_call read;
 	int64_t reset;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_LOOK_COUNTS);
 
 	disk_prepare_volume(true, image_seed_off_keyboard, sizeof(image_seed_off_keyboard));
 	disk_set_init(0, 0, true);
@@ -12564,7 +12161,7 @@ ZTEST(start, test_seed_look_counts)
  * writes the payload file, then the first seed with its read before it, all
  * before b reaches the host.
  */
-ZTEST(start, test_seed_held_hide)
+START_CASE(test_seed_held_hide, CONFIG_TEST_START_SEED_HELD_HIDE)
 {
 	uint8_t expected[6][REPORT_SIZE] = {
 		{0x00, 0x00, 0x04}, {0x00, 0x00, 0x04},
@@ -12578,8 +12175,6 @@ ZTEST(start, test_seed_held_hide)
 	struct pnp_prng prng;
 	int64_t released;
 	int64_t gap;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_HELD_HIDE);
 
 	disk_prepare_volume(true, image_seed_held_hide, sizeof(image_seed_held_hide));
 	disk_set_init(0, 0, true);
@@ -12624,7 +12219,7 @@ ZTEST(start, test_seed_held_hide)
  * before the press of a included, with no key down, and the seed is not the
  * file's: the hide removes the payload file only.
  */
-ZTEST(start, test_seed_read_fails)
+START_CASE(test_seed_read_fails, CONFIG_TEST_START_SEED_READ_FAILS)
 {
 	uint8_t expected[6][REPORT_SIZE] = {
 		{0x00}, {0x00}, {0x00, 0x00, 0x04}, {0x00}, {0x00, 0x00, 0x05}, {0x00},
@@ -12634,8 +12229,6 @@ ZTEST(start, test_seed_read_fails)
 	struct pnp_prng prng;
 	int64_t end;
 	int64_t gap;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_READ_FAILS);
 
 	disk_prepare_volume(true, image_seed_draw_hide, sizeof(image_seed_draw_hide));
 	disk_set_init(0, 0, true);
@@ -12673,7 +12266,7 @@ ZTEST(start, test_seed_read_fails)
  * included, with no key down, and the seed is not the file's: the hide removes
  * the payload file only.
  */
-ZTEST(start, test_seed_write_fails)
+START_CASE(test_seed_write_fails, CONFIG_TEST_START_SEED_WRITE_FAILS)
 {
 	uint8_t expected[6][REPORT_SIZE] = {
 		{0x00}, {0x00}, {0x00, 0x00, 0x04}, {0x00}, {0x00, 0x00, 0x05}, {0x00},
@@ -12684,8 +12277,6 @@ ZTEST(start, test_seed_write_fails)
 	struct pnp_prng prng;
 	int64_t end;
 	int64_t gap;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_WRITE_FAILS);
 
 	disk_prepare_volume(true, image_seed_draw_hide, sizeof(image_seed_draw_hide));
 	disk_set_init(0, 0, true);
@@ -12728,13 +12319,11 @@ ZTEST(start, test_seed_write_fails)
  * pending: the case asks the card writer, as the flow does. The host keeps the
  * drive, lent, with both files in place, also after the resume.
  */
-ZTEST(start, test_seed_arm_hide)
+START_CASE(test_seed_arm_hide, CONFIG_TEST_START_SEED_ARM_HIDE)
 {
 	int64_t resumed;
 	int64_t pressed;
 	int64_t end;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_ARM_HIDE);
 
 	disk_prepare_volume(true, image_button_lent_hide, sizeof(image_button_lent_hide));
 	disk_seed_put(seed_counting, sizeof(seed_counting));
@@ -12783,14 +12372,12 @@ ZTEST(start, test_seed_arm_hide)
  * pending: no removal of the seed file while the suspend lasts. A look after
  * the resume removes the seed file, before a reaches the host.
  */
-ZTEST(start, test_seed_hide_suspend)
+START_CASE(test_seed_hide_suspend, CONFIG_TEST_START_SEED_HIDE_SUSPEND)
 {
 	const struct host_report *reports;
 	struct host_call removals[2];
 	int64_t resumed;
 	int64_t gap;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_HIDE_SUSPEND);
 
 	disk_prepare_volume(true, image_hide_a, sizeof(image_hide_a));
 	disk_seed_put(seed_counting, sizeof(seed_counting));
@@ -12838,14 +12425,12 @@ ZTEST(start, test_seed_hide_suspend)
  * first seed: no write while the suspend lasts. A look after the resume reads
  * again, then writes the seed, before the drawn key reaches the host.
  */
-ZTEST(start, test_seed_read_suspend)
+START_CASE(test_seed_read_suspend, CONFIG_TEST_START_SEED_READ_SUSPEND)
 {
 	const struct host_report *reports;
 	struct host_call reads[2];
 	struct host_call write;
 	int64_t resumed;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_SEED_READ_SUSPEND);
 
 	disk_prepare_volume(true, image_draws, sizeof(image_draws));
 	disk_set_init(0, 0, true);
@@ -13758,11 +13343,9 @@ static void loot_send_55(size_t bytes)
  * loot.bin the four bytes 34 12 34 12, in one append at the look when the
  * flush time has passed, inside the record of a card write.
  */
-ZTEST(start, test_loot_statement)
+START_CASE(test_loot_statement, CONFIG_TEST_START_LOOT_STATEMENT)
 {
 	struct host_call writes[2];
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_STATEMENT);
 
 	disk_prepare_volume(true, image_loot_statement, sizeof(image_loot_statement));
 	disk_set_init(0, 0, true);
@@ -13783,12 +13366,10 @@ ZTEST(start, test_loot_statement)
  * drops what comes after while it is full; the port writes the 64 bytes
  * inside the step that fills it.
  */
-ZTEST(start, test_loot_full_buffer)
+START_CASE(test_loot_full_buffer, CONFIG_TEST_START_LOOT_FULL_BUFFER)
 {
 	struct host_call writes[4];
 	size_t n;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_FULL_BUFFER);
 
 	disk_prepare_volume(true, image_loot_full_buffer, sizeof(image_loot_full_buffer));
 	disk_set_init(0, 0, true);
@@ -13822,11 +13403,9 @@ ZTEST(start, test_loot_full_buffer)
  * free byte, is dropped; when the host configures the presented drive, the
  * look writes the 64 bytes.
  */
-ZTEST(start, test_loot_no_fit)
+START_CASE(test_loot_no_fit, CONFIG_TEST_START_LOOT_NO_FIT)
 {
 	struct host_call writes[2];
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_NO_FIT);
 
 	disk_prepare_volume(true, image_loot_no_fit, sizeof(image_loot_no_fit));
 	disk_set_init(0, 0, true);
@@ -13853,12 +13432,10 @@ ZTEST(start, test_loot_no_fit)
  * non-zero value between bits, and a second write of 0 after the end, give
  * no bit, no byte and no card call: the file holds one byte.
  */
-ZTEST(start, test_loot_capture_bits)
+START_CASE(test_loot_capture_bits, CONFIG_TEST_START_LOOT_CAPTURE_BITS)
 {
 	struct host_call writes[4];
 	const uint8_t expected[] = {0x4d};
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_CAPTURE_BITS);
 
 	disk_prepare_volume(true, image_loot_capture_bits, sizeof(image_loot_capture_bits));
 	disk_set_init(0, 0, true);
@@ -13883,12 +13460,10 @@ ZTEST(start, test_loot_capture_bits)
  * turns both locks on gives the Caps bit (0) first, then the Num bit (1);
  * the capture ends with the two bits 0,1 padded with zeros, 0x40.
  */
-ZTEST(start, test_loot_capture_both)
+START_CASE(test_loot_capture_both, CONFIG_TEST_START_LOOT_CAPTURE_BOTH)
 {
 	struct host_call writes[2];
 	const uint8_t expected[] = {0x40};
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_CAPTURE_BOTH);
 
 	disk_prepare_volume(true, image_loot_capture_delay, sizeof(image_loot_capture_delay));
 	disk_set_init(0, 0, true);
@@ -13910,13 +13485,11 @@ ZTEST(start, test_loot_capture_both)
  * ends the wait and gives no bit; the capture's byte has only the one bit,
  * padded to 0x00.
  */
-ZTEST(start, test_loot_capture_scroll)
+START_CASE(test_loot_capture_scroll, CONFIG_TEST_START_LOOT_CAPTURE_SCROLL)
 {
 	struct host_call writes[2];
 	const uint8_t expected[] = {0x00};
 	int64_t at;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_CAPTURE_SCROLL);
 
 	disk_prepare_volume(true, image_loot_capture_scroll, sizeof(image_loot_capture_scroll));
 	disk_set_init(0, 0, true);
@@ -13938,12 +13511,10 @@ ZTEST(start, test_loot_capture_scroll)
  * A short last byte: five bits 1,0,1,1,0 then the end: padded with zeros in
  * its low three bits, 0b10110 -> 0xB0.
  */
-ZTEST(start, test_loot_capture_short)
+START_CASE(test_loot_capture_short, CONFIG_TEST_START_LOOT_CAPTURE_SHORT)
 {
 	struct host_call writes[2];
 	const uint8_t expected[] = {0xb0};
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_CAPTURE_SHORT);
 
 	disk_prepare_volume(true, image_loot_capture_delay, sizeof(image_loot_capture_delay));
 	disk_set_init(0, 0, true);
@@ -13968,11 +13539,9 @@ ZTEST(start, test_loot_capture_short)
  * off writes nothing; the drive alone is presented and configured, and the
  * look that finds it configured writes the bytes.
  */
-ZTEST(start, test_loot_no_host)
+START_CASE(test_loot_no_host, CONFIG_TEST_START_LOOT_NO_HOST)
 {
 	struct host_call writes[2];
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_NO_HOST);
 
 	disk_prepare_volume(true, image_loot_no_host, sizeof(image_loot_no_host));
 	disk_set_init(0, 0, true);
@@ -14002,12 +13571,10 @@ ZTEST(start, test_loot_no_host)
  * makes no card call at the statement (the bytes are not due), the runner
  * sleeps to the flush time of 200 ms, and the look then writes them.
  */
-ZTEST(start, test_loot_flush_time)
+START_CASE(test_loot_flush_time, CONFIG_TEST_START_LOOT_FLUSH_TIME)
 {
 	struct host_call writes[2];
 	int64_t submitted;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_FLUSH_TIME);
 
 	disk_prepare_volume(true, image_loot_flush_time, sizeof(image_loot_flush_time));
 	disk_set_init(0, 0, true);
@@ -14039,7 +13606,7 @@ ZTEST(start, test_loot_flush_time)
  * detach time, the lend, the presentation and the wait for the host; the
  * file holds the byte.
  */
-ZTEST(start, test_loot_lent_end)
+START_CASE(test_loot_lent_end, CONFIG_TEST_START_LOOT_LENT_END)
 {
 	struct host_call presents[2];
 	struct host_call withdraw;
@@ -14049,8 +13616,6 @@ ZTEST(start, test_loot_lent_end)
 	struct host_call lend;
 	const uint8_t expected[] = {0x4d};
 	int64_t joined;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_LENT_END);
 
 	disk_prepare_volume(true, image_loot_lent_end, sizeof(image_loot_lent_end));
 	disk_set_init(0, 0, true);
@@ -14102,12 +13667,10 @@ ZTEST(start, test_loot_lent_end)
 	check_complete(0U, 1U);
 }
 
-ZTEST(start, test_loot_write_in_flight)
+START_CASE(test_loot_write_in_flight, CONFIG_TEST_START_LOOT_WRITE_IN_FLIGHT)
 {
 	struct host_call writes[4];
 	int64_t at;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_WRITE_IN_FLIGHT);
 
 	disk_prepare_volume(true, image_loot_write_in_flight,
 			    sizeof(image_loot_write_in_flight));
@@ -14143,13 +13706,11 @@ ZTEST(start, test_loot_write_in_flight)
  * keyboard alone: the leave's flush writes them before the armed drive is
  * presented and lent.
  */
-ZTEST(start, test_loot_arm_keyboard)
+START_CASE(test_loot_arm_keyboard, CONFIG_TEST_START_LOOT_ARM_KEYBOARD)
 {
 	struct host_call writes[2];
 	int64_t pressed;
 	int64_t removed;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_ARM_KEYBOARD);
 
 	disk_prepare_volume(true, image_loot_arm_keyboard, sizeof(image_loot_arm_keyboard));
 	disk_set_init(0, 0, true);
@@ -14178,7 +13739,7 @@ ZTEST(start, test_loot_arm_keyboard)
  * between the withdraw and the removal, and the drive comes back with the
  * medium.
  */
-ZTEST(start, test_loot_arm_drive)
+START_CASE(test_loot_arm_drive, CONFIG_TEST_START_LOOT_ARM_DRIVE)
 {
 	struct host_call withdraw;
 	struct host_call removal;
@@ -14186,8 +13747,6 @@ ZTEST(start, test_loot_arm_drive)
 	struct host_call card;
 	struct host_call lend;
 	int64_t pressed;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_ARM_DRIVE);
 
 	disk_prepare_volume(true, image_loot_arm_drive, sizeof(image_loot_arm_drive));
 	disk_set_init(0, 0, true);
@@ -14239,11 +13798,9 @@ ZTEST(start, test_loot_arm_drive)
  * logs them, and the host keeps the drive. Once the bus resumes nothing is
  * written: an armed device never takes the card back.
  */
-ZTEST(start, test_loot_arm_drop)
+START_CASE(test_loot_arm_drop, CONFIG_TEST_START_LOOT_ARM_DROP)
 {
 	struct host_call lend;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_ARM_DROP);
 
 	disk_prepare_volume(true, image_loot_arm_drop, sizeof(image_loot_arm_drop));
 	disk_set_init(0, 0, true);
@@ -14279,12 +13836,10 @@ ZTEST(start, test_loot_arm_drop)
  * capture ended gives no byte and no card call. The file holds the one byte
  * 0x4D.
  */
-ZTEST(start, test_loot_repeat_write)
+START_CASE(test_loot_repeat_write, CONFIG_TEST_START_LOOT_REPEAT_WRITE)
 {
 	struct host_call writes[4];
 	const uint8_t expected[] = {0x4d};
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_REPEAT_WRITE);
 
 	disk_prepare_volume(true, image_loot_repeat_write, sizeof(image_loot_repeat_write));
 	disk_set_init(0, 0, true);
@@ -14308,12 +13863,10 @@ ZTEST(start, test_loot_repeat_write)
  * then the drive alone presented without a lend; the look that finds it
  * configured writes the bytes before it lends the card.
  */
-ZTEST(start, test_loot_owed_lend)
+START_CASE(test_loot_owed_lend, CONFIG_TEST_START_LOOT_DUE_OWED_LEND)
 {
 	struct host_call writes[2];
 	struct host_call lend;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_DUE_OWED_LEND);
 
 	disk_prepare_volume(true, image_loot_owed_lend, sizeof(image_loot_owed_lend));
 	disk_set_init(0, 0, true);
@@ -14342,11 +13895,9 @@ ZTEST(start, test_loot_owed_lend)
  * A capture that ends with no byte pending: the write of 0 makes no card
  * call, and no loot.bin appears.
  */
-ZTEST(start, test_loot_end_empty)
+START_CASE(test_loot_end_empty, CONFIG_TEST_START_LOOT_END_EMPTY)
 {
 	struct host_call writes[2];
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_END_EMPTY);
 
 	disk_prepare_volume(true, image_loot_end_empty, sizeof(image_loot_end_empty));
 	disk_set_init(0, 0, true);
@@ -14366,11 +13917,9 @@ ZTEST(start, test_loot_end_empty)
  * lock after the end, the bit is captured, and the looks after the end write
  * their byte when it is due.
  */
-ZTEST(start, test_loot_after_end)
+START_CASE(test_loot_after_end, CONFIG_TEST_START_LOOT_AFTER_END)
 {
 	struct host_call writes[2];
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_AFTER_END);
 
 	disk_prepare_volume(true, image_loot_after_end, sizeof(image_loot_after_end));
 	disk_set_init(0, 0, true);
@@ -14398,7 +13947,7 @@ ZTEST(start, test_loot_after_end)
  * write leaves the time left running from the write of the time-out and does
  * not change the activity flag's value between the reads around it.
  */
-ZTEST(start, test_loot_storage_activity)
+START_CASE(test_loot_storage_activity, CONFIG_TEST_START_LOOT_STORAGE_ACTIVITY)
 {
 	struct host_call presents[2];
 	struct host_call withdraw;
@@ -14411,8 +13960,6 @@ ZTEST(start, test_loot_storage_activity)
 	uint16_t left_after;
 	int64_t written;
 	int64_t joined;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_STORAGE_ACTIVITY);
 
 	disk_prepare_volume(true, image_loot_storage_activity,
 			    sizeof(image_loot_storage_activity));
@@ -14477,13 +14024,11 @@ ZTEST(start, test_loot_storage_activity)
  * writes no loot bytes; the wait returns after the hold-off; the run loop's
  * look writes the stayed byte and lends; the report of x comes after.
  */
-ZTEST(start, test_loot_wait_loop)
+START_CASE(test_loot_wait_loop, CONFIG_TEST_START_LOOT_WAIT_LOOP)
 {
 	struct host_call writes[4];
 	int64_t gap;
 	size_t n;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_WAIT_LOOP);
 
 	disk_prepare_volume(true, image_loot_wait_loop, sizeof(image_loot_wait_loop));
 	disk_set_init(0, 0, true);
@@ -14537,13 +14082,11 @@ ZTEST(start, test_loot_wait_loop)
  * category is hidden by its flag so that only the capture's bits and their
  * tail light the LED.
  */
-ZTEST(start, test_loot_led)
+START_CASE(test_loot_led, CONFIG_TEST_START_LOOT_LED)
 {
 	struct host_call writes[2];
 	int64_t since;
 	int64_t at;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_LED);
 
 	disk_prepare_volume(true, image_loot_led, sizeof(image_loot_led));
 	disk_set_init(0, 0, true);
@@ -14580,10 +14123,8 @@ ZTEST(start, test_loot_led)
  * disk write of loot.bin and clear when the card call returns; a start that
  * finds the record valid arms as for the payload file's write.
  */
-ZTEST(start, test_loot_record)
+START_CASE(test_loot_record, CONFIG_TEST_START_LOOT_RECORD)
 {
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_RECORD);
-
 	disk_prepare_volume(true, image_loot_statement, sizeof(image_loot_statement));
 	disk_set_init(0, 0, true);
 	flow_start_kept();
@@ -14602,13 +14143,11 @@ ZTEST(start, test_loot_record)
  * disk write fails, the bytes are gone, no second attempt follows at a later
  * look, and the payload goes on with b.
  */
-ZTEST(start, test_loot_write_fails)
+START_CASE(test_loot_write_fails, CONFIG_TEST_START_LOOT_WRITE_FAILS)
 {
 	struct host_call writes[2];
 	int64_t end;
 	int64_t gap;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_WRITE_FAILS);
 
 	disk_prepare_volume(true, image_loot_write_fails, sizeof(image_loot_write_fails));
 	disk_set_init(0, 0, true);
@@ -14650,11 +14189,9 @@ ZTEST(start, test_loot_write_fails)
  * hide and the statement's bytes go in one flush, the removal's card call
  * fails with no card, and the loot's bytes are dropped without a call.
  */
-ZTEST(start, test_loot_no_card_earlier)
+START_CASE(test_loot_no_card_earlier, CONFIG_TEST_START_LOOT_NO_CARD_EARLIER)
 {
 	struct host_call removal;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_NO_CARD_EARLIER);
 
 	disk_prepare_volume(true, image_loot_flush_hide, sizeof(image_loot_flush_hide));
 	disk_set_init(0, 0, true);
@@ -14680,13 +14217,11 @@ ZTEST(start, test_loot_no_card_earlier)
  * so no loot call is made and the bytes stay; after the resume the loot bytes
  * are written.
  */
-ZTEST(start, test_loot_reask)
+START_CASE(test_loot_reask, CONFIG_TEST_START_LOOT_REASK)
 {
 	struct host_call removal;
 	struct host_call writes[2];
 	int64_t resumed;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_REASK);
 
 	disk_prepare_volume(true, image_loot_flush_hide, sizeof(image_loot_flush_hide));
 	disk_set_init(0, 0, true);
@@ -14725,12 +14260,10 @@ ZTEST(start, test_loot_reask)
  * delay, the look's flush writes them without waiting the flush time, and
  * the capture's end writes nothing more.
  */
-ZTEST(start, test_loot_half_full)
+START_CASE(test_loot_half_full, CONFIG_TEST_START_LOOT_HALF_FULL)
 {
 	struct host_call writes[2];
 	int64_t at;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_HALF_FULL);
 
 	disk_prepare_volume(true, image_loot_half_full, sizeof(image_loot_half_full));
 	disk_set_init(0, 0, true);
@@ -14770,14 +14303,12 @@ ZTEST(start, test_loot_half_full)
  * first byte posts the events bit and the look wakes at once (the deadline of
  * the flush time then runs and the capture's end writes the byte).
  */
-ZTEST(start, test_loot_sleep_wake)
+START_CASE(test_loot_sleep_wake, CONFIG_TEST_START_LOOT_SLEEP_WAKE)
 {
 	struct host_call writes[2];
 	int64_t quiet;
 	int64_t sent;
 	int64_t gap;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_SLEEP_WAKE);
 
 	disk_prepare_volume(true, image_loot_sleep_wake, sizeof(image_loot_sleep_wake));
 	disk_set_init(0, 0, true);
@@ -14818,13 +14349,11 @@ ZTEST(start, test_loot_sleep_wake)
  * delay of 1000 ms with no look at the flush time of 200 ms and no card call;
  * at the presentation and the configuration the look writes them.
  */
-ZTEST(start, test_loot_no_host_deadline)
+START_CASE(test_loot_no_host_deadline, CONFIG_TEST_START_LOOT_NO_HOST_DEADLINE)
 {
 	struct host_call writes[2];
 	int64_t quiet;
 	int64_t gap;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_NO_HOST_DEADLINE);
 
 	disk_prepare_volume(true, image_loot_no_host_deadline,
 			    sizeof(image_loot_no_host_deadline));
@@ -14858,13 +14387,11 @@ ZTEST(start, test_loot_no_host_deadline)
  * the payload's colour off, a captured bit lights nothing, and the capture's
  * end still writes the byte.
  */
-ZTEST(start, test_loot_led_gate)
+START_CASE(test_loot_led_gate, CONFIG_TEST_START_LOOT_LED_GATE)
 {
 	struct host_call writes[2];
 	int64_t since;
 	int64_t at;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_LED_GATE);
 
 	disk_prepare_volume(true, image_loot_led_gate, sizeof(image_loot_led_gate));
 	disk_set_init(0, 0, true);
@@ -14896,12 +14423,10 @@ ZTEST(start, test_loot_led_gate)
  * predicate no longer holds: the earlier call's status decides first, so
  * the loot's bytes are dropped without a call and are not kept for later.
  */
-ZTEST(start, test_loot_no_card_suspend)
+START_CASE(test_loot_no_card_suspend, CONFIG_TEST_START_LOOT_NO_CARD_SUSPEND)
 {
 	struct host_call removal;
 	int64_t resumed;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_NO_CARD_SUSPEND);
 
 	disk_prepare_volume(true, image_loot_flush_hide, sizeof(image_loot_flush_hide));
 	disk_set_init(0, 0, true);
@@ -14944,7 +14469,7 @@ ZTEST(start, test_loot_no_card_suspend)
  * entering the set again, and the capture goes on after the new
  * presentation (its first report gives no bit, the next changes do).
  */
-ZTEST(start, test_loot_full_lent)
+START_CASE(test_loot_full_lent, CONFIG_TEST_START_LOOT_FULL_LENT)
 {
 	struct host_call presents[4];
 	struct host_call withdraw;
@@ -14970,8 +14495,6 @@ ZTEST(start, test_loot_full_lent)
 		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
 		0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55, 0x55,
 	};
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_FULL_LENT);
 
 	disk_prepare_volume(true, image_loot_full_lent, sizeof(image_loot_full_lent));
 	disk_set_init(0, 0, true);
@@ -15049,14 +14572,12 @@ ZTEST(start, test_loot_full_lent)
  * lent set of both the capture fills the buffer in the delay, the run loop
  * wakes and enters the set again, and the drive comes back lent.
  */
-ZTEST(start, test_loot_full_now_delay)
+START_CASE(test_loot_full_now_delay, CONFIG_TEST_START_LOOT_FULL_NOW_DELAY)
 {
 	struct host_call withdraw;
 	struct host_call removal;
 	struct host_call quiet;
 	struct host_call card;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_FULL_NOW_DELAY);
 
 	disk_prepare_volume(true, image_loot_full_now_delay, sizeof(image_loot_full_now_delay));
 	disk_set_init(0, 0, true);
@@ -15102,14 +14623,12 @@ ZTEST(start, test_loot_full_now_delay)
  * The "full now" flag carried out after the payload's end, while the endless
  * wait looks after each wake, with the capture still on.
  */
-ZTEST(start, test_loot_full_now_end)
+START_CASE(test_loot_full_now_end, CONFIG_TEST_START_LOOT_FULL_NOW_END)
 {
 	struct host_call withdraw;
 	struct host_call removal;
 	struct host_call quiet;
 	struct host_call card;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_FULL_NOW_END);
 
 	disk_prepare_volume(true, image_loot_full_now_end, sizeof(image_loot_full_now_end));
 	disk_set_init(0, 0, true);
@@ -15154,15 +14673,13 @@ ZTEST(start, test_loot_full_now_end)
  * end: the handler branch calls run(), which looks and calls loot_now()
  * first; the handler's delay holds the host's changes.
  */
-ZTEST(start, test_loot_full_now_handler)
+START_CASE(test_loot_full_now_handler, CONFIG_TEST_START_LOOT_FULL_NOW_HANDLER)
 {
 	struct host_call withdraw;
 	struct host_call removal;
 	struct host_call quiet;
 	struct host_call card;
 	int64_t pressed;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_FULL_NOW_HANDLER);
 
 	disk_prepare_volume(true, image_loot_full_now_handler, sizeof(image_loot_full_now_handler));
 	disk_set_init(0, 0, true);
@@ -15214,15 +14731,13 @@ ZTEST(start, test_loot_full_now_handler)
  * pending bytes by its own rule (the leave's write between the withdraw and
  * the removal), and the armed drive stays lent.
  */
-ZTEST(start, test_loot_full_now_arm)
+START_CASE(test_loot_full_now_arm, CONFIG_TEST_START_LOOT_FULL_NOW_ARM)
 {
 	struct host_call withdraw;
 	struct host_call removal;
 	struct host_call quiet;
 	struct host_call card;
 	struct host_call lend;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_FULL_NOW_ARM);
 
 	disk_prepare_volume(true, image_loot_full_now_arm, sizeof(image_loot_full_now_arm));
 	disk_set_init(0, 0, true);
@@ -15270,15 +14785,13 @@ ZTEST(start, test_loot_full_now_arm)
  * loop finds nothing pending and makes no call, so under the lent drive
  * there is one new connection, not two.
  */
-ZTEST(start, test_loot_full_now_once)
+START_CASE(test_loot_full_now_once, CONFIG_TEST_START_LOOT_FULL_NOW_ONCE)
 {
 	struct host_call withdraw;
 	struct host_call removal;
 	struct host_call quiet;
 	struct host_call card;
 	struct host_call lend;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_FULL_NOW_ONCE);
 
 	disk_prepare_volume(true, image_loot_full_now_once, sizeof(image_loot_full_now_once));
 	disk_set_init(0, 0, true);
@@ -15327,11 +14840,9 @@ ZTEST(start, test_loot_full_now_once)
  * cleared, the first append holds the statement's two bytes, and the stayed
  * bytes are written by the next look's flush.
  */
-ZTEST(start, test_loot_gated_half)
+START_CASE(test_loot_gated_half, CONFIG_TEST_START_LOOT_GATED_HALF)
 {
 	struct host_call writes[4];
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_GATED_HALF);
 
 	disk_prepare_volume(true, image_loot_gated_half, sizeof(image_loot_gated_half));
 	disk_set_init(0, 0, true);
@@ -15366,11 +14877,9 @@ ZTEST(start, test_loot_gated_half)
  * upload time is 60 s. No loot call is made and the bytes are gone; the
  * payload goes on with a.
  */
-ZTEST(start, test_loot_no_card_young)
+START_CASE(test_loot_no_card_young, CONFIG_TEST_START_LOOT_NO_CARD_YOUNG)
 {
 	struct host_call removal;
-
-	Z_TEST_SKIP_IFNDEF(CONFIG_TEST_START_LOOT_NO_CARD_YOUNG);
 
 	disk_prepare_volume(true, image_loot_flush_hide_off, sizeof(image_loot_flush_hide_off));
 	disk_set_init(0, 0, true);
@@ -15426,3 +14935,6 @@ static void start_after(void *fixture)
 }
 
 ZTEST_SUITE(start, NULL, start_setup, NULL, start_after, NULL);
+
+/* The image holds its case: only a registered case defines the constant. */
+BUILD_ASSERT(START_CASE_REGISTERED == 1);

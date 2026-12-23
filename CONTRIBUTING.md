@@ -166,3 +166,10 @@ git log --no-merges --format='%h %an <%ae>%n%(trailers:key=Signed-off-by)' origi
 
 CI also checks the Zephyr revision that `west.yml` pins: it must be a tag of the repository
 that the manifest names for Zephyr, or a commit that one of its tags points at.
+
+The build workflow keeps the files of its twister calls as an artifact of the run,
+`twister-<run>-<attempt>`, also when a call failed: the reports and `twister.log` of each call,
+the `build.log` of every configuration, and the `handler.log`, `handler_stderr.log` and
+`qemu.stdout` of every configuration that ran. In the artifact `twister-out` is the call that
+ran last, the one for `tests` when both calls ran, and `twister-out.1` the call before it, the
+one for `app` and `bringup`.

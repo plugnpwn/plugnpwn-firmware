@@ -173,3 +173,9 @@ the `build.log` of every configuration, and the `handler.log`, `handler_stderr.l
 `qemu.stdout` of every configuration that ran. In the artifact `twister-out` is the call that
 ran last, the one for `tests` when both calls ran, and `twister-out.1` the call before it, the
 one for `app` and `bringup`.
+
+When a pull request starts its runs for a new push to its branch, its runs for the push before
+it that have not finished are cancelled. A build run that is cancelled while it runs keeps the
+files written until then as its artifact. GitHub starts no run for a pull request that
+conflicts with its target branch until the branch of the pull request is rebased onto it and
+pushed.

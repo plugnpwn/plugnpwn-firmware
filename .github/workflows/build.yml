@@ -3,13 +3,26 @@
 name: Build
 
 on:
+  # A topic branch is built through its pull request.
   push:
+    branches:
+      - dev
+      - main
   pull_request:
   schedule:
     - cron: "0 0 * * *"
 
 permissions:
   contents: read
+
+# A new run of a pull request cancels the run before it. Every other run has a group of its
+# own and is never cancelled: a push to dev or main keeps its result, and so does the daily
+# run.
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name }}-${{
+    github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:

@@ -1,0 +1,71 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+sample:
+  name: usb_drive
+  description: The product's drive alone, over a disk that counts and times reads, writes and syncs
+tests:
+  bringup.usb_drive:
+    # The drive needs a board, a card and a host: there is nothing to run here.
+    build_only: true
+    tags:
+      - bringup
+    platform_allow:
+      - plugnpwn/rp2350a/m33_0
+    integration_platforms:
+      - plugnpwn/rp2350a/m33_0
+  bringup.usb_drive.buffer_512:
+    # The class's buffer at 512 bytes, for the comparison. A Kconfig warning
+    # fails the build: a value that cannot be selected would otherwise build the
+    # 4096-byte default.
+    build_only: true
+    extra_args:
+      - KCONFIG_WARNING_AS_ERROR=y
+    extra_conf_files:
+      - buffer_512.conf
+    tags:
+      - bringup
+    platform_allow:
+      - plugnpwn/rp2350a/m33_0
+    integration_platforms:
+      - plugnpwn/rp2350a/m33_0
+  bringup.usb_drive.virtual:
+    # The virtual controller pair and a RAM disk in the card's place: the start,
+    # the card, the self-test of the counting disk and the presentation. No host
+    # enumerates the device, so no line of a configuration comes.
+    tags:
+      - bringup
+    platform_allow:
+      - qemu_cortex_m3
+    integration_platforms:
+      - qemu_cortex_m3
+    harness: console
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "usb_drive: build=\\S+ id=1209:0001 buffer=4096 card=SD"
+        - "usb_drive: card_init=0 init_ms=\\d+ sectors=32 sector_size=512"
+        - "usb_drive: self_test=pass reads=2 read_sectors=9 writes=2 write_sectors=9
+          write_min=1 write_max=8 syncs=1 errors=0 data=ok"
+        - "usb_drive: init=0 present=0"
+  bringup.usb_drive.virtual.buffer_512:
+    # The virtual scenario with the class's buffer at 512 bytes.
+    extra_conf_files:
+      - buffer_512.conf
+    tags:
+      - bringup
+    platform_allow:
+      - qemu_cortex_m3
+    integration_platforms:
+      - qemu_cortex_m3
+    harness: console
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "usb_drive: build=\\S+ id=1209:0001 buffer=512 card=SD"
+        - "usb_drive: card_init=0 init_ms=\\d+ sectors=32 sector_size=512"
+        - "usb_drive: self_test=pass reads=2 read_sectors=9 writes=2 write_sectors=9
+          write_min=1 write_max=8 syncs=1 errors=0 data=ok"
+        - "usb_drive: init=0 present=0"

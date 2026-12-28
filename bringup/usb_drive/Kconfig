@@ -1,0 +1,60 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+config BRINGUP_USB_VID
+	hex "USB vendor ID"
+	default 0x1209
+	range 0x0000 0xffff
+	help
+	  The vendor ID in the device descriptor. The default pair, 1209:0001,
+	  is a test pair of pid.codes. It is meant for private, in-house
+	  testing; it is not unique, so another device on the same host may
+	  carry it; and it must never be on a device that is sold, given away
+	  or manufactured.
+
+config BRINGUP_USB_PID
+	hex "USB product ID"
+	default 0x0001
+	range 0x0000 0xffff
+	help
+	  The product ID in the device descriptor. The default pair, 1209:0001,
+	  is a test pair of pid.codes. It is meant for private, in-house
+	  testing; it is not unique, so another device on the same host may
+	  carry it; and it must never be on a device that is sold, given away
+	  or manufactured.
+
+config BRINGUP_USB_DRIVE_CARD
+	string "Disk behind the counting disk"
+	default "SD"
+	help
+	  The name of the disk, as the disk access subsystem knows it, to which
+	  the counting disk passes the calls of the mass storage class: the
+	  card's disk. The image initialises it once at the start, and it stays
+	  with the host. The name must differ from PNP_USB_DEVICE_DISK, under
+	  which the counting disk is registered.
+
+config BRINGUP_USB_DRIVE_LED
+	bool "Show the drive's state on the LED"
+	default y
+	depends on PWM
+	help
+	  Green while the host has configured the device and the bus is not
+	  suspended, red from the first error on, dark otherwise. Without it
+	  the image makes no call of the LED, for a current measurement
+	  without the LED. The PWM driver is still in the image then.
+
+config BRINGUP_USB_DRIVE_SELF_TEST
+	bool "Self-test of the counting disk"
+	depends on DISK_DRIVER_RAM
+	help
+	  Before the presentation, reads eight sectors and one sector through
+	  the counting disk, writes eight sectors and one sector through it and
+	  synchronises the disk. With calls of its own, which are not counted,
+	  it also checks that the counting disk passes the size queries, the
+	  reads and the writes on to the card's disk. It prints the counts and
+	  the result of that check, and sets the counts to zero. It overwrites
+	  the first eight sectors of the disk, so it exists only where a RAM
+	  disk takes the card's place: on a board the image never writes to
+	  the card by itself.
+
+source "Kconfig.zephyr"

@@ -1,0 +1,20 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+sample:
+  name: button
+  description: A press test of the button, which shares its line with the flash
+tests:
+  bringup.button:
+    # The button shares its line with the flash's chip select, which no
+    # emulated board has: there is nothing to run here. The two rules that
+    # need no chip have a suite of their own, under tests/bringup/button.
+    build_only: true
+    tags:
+      - bringup
+    platform_allow:
+      - plugnpwn/rp2350a/m33_0
+      - rpi_pico2/rp2350a/m33_0
+    integration_platforms:
+      - plugnpwn/rp2350a/m33_0
+      - rpi_pico2/rp2350a/m33_0

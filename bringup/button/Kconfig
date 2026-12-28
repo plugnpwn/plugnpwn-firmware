@@ -1,0 +1,26 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+config BRINGUP_BUTTON_TARGET
+	int "Presses after which the result line is printed"
+	default 1000
+	range 1 1000000
+	help
+	  When the image's count of presses reaches this number, the image
+	  prints its result line, once. The result is a pass when by then no
+	  pass over the table in flash has read back wrong and no event of the
+	  button was lost, and a failure otherwise. The image goes on counting
+	  after it. A check of the start that fails ends the test before any
+	  press is counted, with a line of its own.
+
+config BRINGUP_BUTTON_REPORT_SEC
+	int "Period of the counts line, in seconds"
+	default 10
+	range 1 3600
+	help
+	  While the test runs, the image prints a line with its counts once in
+	  each period of this length, counted from the start of the test: the
+	  presses and releases, the passes over the table in flash, the passes
+	  that read back wrong and the events that were lost.
+
+source "Kconfig.zephyr"

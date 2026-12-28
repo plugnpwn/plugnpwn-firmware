@@ -1,0 +1,30 @@
+/*
+ * Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/ {
+	zephyr,user {
+		/*
+		 * The pads whose drive strength and slew rate are judged: GPIO17
+		 * is the SD clock, 18 the command line, 19 the card detect, 20 to
+		 * 23 the data lines, 24 and 25 the LED's two halves.
+		 */
+		checked-pads = <17 18 19 20 21 22 23 24 25>;
+		/*
+		 * In mA, as pin control's drive-strength. The board's emission
+		 * measurements are made with this drive strength and with the
+		 * slew rate below.
+		 */
+		expected-drive-strength = <4>;
+		/* As pin control's slew-rate: 0 slow, 1 fast. */
+		expected-slew-rate = <0>;
+		/*
+		 * The pads' pull-ups are the bus pull-ups of the command and data
+		 * lines, and the card detect is read through its pad's pull-up.
+		 */
+		pull-up-pads = <18 19 20 21 22 23>;
+		/* The clock line has neither pull. */
+		no-pull-pads = <17>;
+	};
+};

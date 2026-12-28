@@ -1,0 +1,35 @@
+/*
+ * Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/input/input-event-codes.h>
+
+/*
+ * The Pico 2's BOOTSEL button is wired as the device's button, on the flash
+ * chip-select pad; the board's own devicetree does not describe it. It is
+ * chosen as the device's button, as on PlugnPwn.
+ */
+/ {
+	chosen {
+		plugnpwn,button = &bootsel_button;
+	};
+
+	bootsel_button: bootsel-button {
+		compatible = "raspberrypi,pico-bootsel";
+		zephyr,code = <INPUT_KEY_0>;
+	};
+};
+
+/*
+ * The board describes its one LED, on GPIO25, as the PWM LED of pwm-led0, but
+ * leaves the PWM block and the pwm-leds node disabled. It has no pwm-led1: the
+ * image drives this one LED alone.
+ */
+&pwm {
+	status = "okay";
+};
+
+&{/pwm_leds} {
+	status = "okay";
+};

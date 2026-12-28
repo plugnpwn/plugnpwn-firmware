@@ -35,8 +35,8 @@ west build -b plugnpwn/rp2350a/m33_0 -d build/boot_marker bringup/boot_marker
 
 The image to program is `zephyr/zephyr.uf2` in the build directory.
 `west twister -T bringup --integration` builds every image for the boards it names. It also
-builds two configurations of `usb_device` for `qemu_cortex_m3` and runs them in QEMU, on
-Zephyr's virtual USB controllers.
+builds two configurations of `usb_device` and two of `usb_drive` for `qemu_cortex_m3` and runs
+them in QEMU, on Zephyr's virtual USB controllers.
 
 For one diagnostic measurement, the snippet `clk-sys-125mhz` runs the PlugnPwn board's
 system clock at 125 MHz instead of 150 MHz: add `-S clk-sys-125mhz` to the build command of
@@ -59,6 +59,8 @@ line on the console.
 |---|---|---|
 | [`boot_marker`](boot_marker/README.md) | Every start of the chip: a pin pulse before any driver runs, then one line with the reset cause and the power manager's registers | `plugnpwn/rp2350a/m33_0`, `rpi_pico2/rp2350a/m33_0` |
 | [`led_test`](led_test/README.md) | Each half of the two-colour LED alone, at full duty and at one tenth of the period | `plugnpwn/rp2350a/m33_0`, `rpi_pico2/rp2350a/m33_0` |
+| [`sd_card`](sd_card/README.md) | The card detect, the pads of the SD lines and of the LED and the two PLLs as the chip holds them, then the card's initialisation and reads through the SD stack and the application's read of its two files, with its time; on the console a verdict for the host's readiness, the card detect, the pads, the PLLs, the initialisation and the reads, and the result on the LED | `plugnpwn/rp2350a/m33_0` |
 | [`usb_device`](usb_device/README.md) | A full-speed USB device with fixed descriptors: one line per bus event and the device state on the LED, for enumeration, the configured and idle bus, and the suspended state; a build option adds a probe of the SoC's low-power states while the bus is suspended | `plugnpwn/rp2350a/m33_0`, `rpi_pico2/rp2350a/m33_0` |
+| [`usb_drive`](usb_drive/README.md) | The product's drive function alone, over the card: every read, write and sync of the mass storage class counted and timed, with the class's buffer at 4096 bytes as in the product or at 512 for the comparison; for a continuous copy, the drive's throughput, the longest write and sync calls and the class's stack | `plugnpwn/rp2350a/m33_0` |
 | [`usb_phy`](usb_phy/README.md) | The USB data lines held at a known level by the transceiver alone, with the controller disabled: released, `j`, `k`, `se0`, or `j` and `k` in turn, chosen by a key on the console; for a supply or a test fixture, not a computer's port | `plugnpwn/rp2350a/m33_0`, `rpi_pico2/rp2350a/m33_0` |
 | [`xosc_marker`](xosc_marker/README.md) | The moment the firmware enables the crystal oscillator, as a rising edge on a marker pin, to measure its start-up time on an oscilloscope | `plugnpwn/rp2350a/m33_0`, `rpi_pico2/rp2350a/m33_0` |

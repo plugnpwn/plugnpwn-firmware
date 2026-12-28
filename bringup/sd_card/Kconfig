@@ -1,0 +1,55 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+config BRINGUP_SD_CARD_READ_BLOCKS
+	int "Blocks of each read pass"
+	default 2048
+	range 8 65536
+	help
+	  How many blocks from block 0 each of the two read passes reads, in
+	  calls of eight blocks. The image reads the largest multiple of eight
+	  that is above neither this value nor the card's size. The default
+	  is 1 MiB of 512-byte blocks.
+
+config BRINGUP_SD_CARD_CD_SAMPLES
+	int "Reads of the card detect in a tight loop"
+	default 1000
+	range 1 1000000
+	help
+	  How many times the image reads the card detect's pin back to back.
+	  A second sampling of 100 reads, one millisecond apart, follows.
+
+config BRINGUP_SD_CARD_FILE_NAME
+	string "File that is read whole"
+	default "inject.bin"
+	help
+	  The file at the root of the card's FAT volume that the image reads
+	  whole, as the application's start reads its payload file. The card
+	  library takes short names only: one to eight characters, then
+	  optionally a dot and one to three more.
+
+config BRINGUP_SD_CARD_HEAD_NAME
+	string "File whose first bytes are read"
+	default "seed.bin"
+	help
+	  The file at the root of the card's FAT volume whose first bytes the
+	  image reads in the same session, as the application's start reads
+	  its seed file. The name is a short one, as for the other file.
+
+config BRINGUP_SD_CARD_HEAD_SIZE
+	int "Most bytes read from the start of the second file"
+	default 64
+	range 1 4096
+	help
+	  The size of the buffer that takes the first bytes of the second
+	  file. The default is the application's.
+
+config BRINGUP_SD_CARD_FILE_FIRST
+	bool "Read the two files first"
+	help
+	  Read the two files directly after the start line, as the
+	  application's start reads the card, and then make the rest of the
+	  pass. The files' line then gives the time from the kernel's start to
+	  the end of that card session.
+
+source "Kconfig.zephyr"

@@ -1,0 +1,31 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+sample:
+  name: sd_card
+  description: The card detect, the SD pads and the PLLs read back, then the card read
+tests:
+  bringup.sd_card:
+    # The chip's registers and the card need the board: there is nothing to run here.
+    build_only: true
+    tags:
+      - bringup
+    platform_allow:
+      - plugnpwn/rp2350a/m33_0
+    integration_platforms:
+      - plugnpwn/rp2350a/m33_0
+  bringup.sd_card.file_first:
+    # The two files first, as the application's start reads them. A Kconfig
+    # warning fails the build: a value that cannot be set would otherwise build
+    # the default.
+    build_only: true
+    extra_args:
+      - KCONFIG_WARNING_AS_ERROR=y
+    extra_configs:
+      - CONFIG_BRINGUP_SD_CARD_FILE_FIRST=y
+    tags:
+      - bringup
+    platform_allow:
+      - plugnpwn/rp2350a/m33_0
+    integration_platforms:
+      - plugnpwn/rp2350a/m33_0

@@ -1,0 +1,32 @@
+/*
+ * Copyright (c) 2023 Nordic Semiconductor ASA
+ * Modifications Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
+ * Test set-up, not a product: the virtual device controller and the virtual
+ * host controller that it reports to, declared as Zephyr's own USB device
+ * tests declare them, and a RAM disk under the card's name in the card's
+ * place. The image defines a full-speed configuration only, and the virtual
+ * controller works at the speed that maximum-speed gives it. The disk is
+ * 16 KiB: the target has 64 KiB of RAM.
+ */
+/ {
+	zephyr_uhc0: uhc_vrt0 {
+		compatible = "zephyr,uhc-virtual";
+
+		zephyr_udc0: udc_vrt0 {
+			compatible = "zephyr,udc-virtual";
+			num-bidir-endpoints = <8>;
+			maximum-speed = "full-speed";
+		};
+	};
+
+	ramdisk0 {
+		compatible = "zephyr,ram-disk";
+		disk-name = "SD";
+		sector-size = <512>;
+		sector-count = <32>;
+	};
+};

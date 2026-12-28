@@ -13,9 +13,11 @@ firmware under `app/`.
 
 - It reads and prints. It writes no flash and changes no clock, pad or power register,
   except what its README describes.
-- It prints on the board's console. Every line starts with the image's name and a colon,
-  has `key=value` fields separated by one space and ends with a newline, so that a script
-  can count and compare the logs of many starts. Registers are printed as `0x%08x`.
+- It prints on the board's console. Every line of its own starts with the image's name and a
+  colon, has `key=value` fields separated by one space and ends with a newline, so that a
+  script can count and compare the logs of many starts. Registers are printed as `0x%08x`.
+  The kernel's lines of a fatal error, which `start_cause` provokes, are the kernel's own and
+  do not have this form.
 - Its first line carries `build=<version>`, the commit that was built as `git describe`
   names it, so that a log says which commit ran. Where `git describe` gives no text, as in
   an image built outside a git repository, from a source archive for example, the line
@@ -60,6 +62,7 @@ line on the console.
 | [`boot_marker`](boot_marker/README.md) | Every start of the chip: a pin pulse before any driver runs, then one line with the reset cause and the power manager's registers | `plugnpwn/rp2350a/m33_0`, `rpi_pico2/rp2350a/m33_0` |
 | [`led_test`](led_test/README.md) | Each half of the two-colour LED alone, at full duty and at one tenth of the period | `plugnpwn/rp2350a/m33_0`, `rpi_pico2/rp2350a/m33_0` |
 | [`sd_card`](sd_card/README.md) | The card detect, the pads of the SD lines and of the LED and the two PLLs as the chip holds them, then the card's initialisation and reads through the SD stack and the application's read of its two files, with its time; on the console a verdict for the host's readiness, the card detect, the pads, the PLLs, the initialisation and the reads, and the result on the LED | `plugnpwn/rp2350a/m33_0` |
+| [`start_cause`](start_cause/README.md) | What the chip records at every start and the cause that the supervisor library derives from it; a build option makes the image start again by itself, in one of four ways: a fatal error, a hang that the watchdog ends, a reboot of the core, or the library's restart | `plugnpwn/rp2350a/m33_0`, `rpi_pico2/rp2350a/m33_0` |
 | [`usb_device`](usb_device/README.md) | A full-speed USB device with fixed descriptors: one line per bus event and the device state on the LED, for enumeration, the configured and idle bus, and the suspended state; a build option adds a probe of the SoC's low-power states while the bus is suspended | `plugnpwn/rp2350a/m33_0`, `rpi_pico2/rp2350a/m33_0` |
 | [`usb_drive`](usb_drive/README.md) | The product's drive function alone, over the card: every read, write and sync of the mass storage class counted and timed, with the class's buffer at 4096 bytes as in the product or at 512 for the comparison; for a continuous copy, the drive's throughput, the longest write and sync calls and the class's stack | `plugnpwn/rp2350a/m33_0` |
 | [`usb_phy`](usb_phy/README.md) | The USB data lines held at a known level by the transceiver alone, with the controller disabled: released, `j`, `k`, `se0`, or `j` and `k` in turn, chosen by a key on the console; for a supply or a test fixture, not a computer's port | `plugnpwn/rp2350a/m33_0`, `rpi_pico2/rp2350a/m33_0` |

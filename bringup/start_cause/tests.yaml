@@ -1,0 +1,83 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+sample:
+  name: start_cause
+  description: Prints the reset records and the start cause, and can start again by itself
+tests:
+  bringup.start_cause:
+    # The records, the boot ROM and the watchdog are the chip's: there is
+    # nothing to run here.
+    build_only: true
+    tags:
+      - bringup
+    platform_allow:
+      - plugnpwn/rp2350a/m33_0
+      - rpi_pico2/rp2350a/m33_0
+    integration_platforms:
+      - plugnpwn/rp2350a/m33_0
+      - rpi_pico2/rp2350a/m33_0
+  bringup.start_cause.panic:
+    # A Kconfig warning fails the build: a value that cannot be selected would
+    # otherwise build the default, none.
+    build_only: true
+    extra_args:
+      - KCONFIG_WARNING_AS_ERROR=y
+    extra_configs:
+      - CONFIG_BRINGUP_START_CAUSE_ACTION_PANIC=y
+    tags:
+      - bringup
+    platform_allow:
+      - plugnpwn/rp2350a/m33_0
+      - rpi_pico2/rp2350a/m33_0
+    integration_platforms:
+      - plugnpwn/rp2350a/m33_0
+      - rpi_pico2/rp2350a/m33_0
+  bringup.start_cause.hang:
+    # A Kconfig warning fails the build: a value that cannot be selected would
+    # otherwise build the default, none.
+    build_only: true
+    extra_args:
+      - KCONFIG_WARNING_AS_ERROR=y
+    extra_configs:
+      - CONFIG_BRINGUP_START_CAUSE_ACTION_HANG=y
+    tags:
+      - bringup
+    platform_allow:
+      - plugnpwn/rp2350a/m33_0
+      - rpi_pico2/rp2350a/m33_0
+    integration_platforms:
+      - plugnpwn/rp2350a/m33_0
+      - rpi_pico2/rp2350a/m33_0
+  bringup.start_cause.reboot:
+    # A Kconfig warning fails the build: a value that cannot be selected would
+    # otherwise build the default, none.
+    build_only: true
+    extra_args:
+      - KCONFIG_WARNING_AS_ERROR=y
+    extra_configs:
+      - CONFIG_BRINGUP_START_CAUSE_ACTION_REBOOT=y
+    tags:
+      - bringup
+    platform_allow:
+      - plugnpwn/rp2350a/m33_0
+      - rpi_pico2/rp2350a/m33_0
+    integration_platforms:
+      - plugnpwn/rp2350a/m33_0
+      - rpi_pico2/rp2350a/m33_0
+  bringup.start_cause.restart:
+    # A Kconfig warning fails the build: a value that cannot be selected would
+    # otherwise build the default, none.
+    build_only: true
+    extra_args:
+      - KCONFIG_WARNING_AS_ERROR=y
+    extra_configs:
+      - CONFIG_BRINGUP_START_CAUSE_ACTION_RESTART=y
+    tags:
+      - bringup
+    platform_allow:
+      - plugnpwn/rp2350a/m33_0
+      - rpi_pico2/rp2350a/m33_0
+    integration_platforms:
+      - plugnpwn/rp2350a/m33_0
+      - rpi_pico2/rp2350a/m33_0

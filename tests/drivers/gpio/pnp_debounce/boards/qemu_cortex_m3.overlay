@@ -1,0 +1,61 @@
+/*
+ * Copyright (c) 2026 Anastasios Kaltakis
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+/*
+ * Three filters with a debounce time of 20 ms, so that a glitch of a few milliseconds fits inside
+ * it. Their input lines have no pull: the emulated controller sets a line with a pull to the
+ * pull's level when the line is configured.
+ */
+/ {
+	/* Line 0 is the cases' line, line 1 the one that is read during the system's start */
+	emul_gpio: emul-gpio {
+		compatible = "zephyr,gpio-emul";
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <2>;
+	};
+
+	counting_gpio: counting-gpio {
+		compatible = "vnd,test-counting-gpio";
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <1>;
+	};
+
+	/* On the emulated controller's first line: a timer sets it while a read waits */
+	emul_filter: emul-filter {
+		compatible = "plugnpwn,gpio-debounce";
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <1>;
+		input-gpios = <&emul_gpio 0 GPIO_ACTIVE_HIGH>;
+		debounce-ms = <20>;
+	};
+
+	/* On the counting line, active low as a card detect is */
+	counting_filter: counting-filter {
+		compatible = "plugnpwn,gpio-debounce";
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <1>;
+		input-gpios = <&counting_gpio 0 GPIO_ACTIVE_LOW>;
+		debounce-ms = <20>;
+	};
+
+	/*
+	 * On the emulated controller's second line, which no case sets: a function of the suite
+	 * configures and reads this filter during the system's start
+	 */
+	start_filter: start-filter {
+		compatible = "plugnpwn,gpio-debounce";
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <1>;
+		input-gpios = <&emul_gpio 1 GPIO_ACTIVE_HIGH>;
+		debounce-ms = <20>;
+	};
+};

@@ -69,6 +69,21 @@
 		compatible = "raspberrypi,pico-bootsel";
 		zephyr,code = <INPUT_KEY_0>;
 	};
+
+	/*
+	 * The microSD socket's card detect, low while a card is in it, through
+	 * a filter that accepts a change only once it has held for 5 ms; its
+	 * level starts as one sample, taken when the SD host configures this
+	 * line at its start. The pad is set up only then.
+	 */
+	card_detect: card-detect {
+		compatible = "plugnpwn,gpio-debounce";
+		gpio-controller;
+		#gpio-cells = <2>;
+		ngpios = <1>;
+		input-gpios = <&gpio0 19 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+		debounce-ms = <5>;
+	};
 };
 
 /* The flash in the package; the SoC file leaves its size open. */
@@ -143,7 +158,12 @@
 		/* The slot cells stay 0: the driver paces each channel itself. */
 		dmas = <&dma 0 0 0>, <&dma 1 0 0>;
 		dma-names = "tx", "rx";
-		cd-gpios = <&gpio0 19 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+		/*
+		 * Through card_detect: the host, and the SD disk and the file
+		 * system above it, see a change of the card detect only once
+		 * it has held for 5 ms.
+		 */
+		cd-gpios = <&card_detect 0 GPIO_ACTIVE_HIGH>;
 		bus-width = <4>;
 		/* Default Speed: 150 MHz / 8 */
 		max-bus-freq = <18750000>;

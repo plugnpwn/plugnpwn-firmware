@@ -1,0 +1,23 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+description: |
+  GPIO controller of the debounce filter's test: one input line whose raw
+  level the test sets. It counts its reads and configurations, and fails
+  the read that the test chooses.
+
+compatible: "vnd,test-counting-gpio"
+
+include: [gpio-controller.yaml, base.yaml]
+
+properties:
+  "#gpio-cells":
+    const: 2
+
+  ngpios:
+    const: 1
+    description: The one line, pin 0.
+
+gpio-cells:
+  - pin
+  - flags

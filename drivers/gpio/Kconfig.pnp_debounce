@@ -1,0 +1,23 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+config GPIO_PNP_DEBOUNCE
+	bool "GPIO line with a debounced level"
+	default y
+	depends on DT_HAS_PLUGNPWN_GPIO_DEBOUNCE_ENABLED
+	depends on GPIO
+	help
+	  GPIO driver for plugnpwn,gpio-debounce nodes: each presents the
+	  debounced logical level of another GPIO line as its pin 0.
+	  Configuring the pin takes one sample of the line as the accepted
+	  level. A read that finds the line at the accepted level returns at
+	  once. A read from a caller that can sleep that finds it changed
+	  sleeps a millisecond between samples of it and accepts the new level
+	  once it has held for the node's debounce-ms; a sample back at the
+	  accepted level ends the wait as a glitch. A caller that cannot sleep,
+	  such as an interrupt, gets the accepted level without a wait, or the
+	  line's error when its read fails, and a configuration of the pin from
+	  such a caller is refused. A sleep of a millisecond lasts at least one
+	  tick, so with a tick longer than a millisecond the samples are a tick
+	  or more apart and the debounce time is rounded up to them. The driver
+	  has run in emulation only.

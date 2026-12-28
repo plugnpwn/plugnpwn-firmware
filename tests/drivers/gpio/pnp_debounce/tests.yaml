@@ -1,0 +1,12 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+tests:
+  drivers.gpio.pnp_debounce:
+    tags:
+      - drivers
+      - gpio
+    platform_allow:
+      - qemu_cortex_m3
+    integration_platforms:
+      - qemu_cortex_m3

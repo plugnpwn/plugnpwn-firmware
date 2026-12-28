@@ -6,9 +6,11 @@
 /*
  * The supervisor library against the test's stand-ins: the start cause's table row by row and in
  * every order of precedence, the watchdog that the library arms and feeds, and the restart's wait
- * for the button, also while a thread holds the processor. Scripted key events come from the
- * system work queue, as a button's driver sends them. The scenarios choose the capture, the
- * button, its readiness and its power management.
+ * for the button, also while a thread holds the processor, with the raw sample of the line that
+ * comes before the reboot. Scripted key events come from the system work queue, as a button's
+ * driver sends them, and scripted raw samples from the test's sample step. The RP2350 port's
+ * reading of the BOOTSEL button's samples is checked on its own. The scenarios choose the
+ * capture, the button, its readiness and its power management.
  */
 
 #include <errno.h>
@@ -35,6 +37,7 @@
 #include <plugnpwn/supervisor.h>
 
 #include "fakes.h"
+#include "supervisor_bootsel.h"
 
 #define SETTLE_MS CONFIG_PNP_SUPERVISOR_SETTLE_MS
 
@@ -267,7 +270,7 @@ ZTEST(supervisor_cause, test_start_cause)
 
 	zassert_equal(fake_capture.calls, 1U);
 	zassert_true(fake_capture.pre_kernel, "the capture ran after the kernel started");
-	zassert_equal(fake_capture.calls_at_device_init, 1U, "a device started before the capture");
+	zassert_equal(fake_capture.wdt_inits, 0U, "a device started before the capture");
 	zassert_not_null(records);
 	zassert_mem_equal(records, &fake_records, sizeof(fake_records));
 	zassert_equal(pnp_supervisor_start_cause(), PNP_START_CAUSE_WATCHDOG);
@@ -490,6 +493,8 @@ static void reset_reboot(void *fixture)
 	fake_reboot.calls = 0U;
 	fake_reboot.at_ms = 0;
 	fake_reboot.marker = 0U;
+	fake_reboot.locked = false;
+	fake_reboot.irq_runs = 0U;
 	refused_ret = 0;
 }
 
@@ -564,6 +569,9 @@ static void restart_before(void *fixture)
 {
 	fake_button_report(false);
 	reset_reboot(fixture);
+	/* No script: the raw sample answers -ENOTSUP, and the restart goes by the events alone. */
+	fake_sample_play(NULL, 0U, -ENOTSUP);
+	fake_port = (struct fake_port){0};
 }
 
 static void restart_after(void *fixture)
@@ -889,6 +897,95 @@ ZTEST(supervisor_restart, test_limit_shorter_than_settle_held)
 	zassert_equal(fake_reboot.calls, 0U);
 }
 
+/*
+ * The reboot came with interrupts locked and inside the lock of the latest raw sample: the test's
+ * interrupt that the sample made pending ran only after the reboot step. The restart leaves the
+ * bus to the device stack and waits on the kernel's time, not on the SoC's delay.
+ */
+static void assert_reboot_in_sample_lock(void)
+{
+	zassert_true(fake_sample.locked, "sampled with interrupts unlocked");
+	zassert_true(fake_reboot.locked, "restarted with interrupts unlocked");
+	zassert_equal(fake_reboot.irq_runs, fake_sample.irq_runs,
+		      "interrupts were unlocked between the sample and the restart step");
+	zassert_equal(fake_irq_runs, fake_sample.irq_runs + 1U,
+		      "the interrupt of the sample did not run after the restart step");
+	zassert_equal(fake_port.bus_leaves, 0U, "the restart took the device off the bus");
+	zassert_equal(fake_port.delays, 0U, "the restart used the SoC's delay");
+}
+
+ZTEST(supervisor_restart, test_raw_released)
+{
+	static const int levels[] = {0};
+	int64_t start;
+	int ret;
+
+	/* The line reads released at its one raw sample, after one settle time. */
+	fake_sample_play(levels, ARRAY_SIZE(levels), -ENOTSUP);
+	start = k_uptime_get();
+
+	ret = pnp_supervisor_restart(K_SECONDS(1));
+
+	assert_restart_after(ret, start);
+	zassert_equal(fake_sample.calls, 1U, "%u raw samples", fake_sample.calls);
+	zassert_equal(fake_reboot.marker, PNP_START_RESTART_MARKER);
+	assert_reboot_in_sample_lock();
+}
+
+/* A raw sample of @p level, then a released one: the settle time starts again after the first. */
+static void check_raw_then_released(int level)
+{
+	const int levels[] = {level, 0};
+	int64_t start;
+	int ret;
+
+	fake_sample_play(levels, ARRAY_SIZE(levels), -ENOTSUP);
+	start = k_uptime_get();
+
+	ret = pnp_supervisor_restart(K_SECONDS(1));
+
+	zassert_equal(fake_sample.calls, 2U, "%u raw samples", fake_sample.calls);
+	zassert_true(fake_sample.at_ms[0] >= (start + SETTLE_MS),
+		     "first sample %lld ms after the call", fake_sample.at_ms[0] - start);
+	assert_restart_after(ret, fake_sample.at_ms[0]);
+	assert_reboot_in_sample_lock();
+}
+
+ZTEST(supervisor_restart, test_raw_pressed_then_released)
+{
+	/* A press that its driver had not reported yet. */
+	check_raw_then_released(1);
+}
+
+ZTEST(supervisor_restart, test_raw_busy_then_released)
+{
+	/* A sample that could not be taken does not count as released. */
+	check_raw_then_released(-EBUSY);
+}
+
+ZTEST(supervisor_restart, test_raw_pressed_limit)
+{
+	int64_t start;
+	int64_t took;
+	int ret;
+
+	/*
+	 * The events say released, but every raw sample reads pressed. The window is in the
+	 * emulation's own time, which CONFIG_QEMU_ICOUNT drives, and not in the host's.
+	 */
+	fake_sample_play(NULL, 0U, 1);
+	start = k_uptime_get();
+
+	ret = pnp_supervisor_restart(K_MSEC(300));
+	took = k_uptime_get() - start;
+
+	zassert_equal(ret, -EAGAIN, "restart returned %d", ret);
+	zassert_equal(fake_reboot.calls, 0U);
+	zassert_true(fake_sample.calls >= 2U, "%u raw samples", fake_sample.calls);
+	zassert_true((took >= 300) && (took <= (300 + LATE_MS)), "took %lld ms", took);
+	zassert_equal(fake_port.bus_leaves, 0U, "the restart took the device off the bus");
+}
+
 #if defined(CONFIG_PM_DEVICE_RUNTIME)
 ZTEST(supervisor_restart, test_button_held_resumed)
 {
@@ -956,3 +1053,22 @@ ZTEST(supervisor_no_button, test_restart_marker)
 
 ZTEST_SUITE(supervisor_no_button, NULL, NULL, reset_reboot, NULL, NULL);
 #endif
+
+ZTEST(supervisor_bootsel, test_levels)
+{
+	/* The released button holds the line high, through the pad's pull-up. */
+	zassert_equal(pnp_supervisor_bootsel_level(RPI_PICO_BOOTSEL_SAMPLE_HIGH), 0);
+	zassert_equal(pnp_supervisor_bootsel_level(0), 1);
+
+	/* A wait for a flash access before the sample says nothing about the line. */
+	zassert_equal(pnp_supervisor_bootsel_level(RPI_PICO_BOOTSEL_SAMPLE_HIGH |
+						   RPI_PICO_BOOTSEL_SAMPLE_WAITED),
+		      0);
+	zassert_equal(pnp_supervisor_bootsel_level(RPI_PICO_BOOTSEL_SAMPLE_WAITED), 1);
+
+	/* Nothing was sampled, whatever the error. */
+	zassert_equal(pnp_supervisor_bootsel_level(-EBUSY), -EBUSY);
+	zassert_equal(pnp_supervisor_bootsel_level(-EIO), -EBUSY);
+}
+
+ZTEST_SUITE(supervisor_bootsel, NULL, NULL, NULL, NULL, NULL);

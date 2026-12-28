@@ -3,10 +3,13 @@
 
 # The library's handler of fatal errors never returns, so the console judges each scenario: its
 # lines must all come, in this order, and a line that is missing or comes out of order leaves the
-# scenario without a pass: twister fails it at its timeout, or at once when QEMU stops. The last
-# line is the test's halt, with the number of restart steps before it, so a step that does not
-# belong also fails a scenario. The kernel's fatal error line is one of the lines: ignore_faults
-# keeps twister from counting it as a crash.
+# scenario without a pass: twister fails it at its timeout, or at once when QEMU stops. Without a
+# button the last line is the test's halt, with the number of restart steps before it, so a step
+# that does not belong also fails a scenario. With the test's button and watchdog the last line
+# holds the counts from the handler's first step on: the raw samples, the feeds and the time
+# waited, the restart steps, and the calls of the step that takes the device off the bus and
+# whether it came before any sample and restart step. The kernel's fatal error line is one of the
+# lines: ignore_faults keeps twister from counting it as a crash.
 common:
   tags:
     - supervisor
@@ -58,3 +61,262 @@ tests:
         - "restart step: marker 0x504e5046"
         - "pnp_supervisor: Halting: restart returned -140\\b"
         - "halt: reason 36, restart steps 1\\b"
+  # With the test's button and watchdog, which the overlay gives and the library needs these
+  # options for, the handler samples the line every 5 ms before its restart. The release run of
+  # the default settle time is 11 samples, and the handler feeds once as its wait starts. The line
+  # reads released from the first sample: the restart step after exactly the run.
+  lib.supervisor.fault.released:
+    extra_dtc_overlay_files:
+      - ../boards/qemu_cortex_m3.overlay
+    extra_configs:
+      - CONFIG_WATCHDOG=y
+      - CONFIG_INPUT=y
+      - CONFIG_INPUT_MODE_SYNCHRONOUS=y
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=1000
+      - CONFIG_TEST_SUPERVISOR_FAULT_SCRIPT_RELEASED=y
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "pnp_supervisor: Start cause: other"
+        - "ZEPHYR FATAL ERROR 4: Kernel panic"
+        - "pnp_supervisor: Fatal error 4\\b"
+        - "restart step: marker 0x504e5046"
+        - "pnp_supervisor: Halting: restart returned -140\\b"
+        - "halt: reason 4, restart steps 1\\b"
+        - "counts at the halt: samples 11, feeds 1, waited 50000 us, restart steps 1, bus steps 1, \
+           bus first yes\\b"
+  # Pressed for three samples, then released: a feed for each pressed sample, then the run.
+  lib.supervisor.fault.pressed:
+    extra_dtc_overlay_files:
+      - ../boards/qemu_cortex_m3.overlay
+    extra_configs:
+      - CONFIG_WATCHDOG=y
+      - CONFIG_INPUT=y
+      - CONFIG_INPUT_MODE_SYNCHRONOUS=y
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=1000
+      - CONFIG_TEST_SUPERVISOR_FAULT_SCRIPT_PRESSED=y
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "pnp_supervisor: Start cause: other"
+        - "ZEPHYR FATAL ERROR 4: Kernel panic"
+        - "pnp_supervisor: Fatal error 4\\b"
+        - "restart step: marker 0x504e5046"
+        - "pnp_supervisor: Halting: restart returned -140\\b"
+        - "halt: reason 4, restart steps 1\\b"
+        - "counts at the halt: samples 14, feeds 4, waited 65000 us, restart steps 1, bus steps 1, \
+           bus first yes\\b"
+  # One pressed sample after 10 released ones: the restart step only after a whole run that
+  # follows it, not once 11 released samples have come in total.
+  lib.supervisor.fault.run_pressed:
+    extra_dtc_overlay_files:
+      - ../boards/qemu_cortex_m3.overlay
+    extra_configs:
+      - CONFIG_WATCHDOG=y
+      - CONFIG_INPUT=y
+      - CONFIG_INPUT_MODE_SYNCHRONOUS=y
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=1000
+      - CONFIG_TEST_SUPERVISOR_FAULT_SCRIPT_RUN_PRESSED=y
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "pnp_supervisor: Start cause: other"
+        - "ZEPHYR FATAL ERROR 4: Kernel panic"
+        - "pnp_supervisor: Fatal error 4\\b"
+        - "restart step: marker 0x504e5046"
+        - "pnp_supervisor: Halting: restart returned -140\\b"
+        - "halt: reason 4, restart steps 1\\b"
+        - "counts at the halt: samples 22, feeds 2, waited 105000 us, restart steps 1, \
+           bus steps 1, bus first yes\\b"
+  # The same with a sample that could not be taken in place of the pressed one, which feeds
+  # nothing.
+  lib.supervisor.fault.run_unreadable:
+    extra_dtc_overlay_files:
+      - ../boards/qemu_cortex_m3.overlay
+    extra_configs:
+      - CONFIG_WATCHDOG=y
+      - CONFIG_INPUT=y
+      - CONFIG_INPUT_MODE_SYNCHRONOUS=y
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=1000
+      - CONFIG_TEST_SUPERVISOR_FAULT_SCRIPT_RUN_UNREADABLE=y
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "pnp_supervisor: Start cause: other"
+        - "ZEPHYR FATAL ERROR 4: Kernel panic"
+        - "pnp_supervisor: Fatal error 4\\b"
+        - "restart step: marker 0x504e5046"
+        - "pnp_supervisor: Halting: restart returned -140\\b"
+        - "halt: reason 4, restart steps 1\\b"
+        - "counts at the halt: samples 22, feeds 1, waited 105000 us, restart steps 1, \
+           bus steps 1, bus first yes\\b"
+  # 19 samples that could not be taken, one pressed sample, 19 more, then released: the pressed
+  # sample ends the row, so the restart step comes after the run and not after the 20th.
+  lib.supervisor.fault.row_pressed:
+    extra_dtc_overlay_files:
+      - ../boards/qemu_cortex_m3.overlay
+    extra_configs:
+      - CONFIG_WATCHDOG=y
+      - CONFIG_INPUT=y
+      - CONFIG_INPUT_MODE_SYNCHRONOUS=y
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=1000
+      - CONFIG_TEST_SUPERVISOR_FAULT_SCRIPT_ROW_PRESSED=y
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "pnp_supervisor: Start cause: other"
+        - "ZEPHYR FATAL ERROR 4: Kernel panic"
+        - "pnp_supervisor: Fatal error 4\\b"
+        - "restart step: marker 0x504e5046"
+        - "pnp_supervisor: Halting: restart returned -140\\b"
+        - "halt: reason 4, restart steps 1\\b"
+        - "counts at the halt: samples 50, feeds 2, waited 245000 us, restart steps 1, \
+           bus steps 1, bus first yes\\b"
+  # 20 samples in a row that could not be taken: the restart step then, with the one feed of the
+  # wait's start.
+  lib.supervisor.fault.row:
+    extra_dtc_overlay_files:
+      - ../boards/qemu_cortex_m3.overlay
+    extra_configs:
+      - CONFIG_WATCHDOG=y
+      - CONFIG_INPUT=y
+      - CONFIG_INPUT_MODE_SYNCHRONOUS=y
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=1000
+      - CONFIG_TEST_SUPERVISOR_FAULT_SCRIPT_ROW=y
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "pnp_supervisor: Start cause: other"
+        - "ZEPHYR FATAL ERROR 4: Kernel panic"
+        - "pnp_supervisor: Fatal error 4\\b"
+        - "restart step: marker 0x504e5046"
+        - "pnp_supervisor: Halting: restart returned -140\\b"
+        - "halt: reason 4, restart steps 1\\b"
+        - "counts at the halt: samples 20, feeds 1, waited 95000 us, restart steps 1, bus steps 1, \
+           bus first yes\\b"
+  # 19 samples that could not be taken, one released sample, then one more that could not be
+  # taken: a released sample does not end the count, so the 20th that could not be taken ends the
+  # wait, without a release run.
+  lib.supervisor.fault.row_released:
+    extra_dtc_overlay_files:
+      - ../boards/qemu_cortex_m3.overlay
+    extra_configs:
+      - CONFIG_WATCHDOG=y
+      - CONFIG_INPUT=y
+      - CONFIG_INPUT_MODE_SYNCHRONOUS=y
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=1000
+      - CONFIG_TEST_SUPERVISOR_FAULT_SCRIPT_ROW_RELEASED=y
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "pnp_supervisor: Start cause: other"
+        - "ZEPHYR FATAL ERROR 4: Kernel panic"
+        - "pnp_supervisor: Fatal error 4\\b"
+        - "restart step: marker 0x504e5046"
+        - "pnp_supervisor: Halting: restart returned -140\\b"
+        - "halt: reason 4, restart steps 1\\b"
+        - "counts at the halt: samples 21, feeds 1, waited 100000 us, restart steps 1, \
+           bus steps 1, bus first yes\\b"
+  # 10 released samples, one short of a run, then one that could not be taken, 20 times over:
+  # the longest wait without a pressed sample, which the library's check of the watchdog's
+  # timeout counts. The 20th sample that could not be taken ends it.
+  lib.supervisor.fault.alternating:
+    extra_dtc_overlay_files:
+      - ../boards/qemu_cortex_m3.overlay
+    extra_configs:
+      - CONFIG_WATCHDOG=y
+      - CONFIG_INPUT=y
+      - CONFIG_INPUT_MODE_SYNCHRONOUS=y
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=1000
+      - CONFIG_TEST_SUPERVISOR_FAULT_SCRIPT_ALTERNATING=y
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "pnp_supervisor: Start cause: other"
+        - "ZEPHYR FATAL ERROR 4: Kernel panic"
+        - "pnp_supervisor: Fatal error 4\\b"
+        - "restart step: marker 0x504e5046"
+        - "pnp_supervisor: Halting: restart returned -140\\b"
+        - "halt: reason 4, restart steps 1\\b"
+        - "counts at the halt: samples 220, feeds 1, waited 1095000 us, restart steps 1, \
+           bus steps 1, bus first yes\\b"
+  # A button that failed its initialisation: the restart step at once, with no sample and no
+  # feed, although the watchdog is armed.
+  lib.supervisor.fault.button_fails:
+    extra_dtc_overlay_files:
+      - ../boards/qemu_cortex_m3.overlay
+    extra_configs:
+      - CONFIG_WATCHDOG=y
+      - CONFIG_INPUT=y
+      - CONFIG_INPUT_MODE_SYNCHRONOUS=y
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=1000
+      - CONFIG_TEST_SUPERVISOR_BUTTON_FAILS=y
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "pnp_supervisor: Start cause: other"
+        - "pnp_supervisor: Button test-button not ready"
+        - "ZEPHYR FATAL ERROR 4: Kernel panic"
+        - "pnp_supervisor: Fatal error 4\\b"
+        - "restart step: marker 0x504e5046"
+        - "pnp_supervisor: Halting: restart returned -140\\b"
+        - "halt: reason 4, restart steps 1\\b"
+        - "counts at the halt: samples 0, feeds 0, waited 0 us, restart steps 1, bus steps 1, \
+           bus first yes\\b"
+  # The loop guard with the button: pressed twice, released three times, unreadable twice,
+  # pressed once, then released. A feed for each pressed sample and none at the start, no restart
+  # step, and the loop goes on past the script: the sample step prints the counts 4 released
+  # samples after it.
+  lib.supervisor.fault.loop_guard_button:
+    extra_dtc_overlay_files:
+      - ../boards/qemu_cortex_m3.overlay
+    extra_configs:
+      - CONFIG_WATCHDOG=y
+      - CONFIG_INPUT=y
+      - CONFIG_INPUT_MODE_SYNCHRONOUS=y
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=1000
+      - CONFIG_TEST_SUPERVISOR_FAULT_CAPTURE=y
+      - CONFIG_TEST_SUPERVISOR_FAULT_SCRIPT_MIXED=y
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "pnp_supervisor: Start cause: fault"
+        - "ZEPHYR FATAL ERROR 4: Kernel panic"
+        - "pnp_supervisor: Fatal error 4\\b"
+        - "pnp_supervisor: Halting: this start followed a fault"
+        - "counts in the loop: samples 13, feeds 3, waited 60000 us, restart steps 0, \
+           bus steps 1, bus first yes\\b"
+  # A processor fault at the first sample, inside the handler, enters the handler again: it
+  # halts at once, with no further sample, no feed after the first and no restart step.
+  lib.supervisor.fault.second_entry:
+    extra_dtc_overlay_files:
+      - ../boards/qemu_cortex_m3.overlay
+    extra_configs:
+      - CONFIG_WATCHDOG=y
+      - CONFIG_INPUT=y
+      - CONFIG_INPUT_MODE_SYNCHRONOUS=y
+      - CONFIG_SYS_CLOCK_TICKS_PER_SEC=1000
+      - CONFIG_TEST_SUPERVISOR_FAULT_SCRIPT_SECOND_ENTRY=y
+    harness_config:
+      type: multi_line
+      ordered: true
+      regex:
+        - "pnp_supervisor: Start cause: other"
+        - "ZEPHYR FATAL ERROR 4: Kernel panic"
+        - "pnp_supervisor: Fatal error 4\\b"
+        - "Attempt to execute undefined instruction"
+        - "ZEPHYR FATAL ERROR 36: "
+        - "Fault during interrupt handling"
+        - "halt: reason 36, restart steps 0\\b"
+        - "counts at the halt: samples 1, feeds 1, waited 0 us, restart steps 0, bus steps 1, \
+           bus first yes\\b"

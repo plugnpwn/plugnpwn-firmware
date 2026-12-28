@@ -220,13 +220,22 @@ board but has not run there.
 
 A library under `lib/supervisor/` reads the cause of the latest start from the chip's reset
 records, can arm the hardware watchdog and feed it from a thread of its own, and restarts
-the device through the chip's boot ROM once the device's button has been released: a restart
-with the button held would start the USB boot loader. As an option it also restarts the
-device at once after a fatal error, without waiting for the button, so that the next start
-reads as a start after a fault; a fatal error in such a start halts the device, and only the
-watchdog, when it is armed, restarts it. The application arms the watchdog and, outside its
-debug configuration, uses the restart after a fatal error. The library has run only in
-emulation, in QEMU. It builds for the device's board but has not run there.
+the device through the chip's boot ROM once the device's button has been released and, where
+the library samples the button's line directly, a last sample of the line reads released: a
+restart with the button held would start the USB boot loader. As an option it also restarts
+the device after a fatal error, so that the next start reads as a start after a fault. It
+then takes the device off the USB bus at once, so that the host does not keep the keyboard's
+last keys down, reads the button's line itself and restarts once the line has read released
+across the settle time. It restarts at once without a chosen button, after a fault before
+the library's start-up, with a button that failed to start and where the line gives no
+direct sample, and without a release run after 20 samples that could not be taken with no
+pressed sample between them. Its wait feeds the watchdog once as it starts and then at every
+sample that reads pressed. A fatal error in a start after a fault halts the device, and only
+the watchdog, when it is armed, restarts it; where the library samples the line, a button
+that reads pressed in that halt holds the reset back until a whole timeout after the last
+pressed sample. The application arms the watchdog and, outside its debug configuration, uses
+the restart after a fatal error. The library has run only in emulation, in QEMU. It builds
+for the device's board but has not run there.
 
 A library under `lib/usb_device/` holds the device's one context of the USB device stack and
 presents a set of functions to the USB host: the keyboard, a drive, or both, with vendor and

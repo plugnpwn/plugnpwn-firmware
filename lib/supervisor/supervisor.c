@@ -9,11 +9,19 @@
  * cooperative thread feeds it from a periodic timer, so no preemptible thread can delay a feed,
  * however long it runs. The button chosen as plugnpwn,button is tracked from its key events,
  * which its driver delivers synchronously, and a restart waits until it has been released for
- * the settle time, counted only while the wait wakes on time.
+ * the settle time, counted only while the wait wakes on time; where the SoC's port samples the
+ * line, one raw sample then confirms the release right before the reset.
  *
- * With CONFIG_PNP_SUPERVISOR_FAULT_RESTART the library's handler of fatal errors restarts the
- * chip at once with a marker of its own, unless this start followed such a restart: then it
- * halts, and only the watchdog, when armed, restarts the chip.
+ * With CONFIG_PNP_SUPERVISOR_FAULT_RESTART the library's handler of fatal errors takes the device
+ * off the USB bus at once, and restarts the chip with a marker of its own once the button's line
+ * has read released across the settle time. It restarts at once without a chosen button, after a
+ * fault before the library's start-up step, with a button that failed to start and where the port
+ * gives no direct sample of the line, and without a release run after 20 samples that could not
+ * be taken with no pressed sample between them. In a start that followed such a restart the
+ * handler halts instead, and only the watchdog, when armed, restarts the chip. The handler's wait
+ * feeds the watchdog once as it starts and then at every sample that reads pressed, and the halt
+ * at every pressed sample. With interrupts locked the handler can neither sleep nor receive the
+ * button's events, so it samples the line and waits through the SoC's port.
  */
 
 #include <errno.h>
@@ -27,6 +35,7 @@
 #include <zephyr/fatal.h>
 #include <zephyr/init.h>
 #include <zephyr/input/input.h>
+#include <zephyr/irq.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/logging/log_ctrl.h>
@@ -158,6 +167,26 @@ __weak int pnp_supervisor_arch_reboot(uint32_t marker)
 	ARG_UNUSED(marker);
 
 	return -ENOTSUP;
+}
+
+/* A SoC or a button without a direct sample of the line. */
+__weak int pnp_supervisor_arch_button_sample(void)
+{
+	return -ENOTSUP;
+}
+
+/*
+ * Needs the kernel's system timer. It serves a port that samples the line but has no delay of
+ * its own: the library calls no delay where the sample answers -ENOTSUP.
+ */
+__weak void pnp_supervisor_arch_delay(uint32_t us)
+{
+	k_busy_wait(us);
+}
+
+/* A SoC without a port leaves the bus to its device stack. */
+__weak void pnp_supervisor_arch_bus_leave(void)
+{
 }
 
 static int supervisor_capture(void)
@@ -424,9 +453,19 @@ static int wait_released(k_timepoint_t end)
 	return -EAGAIN;
 }
 
+/*
+ * A press that began a few milliseconds before the settle time ended is still in its driver's
+ * debounce, and no event tells of it yet. So the line is read once more, raw, with interrupts
+ * locked, and the reboot follows inside the same lock. A pressed sample, or one that could not be
+ * taken, starts the settle time again, as an event does. One raw sample can still read released
+ * while a press that has just begun bounces, and a press that begins after it, between the
+ * sample and the reset, is not seen.
+ */
 static int restart_released(k_timeout_t release)
 {
 	k_timepoint_t end = sys_timepoint_calc(release);
+	unsigned int key;
+	int level;
 	int ret;
 
 	if (!button_ready) {
@@ -437,9 +476,21 @@ static int restart_released(k_timeout_t release)
 		return -EAGAIN;
 	}
 
-	ret = wait_released(end);
-	if (ret == 0) {
-		ret = pnp_supervisor_arch_reboot(PNP_START_RESTART_MARKER);
+	while (true) {
+		ret = wait_released(end);
+		if (ret != 0) {
+			break;
+		}
+
+		key = irq_lock();
+		level = pnp_supervisor_arch_button_sample();
+		/* A line without a direct sample restarts on its events alone. */
+		if ((level == 0) || (level == -ENOTSUP)) {
+			ret = pnp_supervisor_arch_reboot(PNP_START_RESTART_MARKER);
+			irq_unlock(key);
+			break;
+		}
+		irq_unlock(key);
 	}
 
 	(void)k_mutex_unlock(&restart_lock);
@@ -468,15 +519,196 @@ int pnp_supervisor_restart(k_timeout_t release)
 
 #if defined(CONFIG_PNP_SUPERVISOR_FAULT_RESTART)
 
+/* The handler's wait and its loop exist only with a chosen button. */
+#if DT_HAS_CHOSEN(plugnpwn_button)
+
+/*
+ * The handler samples the line every 5 ms, the period at which the button's driver polls it. A
+ * shorter period buys nothing, since a change counts only after the settle time, which the check
+ * above keeps above the driver's debounce time, and a sample of the BOOTSEL button takes the
+ * flash's chip select, which the button shares, from the flash for a moment.
+ */
+#define RAW_PERIOD_MS 5
+
+/* The release run: a sample at each end of the settle time and every period in between. */
+#define RAW_RUN (DIV_ROUND_UP(CONFIG_PNP_SUPERVISOR_SETTLE_MS, RAW_PERIOD_MS) + 1)
+
+/*
+ * The samples that could not be taken, with no pressed sample between them, that end the wait: a
+ * tenth of a second when they come in a row.
+ */
+#define RAW_UNREADABLE_LIMIT 20
+
+#if defined(CONFIG_PNP_SUPERVISOR_WATCHDOG)
+/*
+ * The wait feeds the watchdog when it starts and at every pressed sample. Without a pressed sample
+ * it ends at the latest with the last of RAW_UNREADABLE_LIMIT samples that could not be taken, and
+ * fewer than RAW_RUN released samples come before each of them, since a whole run ends the wait.
+ * So at most RAW_UNREADABLE_LIMIT times RAW_RUN periods pass from a feed to the end of the wait,
+ * and the timeout must hold twice that. The check counts periods of RAW_PERIOD_MS: where the
+ * delay's timer does not count, a period can last longer, and the watchdog can then reset the
+ * chip, without the marker, before the wait ends. The options' ranges allow values that break the
+ * check.
+ */
+BUILD_ASSERT(CONFIG_PNP_SUPERVISOR_TIMEOUT_MS >=
+		     (2 * RAW_UNREADABLE_LIMIT * RAW_RUN * RAW_PERIOD_MS),
+	     "With CONFIG_PNP_SUPERVISOR_FAULT_RESTART, CONFIG_PNP_SUPERVISOR_TIMEOUT_MS must be "
+	     "at least 200 ms for each sample of the handler's release run, which has "
+	     "CONFIG_PNP_SUPERVISOR_SETTLE_MS / 5 samples, rounded up, and one more");
+#endif
+
+/*
+ * Whether the library has installed the watchdog's timeout. The watchdog then runs, unless its
+ * set-up failed: whether a failed set-up started it, the library cannot tell.
+ */
+static bool fault_watchdog_armed(void)
+{
+	/* wdt_channel exists only with CONFIG_PNP_SUPERVISOR_WATCHDOG. */
+#if defined(CONFIG_PNP_SUPERVISOR_WATCHDOG)
+	return wdt_channel >= 0;
+#else
+	return false;
+#endif
+}
+
+/* Feeds the watchdog once the library has installed its timeout, and writes nothing before. */
+static void fault_feed(void)
+{
+	/* wdt_dev and wdt_channel exist only with CONFIG_PNP_SUPERVISOR_WATCHDOG. */
+#if defined(CONFIG_PNP_SUPERVISOR_WATCHDOG)
+	if (wdt_channel >= 0) {
+		(void)wdt_feed(wdt_dev, wdt_channel);
+	}
+#endif
+}
+
+/*
+ * Waits, with interrupts locked, until the line has read released across the settle time. A
+ * pressed sample starts the run again and feeds the watchdog, so that neither the restart nor the
+ * watchdog resets the chip while the line reads pressed. A sample that could not be taken starts
+ * the run again and feeds nothing. Only a pressed sample ends the count of them, and a released
+ * one leaves it as it is: 20 with no pressed sample between them end the wait, so that a line that
+ * cannot be read, always or now and then, does not hold the restart back.
+ */
+static int raw_wait_released(void)
+{
+	uint32_t run = 0U;
+	uint32_t unreadable = 0U;
+
+	while (true) {
+		int level = pnp_supervisor_arch_button_sample();
+
+		switch (level) {
+		case 0:
+			/* The count of samples that could not be taken stays as it is. */
+			run++;
+			if (run == RAW_RUN) {
+				return 0;
+			}
+			break;
+		case 1:
+			unreadable = 0U;
+			run = 0U;
+			fault_feed();
+			break;
+		case -EBUSY:
+			run = 0U;
+			unreadable++;
+			if (unreadable == RAW_UNREADABLE_LIMIT) {
+				return -EBUSY;
+			}
+			break;
+		default:
+			/* -ENOTSUP: no direct sample of this line. */
+			return level;
+		}
+
+		pnp_supervisor_arch_delay(RAW_PERIOD_MS * USEC_PER_MSEC);
+	}
+}
+
+/*
+ * The loop guard's halt, once the library has installed the watchdog's timeout. A pressed sample
+ * feeds the watchdog; a released one and one that could not be taken feed nothing, so the
+ * watchdog resets the chip a whole timeout after the last pressed sample, and samples that cannot
+ * be taken let the timeout run. There is no feed at the start: the halt ends as soon as the
+ * watchdog allows. After a failed set-up the loop samples and feeds a watchdog that may not run,
+ * and the chip then stays stopped until the power goes, as in the plain halt. Returns only when
+ * the line gives no direct sample.
+ */
+static void fault_hold(void)
+{
+	while (true) {
+		int level = pnp_supervisor_arch_button_sample();
+
+		switch (level) {
+		case 1:
+			fault_feed();
+			break;
+		case 0:
+		case -EBUSY:
+			/* The timeout runs on. */
+			break;
+		default:
+			/* -ENOTSUP: no direct sample of this line. */
+			return;
+		}
+
+		pnp_supervisor_arch_delay(RAW_PERIOD_MS * USEC_PER_MSEC);
+	}
+}
+
+#endif /* DT_HAS_CHOSEN(plugnpwn_button) */
+
 /*
  * Replaces the kernel's handler, which halts. It runs in the context of the error with interrupts
  * locked, so it uses nothing that blocks or needs an interrupt, and it reads the start cause that
- * the capture wrote before any driver started; a fault before the capture reads OTHER and
- * restarts the chip. It never returns: the kernel would then go on without the thread that failed.
+ * the capture wrote before any driver started; a fault before the capture reads OTHER. It never
+ * returns: the kernel would then go on without the thread that failed.
+ *
+ * The chip's boot ROM starts its USB boot loader when the button is down at a reset, so the
+ * handler waits until the button's line has read released across the settle time before it
+ * restarts the chip. It feeds the watchdog once as the wait starts and then at every pressed
+ * sample, although it is no thread: it never returns, so its feed says nothing about the system
+ * and keeps nothing else alive: it only holds the reset back, in that wait and in the loop
+ * guard's halt, which feeds it at every pressed sample as well, but not as it starts.
+ *
+ * Limits. A reset that the firmware does not start, such as the watchdog's after a hang, is
+ * outside this rule. In a start that did not follow a fault, the handler restarts the chip at
+ * once without a chosen button, after a fault before the library's start-up step, with a button
+ * that failed to start and with a button that gives no direct sample, and without a release run
+ * after 20 samples that could not be taken with no pressed sample between them. A fault inside a
+ * sample of the BOOTSEL button leaves the flash's chip select, which that button shares, taken
+ * from the flash: the armed watchdog then resets the chip, and before the watchdog is armed, at a
+ * later level of initialisation than the one from which the button's driver samples, the chip
+ * stays stopped until the power goes. Any other fault inside the handler ends in the halt or in
+ * the core's lockup, and the watchdog's reset then does not watch the button. A debugger that
+ * halts the chip in the handler's wait or in the loop guard can stop it inside a sample, which the
+ * button's driver forbids: reset the chip then instead of resuming it. The RP2350 HAL's panic()
+ * halts through k_fatal_halt() without this handler.
  */
 void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf)
 {
+	/* Set at the first entry: a fault in the handler can enter it again, from an exception. */
+	static volatile bool entered;
+
 	ARG_UNUSED(esf);
+
+	/*
+	 * Code that has just failed samples, feeds and restarts nothing: the halt comes at once,
+	 * and the armed watchdog ends it.
+	 */
+	if (entered) {
+		k_fatal_halt(reason);
+	}
+	entered = true;
+
+	/*
+	 * Before the log and before any wait: a keyboard reports only changes, so a host keeps the
+	 * keys of the last report down, and repeats them, for as long as a device that has stopped
+	 * stays on the bus, and the wait lasts as long as the button is held.
+	 */
+	pnp_supervisor_arch_bus_leave();
 
 	LOG_PANIC();
 	LOG_ERR("Fatal error %u", reason);
@@ -487,9 +719,38 @@ void k_sys_fatal_error_handler(unsigned int reason, const struct arch_esf *esf)
 		 * halts, and only the watchdog, when armed, restarts the chip.
 		 */
 		LOG_ERR("Halting: this start followed a fault");
+		/* button_ready and the handler's loop exist only with a chosen button. */
+#if DT_HAS_CHOSEN(plugnpwn_button)
+		/*
+		 * The loop needs the button ready and the watchdog's timeout installed. The
+		 * watchdog then runs, unless its set-up failed: whether it runs after that, the
+		 * library cannot tell.
+		 */
+		if (button_ready && fault_watchdog_armed()) {
+			fault_hold();
+		}
+#endif
 	} else {
-		/* Does not return when the reset succeeds, and cannot wait for the button. */
-		int ret = pnp_supervisor_arch_reboot(PNP_START_FAULT_MARKER);
+		int ret;
+
+		/* button_ready and the handler's wait exist only with a chosen button. */
+#if DT_HAS_CHOSEN(plugnpwn_button)
+		/*
+		 * Without button_ready, after a fault before the library's start-up step or with a
+		 * button that failed to start, the restart comes at once. Otherwise the feed lets
+		 * this restart, with its marker, come before a reset by the watchdog, which would
+		 * carry none. The restart follows whatever the wait returns: at once when the line
+		 * gives no direct sample, and without a release run after 20 samples that could not
+		 * be taken with no pressed sample between them.
+		 */
+		if (button_ready) {
+			fault_feed();
+			(void)raw_wait_released();
+		}
+#endif
+
+		/* Does not return when the reset succeeds. */
+		ret = pnp_supervisor_arch_reboot(PNP_START_FAULT_MARKER);
 
 		LOG_ERR("Halting: restart returned %d", ret);
 	}

@@ -26,10 +26,13 @@ config BRINGUP_START_CAUSE_ACTION_PANIC
 	bool "panic: a fatal error, after which the library restarts the chip"
 	help
 	  A kernel panic in the main thread. The library's handler of fatal
-	  errors restarts the chip through the boot ROM at once. The start
-	  that follows reads as a start after a fault and panics again: there
-	  the handler halts, and the watchdog resets the chip once its
-	  time-out runs out.
+	  errors restarts the chip through the boot ROM once the button's line
+	  has read released across the library's settle time: while the line
+	  reads pressed there is no restart. The start that follows reads as a
+	  start after a fault and panics again: there the handler halts, and
+	  the watchdog resets the chip once its time-out runs out. While the
+	  line reads pressed in that halt the handler feeds the watchdog, so
+	  the reset waits for the release as well.
 
 config BRINGUP_START_CAUSE_ACTION_HANG
 	bool "hang: interrupts locked until the watchdog resets the chip"

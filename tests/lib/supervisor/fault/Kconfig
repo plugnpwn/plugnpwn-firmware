@@ -17,4 +17,86 @@ config TEST_SUPERVISOR_FAULT_CPU
 	  The test raises its fatal error with an undefined instruction, a
 	  processor fault, instead of with k_panic().
 
+config TEST_SUPERVISOR_BUTTON_FAILS
+	bool "Button that fails to initialise"
+	help
+	  The test's button returns an error from its initialisation, so it is
+	  never ready.
+
+choice TEST_SUPERVISOR_FAULT_SCRIPT
+	prompt "Raw samples of the button's line"
+	default TEST_SUPERVISOR_FAULT_SCRIPT_NONE
+	help
+	  The levels that the test's sample step gives the handler, in order,
+	  for a build whose overlay chooses the test's button. Once a script
+	  has run out the step reads released four times more, and at the
+	  call after that it prints the counts and stops with interrupts
+	  locked, which is how the suite ends a wait that goes on. The scripts
+	  are written for the release run of the default settle time, 11
+	  samples, and the handler's limit of 20 samples that could not be
+	  taken.
+
+config TEST_SUPERVISOR_FAULT_SCRIPT_NONE
+	bool "none: no level"
+	help
+	  No level of its own: the step reads released four times, then
+	  prints the counts and stops. The scenario of the button that fails
+	  takes it, since the handler must not sample there.
+
+config TEST_SUPERVISOR_FAULT_SCRIPT_RELEASED
+	bool "released: released from the first sample"
+	help
+	  Released 11 times, one release run.
+
+config TEST_SUPERVISOR_FAULT_SCRIPT_PRESSED
+	bool "pressed: pressed three times, then released"
+	help
+	  Pressed 3 times, then released 11 times.
+
+config TEST_SUPERVISOR_FAULT_SCRIPT_RUN_PRESSED
+	bool "run_pressed: a release run that one pressed sample breaks"
+	help
+	  Released 10 times, pressed once, then released.
+
+config TEST_SUPERVISOR_FAULT_SCRIPT_RUN_UNREADABLE
+	bool "run_unreadable: a release run that one unreadable sample breaks"
+	help
+	  Released 10 times, unreadable once, then released.
+
+config TEST_SUPERVISOR_FAULT_SCRIPT_ROW_PRESSED
+	bool "row_pressed: an unreadable row that one pressed sample breaks"
+	help
+	  Unreadable 19 times, pressed once, unreadable 19 times, then
+	  released.
+
+config TEST_SUPERVISOR_FAULT_SCRIPT_ROW
+	bool "row: unreadable 20 times"
+	help
+	  Unreadable 20 times in a row, the handler's limit.
+
+config TEST_SUPERVISOR_FAULT_SCRIPT_ROW_RELEASED
+	bool "row_released: an unreadable row that one released sample splits"
+	help
+	  Unreadable 19 times, released once, unreadable once.
+
+config TEST_SUPERVISOR_FAULT_SCRIPT_ALTERNATING
+	bool "alternating: short release runs, each ended by an unreadable sample"
+	help
+	  Released 10 times, then unreadable once, and that 20 times over.
+
+config TEST_SUPERVISOR_FAULT_SCRIPT_MIXED
+	bool "mixed: pressed, released and unreadable samples"
+	help
+	  Pressed twice, released three times, unreadable twice, pressed
+	  once, then released.
+
+config TEST_SUPERVISOR_FAULT_SCRIPT_SECOND_ENTRY
+	bool "second_entry: a processor fault at the first sample"
+	depends on CPU_CORTEX_M
+	help
+	  The step raises a processor fault with an undefined instruction at
+	  its first call, inside the handler.
+
+endchoice
+
 source "Kconfig.zephyr"

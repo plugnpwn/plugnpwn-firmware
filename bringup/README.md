@@ -34,7 +34,9 @@ west build -b plugnpwn/rp2350a/m33_0 -d build/boot_marker bringup/boot_marker
 ```
 
 The image to program is `zephyr/zephyr.uf2` in the build directory.
-`west twister -T bringup --integration` builds every image for the boards it names.
+`west twister -T bringup --integration` builds every image for the boards it names. It also
+builds two configurations of `usb_device` for `qemu_cortex_m3` and runs them in QEMU, on
+Zephyr's virtual USB controllers.
 
 For one diagnostic measurement, the snippet `clk-sys-125mhz` runs the PlugnPwn board's
 system clock at 125 MHz instead of 150 MHz: add `-S clk-sys-125mhz` to the build command of

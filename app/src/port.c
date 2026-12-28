@@ -9,8 +9,18 @@
  * take it, however long that takes: the keyboard configured, the bus
  * awake and the hold-off passed. It then waits until it has finished,
  * and goes again when the keyboard library reports it cancelled rather
- * than taken. Without the keyboard a report is dropped at once. An
- * attack mode statement presents its persona. The LED commands and
+ * than taken, or refuses it, after a short pause where the refusal has
+ * no state to wait for. While the keyboard is presented and no end is
+ * requested, the port drops no report, as a dropped report leaves a hole
+ * in the text or a key down at the host. A refusal that never ends, like a
+ * host that never takes a report, holds the payload until an end is
+ * requested: that standstill is the safer failure. The button's default
+ * action requests an end, unless the payload has disabled the button, or
+ * the variable that a handler's definition sets is not 0 and the payload
+ * has not ended with a fault; then only a new power-on ends the
+ * standstill. Without the keyboard a report is dropped at once.
+ *
+ * An attack mode statement presents its persona. The LED commands and
  * flags go to the status LED, and the current persona answers
  * the reserved variables that describe it. The storage state answers the
  * storage time-out with the time left and the storage activity, and takes a
@@ -86,6 +96,17 @@ LOG_MODULE_DECLARE(app, CONFIG_APP_LOG_LEVEL);
 /* $_EXFIL_MODE_ENABLED. */
 #define RESERVED_EXFIL_MODE 0x4297U
 
+/*
+ * The longest pause before a refused report goes again, or up to the kernel's
+ * next tick where a tick is longer. It is no minimum: an event of the runner
+ * ends it sooner. Each early end takes an event posted since the last wait, or
+ * a deadline of the runner that has passed, which the look after the wait ends
+ * or moves later, so the tries do not spin. The start's test suite,
+ * tests/app/start, keeps a copy of the value for its bound on the last try
+ * before a press: the two change together.
+ */
+#define REFUSED_PAUSE_MS 2
+
 BUILD_ASSERT(PNP_VM_REPORT_SIZE == PNP_USB_KEYBOARD_REPORT_SIZE,
 	     "the machine's reports must be the keyboard's");
 
@@ -117,7 +138,11 @@ static bool report_is_empty(const uint8_t report[PNP_VM_REPORT_SIZE])
 
 /*
  * The first wait of a report: until the keyboard is ready, the bus awake and
- * the hold-off passed. Returns false when an end is requested.
+ * the hold-off passed. Returns false when an end is requested first, the only
+ * end of a wait that the host never satisfies: the button's default action
+ * requests one, unless the payload has disabled the button, or the variable
+ * that a handler's definition sets is not 0 and the payload has not ended with
+ * a fault.
  */
 static bool report_wait_host(void)
 {
@@ -137,7 +162,11 @@ static bool report_wait_host(void)
 
 /*
  * The second wait: until the report has finished. Returns what the keyboard
- * library reports of it, or -EAGAIN when an end is requested first.
+ * library reports of it, or -EAGAIN when an end is requested first, the only
+ * end of a wait for a report that never finishes: the button's default action
+ * requests one, unless the payload has disabled the button, or the variable
+ * that a handler's definition sets is not 0 and the payload has not ended with
+ * a fault.
  */
 static int report_wait_finished(void)
 {
@@ -153,6 +182,7 @@ static int report_wait_finished(void)
 
 static void port_report(void *ctx, const uint8_t report[PNP_VM_REPORT_SIZE])
 {
+	bool warned = false;
 	int err;
 
 	ARG_UNUSED(ctx);
@@ -170,16 +200,52 @@ static void port_report(void *ctx, const uint8_t report[PNP_VM_REPORT_SIZE])
 			return;
 		}
 
+		/*
+		 * Each refusal is handled by what it means, and none drops the
+		 * report: an end request ends the standstill, and the button's
+		 * default action makes one unless the payload has disabled the
+		 * button, or the variable that a handler's definition sets is
+		 * not 0 and the payload has not ended with a fault.
+		 */
 		err = pnp_usb_keyboard_send(report);
 		if ((err == -EACCES) || (err == -EPERM)) {
-			/* The keyboard left the configuration, or the bus suspended. */
+			/*
+			 * The keyboard left the configuration, or the bus suspended:
+			 * the first wait holds the report until the host can take it.
+			 */
+			continue;
+		}
+
+		if (err == -EBUSY) {
+			/*
+			 * A report is still in flight, and only the wait for its
+			 * completion clears that, not a pause. None can be today: this
+			 * port is the library's only sender, waits for the completion
+			 * of each report, leaves that wait early only for an end
+			 * request, and sends nothing once an end is requested. The
+			 * report goes once the one in flight has finished.
+			 */
+			(void)report_wait_finished();
 			continue;
 		}
 
 		if (err != 0) {
-			/* No state to wait for: the report is lost. */
-			LOG_WRN("report dropped (%d)", err);
-			return;
+			/*
+			 * No state to wait for: the report goes again after a pause,
+			 * however often the library refuses it, until it is sent or an
+			 * end is requested. A bus reset, or the host's taking the
+			 * configuration back, between the checks of the class and of
+			 * the controller gives -ENODEV: the look after the pause then
+			 * finds the keyboard out of the configuration. One warning
+			 * tells of the refusals.
+			 */
+			if (!warned) {
+				LOG_WRN("report refused (%d): trying it again", err);
+				warned = true;
+			}
+
+			start_wait(k_uptime_get() + REFUSED_PAUSE_MS);
+			continue;
 		}
 
 		last_empty = report_is_empty(report);

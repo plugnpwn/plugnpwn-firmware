@@ -130,6 +130,18 @@ tests:
   app.start.refused_submit:
     extra_configs:
       - CONFIG_TEST_START_REFUSED_SUBMIT=y
+  app.start.refused_row:
+    extra_configs:
+      - CONFIG_TEST_START_REFUSED_ROW=y
+  app.start.refused_nodev:
+    extra_configs:
+      - CONFIG_TEST_START_REFUSED_NODEV=y
+  app.start.refused_busy:
+    extra_configs:
+      - CONFIG_TEST_START_REFUSED_BUSY=y
+  app.start.refused_release:
+    extra_configs:
+      - CONFIG_TEST_START_REFUSED_RELEASE=y
   app.start.udc_errors:
     extra_configs:
       - CONFIG_TEST_START_UDC_ERRORS=y
@@ -485,6 +497,9 @@ tests:
   app.start.button_reset_report:
     extra_configs:
       - CONFIG_TEST_START_BUTTON_RESET_REPORT=y
+  app.start.refused_forever:
+    extra_configs:
+      - CONFIG_TEST_START_REFUSED_FOREVER=y
   app.start.button_write_lent:
     extra_configs:
       - CONFIG_TEST_START_BUTTON_WRITE_LENT=y

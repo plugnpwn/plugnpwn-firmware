@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 tests:
-  # The RP2350's capture of the reset records and its restart, linked for the board.
+  # The RP2350's capture of the reset records, its restart and its raw sample of the BOOTSEL
+  # button, linked for the board.
   lib.supervisor.board:
     build_only: true
     tags:
@@ -11,7 +12,9 @@ tests:
       - plugnpwn/rp2350a/m33_0
     integration_platforms:
       - plugnpwn/rp2350a/m33_0
-  # The same with the library's handler of fatal errors, which restarts through the boot ROM.
+  # The same with the library's handler of fatal errors, which takes the device off the USB bus,
+  # waits on the chip's timer until the button's line has read released and restarts through the
+  # boot ROM.
   lib.supervisor.board.fault_restart:
     build_only: true
     extra_configs:

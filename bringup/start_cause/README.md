@@ -9,8 +9,9 @@ Prints at every start what the chip records about the reset that led to it, and 
 of the start that the product's supervisor library derives from those records. The image
 uses the library with the options that the application sets, so the cause it prints is the
 one the application starts from. A build can also make the image start again by itself, a few
-seconds after its first lines, in one of four ways: a fatal error, a hang that the watchdog
-ends, a reboot of the core, or the library's restart, which waits for the button's release.
+seconds after its first lines, in one of four ways: a fatal error, after which the library
+restarts the chip once the button is released, a hang that the watchdog ends, a reboot of the
+core, or the library's restart, which waits for the button's release as well.
 What the chip records after each of them is still to be read at the bench, and this image is
 for that reading.
 
@@ -129,18 +130,21 @@ action returns, `act=<name> returned=<n>` follows.
 
 | Action | What the image does | What is expected next |
 |---|---|---|
-| `panic` | A kernel panic in the main thread | The kernel's lines of a fatal error. The library's handler restarts the chip through the boot ROM a millisecond later, and that reset empties the console's transmit buffer, so the kernel's last line may be cut. Then a start with `cause=fault` and a record that counts one. That start panics again after the delay; this time the handler halts, because the start followed a fault, and no line comes for the rest of the watchdog's time-out. Then a start with `cause=watchdog`, which does not act |
+| `panic` | A kernel panic in the main thread | The kernel's lines of a fatal error. The library's handler first takes a device off the USB bus, which changes nothing in this image, since it never joins the bus; it then reads the button's line every 5 ms and restarts the chip through the boot ROM once the line has read released across the library's settle time, 50 ms with its defaults. A button held at the panic holds the restart back for as long as it is held, with no `alive` line meanwhile. Then a start with `cause=fault` and a record that counts one. That start panics again after the delay; this time the handler halts, because the start followed a fault, and no line comes for the rest of the watchdog's time-out. A button held in that halt holds the watchdog's reset back in the same way. Then a start with `cause=watchdog`, which does not act |
 | `hang` | Locks interrupts and loops for ever | No line until the watchdog's time-out; then a start with `cause=watchdog` |
 | `reboot` | Zephyr's cold reboot | A reset of the core alone, whatever the type asked for. The library's table is expected to read that start as `other`; what `reason` and `chip_reset` hold is what the run is for. The watchdog keeps running through that reset, so `wdt_ctrl` is expected to show it enabled |
 | `restart` | The library's restart, which waits for the button's release | While the button is held: `alive` lines with `button=pressed`, and no restart. After the release: a start with `cause=restart` |
 
 With the library's defaults, which the image keeps, the watchdog's time-out is 8 s and the
-library feeds it every 2 s, so a halt or a hang ends 6 to 8 s after it began. A line that
-differs from this table is a result to write down, not a failure of the board.
+library feeds it every 2 s, so a halt or a hang ends 6 to 8 s after it began. A button held
+in the halt after a fault moves that end to 8 s after the button was last read held. A line
+that differs from this table is a result to write down, not a failure of the board.
 
 For the `restart` action, press the button after line 3 and before the delay runs out, hold
-it through some `alive` lines, then release it. A button held at any other reset starts the
-USB boot loader instead of the image, so press it only there.
+it through some `alive` lines, then release it. For the `panic` action, hold it across the
+panic, and again across the halt in the start that follows, then release it. A button held
+at any other reset, such as the watchdog's after a hang, starts the USB boot loader instead
+of the image, so press it only there.
 
 ## The first run
 
@@ -199,3 +203,6 @@ not describe it.
 - After `restart` and `panic`: `scratch2` to `scratch7` at zero.
 - For `restart`: `button=pressed` in the `alive` lines while the button is held, and no
   restart until its release.
+- For `panic` with the button held: no restart and no line until its release, then a start
+  with `cause=fault`; with the button held in that start's halt, no reset by the watchdog
+  until 8 s after its release.

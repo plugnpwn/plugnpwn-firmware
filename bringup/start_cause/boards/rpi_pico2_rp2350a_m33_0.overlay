@@ -9,7 +9,8 @@
  * The Pico 2's BOOTSEL button is wired as the device's button, on the flash
  * chip-select pad; the board's own devicetree does not describe it. Chosen as
  * the device's button, as on PlugnPwn, it is the button whose release the
- * library's restart waits for and whose level the image prints.
+ * library's restart waits for, whose line the library's handler of fatal
+ * errors reads, and whose level the image prints.
  */
 / {
 	chosen {

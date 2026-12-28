@@ -9,7 +9,8 @@ common:
   integration_platforms:
     - qemu_cortex_m3
 tests:
-  # The table, the watchdog, and the restart with the test's button chosen.
+  # The table, the watchdog, the restart with the test's button chosen and its raw sample of the
+  # line before the reboot, and the RP2350 port's reading of the BOOTSEL button's samples.
   lib.supervisor: {}
   # The start cause from records that the test's capture gives.
   lib.supervisor.capture:

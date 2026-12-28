@@ -10,14 +10,19 @@ config PNP_SUPERVISOR
 	  table. Arms the hardware watchdog of the watchdog0 alias and feeds it
 	  from a thread of its own. Restarts the system through the boot ROM
 	  once the button that the devicetree chooses as plugnpwn,button has
-	  stayed released for CONFIG_PNP_SUPERVISOR_SETTLE_MS, and, with
-	  CONFIG_PNP_SUPERVISOR_FAULT_RESTART, at once after a fatal error.
+	  stayed released for CONFIG_PNP_SUPERVISOR_SETTLE_MS and, where the
+	  SoC's port samples its line, a raw sample of the line reads
+	  released, and, with CONFIG_PNP_SUPERVISOR_FAULT_RESTART, after a
+	  fatal error once the line has read released across that time.
 
 	  The records and the restart exist on the RP2350 only. There the
 	  library refuses CONFIG_RESET_ON_FATAL_ERROR, whose reboot resets the
-	  core alone. A chosen button needs CONFIG_INPUT,
-	  CONFIG_INPUT_MODE_SYNCHRONOUS and CONFIG_TIMEOUT_64BIT, and a tick
-	  rate that is a multiple of 1000 per second.
+	  core alone. The raw sample of the line exists there only for the
+	  BOOTSEL button, with CONFIG_INPUT_RPI_PICO_BOOTSEL: with another
+	  button the restart goes by the button's events alone, and the
+	  handler of fatal errors restarts at once. A chosen button needs
+	  CONFIG_INPUT, CONFIG_INPUT_MODE_SYNCHRONOUS and CONFIG_TIMEOUT_64BIT,
+	  and a tick rate that is a multiple of 1000 per second.
 
 if PNP_SUPERVISOR
 
@@ -32,7 +37,12 @@ config PNP_SUPERVISOR_WATCHDOG
 	  timeout, so the watchdog resets the chip when a fault halts it, or
 	  when a cooperative thread or an interrupt holds the processor for
 	  three quarters of the timeout. A preemptible thread that never blocks
-	  does not delay the feeds.
+	  does not delay the feeds. With CONFIG_PNP_SUPERVISOR_FAULT_RESTART
+	  the handler of fatal errors feeds it as well: once as its wait for
+	  the button starts, and then at every sample of the button's line
+	  that reads pressed, in that wait and in the halt of a start after a
+	  fault, so that the watchdog does not reset the chip while the line
+	  reads pressed either.
 
 config PNP_SUPERVISOR_TIMEOUT_MS
 	int "Watchdog timeout [ms]"
@@ -50,6 +60,22 @@ config PNP_SUPERVISOR_TIMEOUT_MS
 	  that the USB mass-storage class issues at once, and in a cooperative
 	  thread they keep the feeder from running. The time of the polls is
 	  the unknown part of the margin: it is to be measured on the board.
+
+	  With CONFIG_PNP_SUPERVISOR_FAULT_RESTART and a chosen button the
+	  build also refuses a timeout shorter than 200 ms for each sample of
+	  the handler's release run, which has
+	  CONFIG_PNP_SUPERVISOR_SETTLE_MS / 5 samples, rounded up, and one
+	  more: 2200 ms with the default settle time, and the default timeout
+	  passes for a settle time of up to 195 ms. The handler's wait for the
+	  button feeds the watchdog when it starts and at each pressed sample.
+	  Without a pressed sample it ends at the latest with the 20th sample
+	  that could not be taken, and fewer released samples than a release
+	  run come before each of them, so at most 20 periods of 5 ms for each
+	  sample of the run pass from a feed to the end of the wait. The
+	  timeout must hold twice that. A period lasts 5 ms while the delay's
+	  timer counts: where it does not count, a period can last longer, and
+	  the watchdog can then reset the chip, without the marker, before the
+	  wait ends.
 
 config PNP_SUPERVISOR_PRIORITY
 	int "Priority of the watchdog's feeder thread"
@@ -82,31 +108,49 @@ config PNP_SUPERVISOR_SETTLE_MS
 	  plus those 10 ms, the longest hold that the wait does not notice, so
 	  that a press in progress has been reported. The build checks this
 	  for a button whose binding gives them as debounce-down-ms and
-	  poll-period-ms.
+	  poll-period-ms. Where the SoC's port samples the line, a raw sample
+	  then confirms the release right before the reset, and after a fatal
+	  error the handler samples the line itself every 5 ms instead, and
+	  restarts once every sample across this time has read released.
 
 config PNP_SUPERVISOR_FAULT_RESTART
 	bool "Restart after a fatal error"
 	help
 	  Defines the kernel's handler of fatal errors. The handler runs in
-	  the context of the error, with interrupts locked: it puts the log in
-	  panic mode, logs the reason and restarts the system at once with a
-	  marker of its own, so that the next start reads as
-	  PNP_START_CAUSE_FAULT. It cannot wait for the button's release: a
-	  fault while the button is held restarts the chip with the button
-	  held, as a reset by the watchdog does.
+	  the context of the error, with interrupts locked. It first takes the
+	  device off the USB bus, since a host keeps the keys of a keyboard's
+	  last report down for as long as the device stays on the bus, then
+	  puts the log in panic mode and logs the reason. It reads the chosen
+	  button's line itself, through the SoC's port, every 5 ms, and
+	  restarts the system with a marker of its own once the line has read
+	  released across CONFIG_PNP_SUPERVISOR_SETTLE_MS, so that the next
+	  start reads as PNP_START_CAUSE_FAULT. It feeds the watchdog once as
+	  its wait starts and then at every sample that reads pressed, and a
+	  pressed sample starts the settle time again. It restarts at once
+	  without a chosen button, after a fault that came before the
+	  library's start-up, with a button that failed to start and where the
+	  port gives no direct sample of the line. After 20 samples that could
+	  not be taken, with no pressed sample between them, it restarts
+	  without a release run: a tenth of a second when they come in a row.
 
 	  In a start whose cause is PNP_START_CAUSE_FAULT the handler does not
 	  restart: it halts, and only the watchdog, when it is armed, restarts
-	  the chip. A fault that comes back at every start then makes the
-	  handler restart the chip at most once per watchdog timeout instead
-	  of as fast as the chip boots; without an armed watchdog the second
-	  fault halts until the power goes. The handler also halts when the
-	  restart returns, as on a SoC without a restart. It never returns to
-	  the kernel, which would then go on without the thread that failed.
+	  the chip. The halt feeds the watchdog at every sample of the line
+	  that reads pressed, and not as it starts, so a button that reads
+	  pressed holds the reset back until a whole timeout after the last
+	  pressed sample. A fault that comes back at every start then makes
+	  the handler restart the chip at most once per watchdog timeout
+	  instead of as fast as the chip boots; without an armed watchdog the
+	  second fault halts until the power goes. The handler also halts when
+	  the restart returns, as on a SoC without a restart, and at once when
+	  a fault inside it enters it again. It never returns to the kernel,
+	  which would then go on without the thread that failed.
 
 	  Set it only in an application that is ready for a start with this
-	  cause. Without it the kernel's own handler stays, and a test or an
-	  application may define its own.
+	  cause. Without it the kernel's own handler stays, which halts: the
+	  armed watchdog then resets the chip whatever the button does, and
+	  the device stays on the bus until then. A test or an application may
+	  define its own handler.
 
 module = PNP_SUPERVISOR
 module-str = supervisor

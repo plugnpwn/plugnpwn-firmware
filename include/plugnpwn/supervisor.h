@@ -13,16 +13,28 @@
  * feeds it from a cooperative thread of its own, so the watchdog does not
  * depend on the progress of the application's work. Its restart resets the
  * system through the boot ROM once the button that the devicetree chooses as
- * @c plugnpwn,button has stayed released for a settle time: a reset with that
- * button down would start the USB boot loader. A reset by the watchdog itself
- * cannot wait for the button.
+ * @c plugnpwn,button has stayed released for a settle time and, where the
+ * SoC's port samples the button's line, the line reads released right before
+ * the reset: a reset with that button down would start the USB boot loader.
+ * A reset by the watchdog after a hang cannot wait for the button.
  *
  * With CONFIG_PNP_SUPERVISOR_FAULT_RESTART the library also handles the
- * kernel's fatal errors: it restarts the system at once, in the same way but
- * with a marker of its own, so that the next start reads as
- * @ref PNP_START_CAUSE_FAULT. That restart cannot wait for the button either.
- * In a start whose cause is already @ref PNP_START_CAUSE_FAULT the handler
- * halts instead, and only the watchdog, when armed, restarts the chip.
+ * kernel's fatal errors. Its handler takes the device off the USB bus at
+ * once: a host keeps the keys of a keyboard's last report down for as long
+ * as the device stays on the bus. It then samples the button's line itself,
+ * with interrupts locked, and restarts the system in the same way, with a
+ * marker of its own, once the line has read released across the settle
+ * time, so that the next start reads as @ref PNP_START_CAUSE_FAULT. It
+ * feeds the watchdog once as its wait starts and then at every sample that
+ * reads pressed. It restarts at once without a chosen button, after a fault
+ * that came before the library's start-up, with a button that failed to
+ * start and where the port gives no direct sample, and without a release
+ * run after 20 samples that could not be taken with no pressed sample
+ * between them. In a start whose cause is already
+ * @ref PNP_START_CAUSE_FAULT the handler halts instead, and only the
+ * watchdog, when armed, restarts the chip; where the handler samples the
+ * line, a button that reads pressed in that halt holds the reset back until
+ * a whole timeout after the last pressed sample.
  *
  * The restart resets every stage of the power-on state machine but the
  * processors' cold domain, and no more: the power manager, its record of the
@@ -174,11 +186,21 @@ const struct pnp_start_records *pnp_supervisor_start_records(void);
  * wakes on time: it waits in steps of at most 5 ms, and a step that ends
  * more than 5 ms late means that a thread or an interrupt held the
  * processor, so the button's driver may not have polled; the time then
- * starts again from that wake. The call restarts the chip only when the
- * button is released and the time ended on time and no later than
- * @p release. Without a chosen button it does not wait.
+ * starts again from that wake. When the time has ended, the call locks
+ * interrupts and, where the SoC's port samples the button's line, reads the
+ * line once more, raw, and the reset follows inside that lock: a press that
+ * began shortly before is still in its debounce, and no event tells of it
+ * yet. A pressed sample, or one that could not be taken, starts the time
+ * again; where the port gives no direct sample the events alone decide. The
+ * call restarts the chip only when the button is released, the time ended
+ * on time and no later than @p release, and, where the port samples the
+ * line, the line read released. Without a chosen button it does not wait.
  * The call then marks the restart, so that the next start reads as
  * @ref PNP_START_CAUSE_RESTART, and resets the system through the boot ROM.
+ *
+ * The call leaves the USB bus to the device stack: a caller that restarts
+ * on purpose takes the device off the bus through the stack first, or lets
+ * the reset end the connection.
  *
  * One call waits at a time; a second one waits for the first, within its own
  * @p release.
@@ -194,8 +216,8 @@ const struct pnp_start_records *pnp_supervisor_start_records(void);
  * @retval -ENODEV The chosen button is not ready, or it could not be resumed
  *         at start-up.
  * @retval -EAGAIN The button was not seen released and settled within
- *         @p release; a time in which the processor was held does not
- *         count.
+ *         @p release, with its line read released at the end where the port
+ *         samples it; a time in which the processor was held does not count.
  * @retval -ENOTSUP The SoC has no restart.
  * @retval -EIO The boot ROM did not reset the chip.
  *

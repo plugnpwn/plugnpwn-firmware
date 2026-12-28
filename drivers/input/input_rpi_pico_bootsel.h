@@ -33,6 +33,10 @@ extern "C" {
  * interface has left it idle for a while. Declared with __ramfunc so that callers in flash reach
  * it with a long call.
  *
+ * Besides the driver's poll, the supervisor library's port for the RP2350 calls it, before the
+ * library's restart and in its handler of fatal errors. The library calls it only once this
+ * driver's device is ready, and always with interrupts locked.
+ *
  * @return The sample, RPI_PICO_BOOTSEL_SAMPLE_HIGH and RPI_PICO_BOOTSEL_SAMPLE_WAITED.
  * @retval -EBUSY The memory interface kept the chip select busy, and nothing was sampled.
  */

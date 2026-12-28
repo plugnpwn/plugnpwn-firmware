@@ -13,9 +13,11 @@
  * wraps stop the host, take its transfer back, wait for it and only then call
  * the real function. The host starts again when the device connects again.
  * The test also wraps pnp_usb_keyboard_send(), to record when the flow submits
- * each report and to refuse a submit with an error, and
- * pnp_usb_device_set_listener(), to withhold a message of the device stack
- * from the flow and to hand the flow one that the stack does not send here.
+ * each report that the keyboard accepts and to refuse submits with errors,
+ * from a list or without end, recording apart the time and the report of each
+ * refused call, and pnp_usb_device_set_listener(), to withhold a message of the
+ * device stack from the flow and to hand the flow one that the stack does not
+ * send here.
  *
  * The host reaches the drive over bulk pipes, with the Bulk-Only Transport of
  * bot.c. Further wraps record what the flow's thread does: each look, through
@@ -44,7 +46,17 @@
 /* The address that the host gives the device. */
 #define HOST_ADDRESS 4U
 
-/* A report that the host received, with the uptime at which it came. */
+/*
+ * The refused submits that the record keeps, the latest ones: more than a
+ * case's refusal without end makes in its standstill, one try a tick.
+ */
+#define HOST_REFUSED_MAX 1024U
+
+/*
+ * A report that the host received, with the uptime at which it came; in the
+ * record of the refused submits, a report that the flow submitted, with the
+ * uptime of its call.
+ */
 struct host_report {
 	int64_t ms;
 	uint8_t data[8];
@@ -240,9 +252,24 @@ size_t host_submit_count(void);
 /*
  * The flow's next @p count submits, counted from this call, return the
  * errors of @p errs in turn instead of reaching the keyboard; a 0 lets that
- * submit through.
+ * submit through. Every submit after them passes, unless the case calls
+ * host_refuse_repeat().
  */
 void host_refuse_submits(const int *errs, size_t count);
+
+/*
+ * Every submit after the list of host_refuse_submits() returns the list's
+ * last entry, without end: an error refuses them all, a 0 lets them through.
+ */
+void host_refuse_repeat(void);
+
+/*
+ * Copies the latest of the flow's submits that the wrap refused, at most @p max
+ * and at most the HOST_REFUSED_MAX that the record keeps, oldest first, each
+ * with the uptime of its call and its report. Returns how many the wrap
+ * refused in all. @p out may be NULL when @p max is 0.
+ */
+size_t host_refused(struct host_report *out, size_t max);
 
 /* The next message of @p type that the device stack sends does not reach the flow. */
 void host_withhold_message(enum usbd_msg_type type);

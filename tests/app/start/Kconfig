@@ -123,6 +123,18 @@ config TEST_START_POLLED_LATE
 config TEST_START_REFUSED_SUBMIT
 	bool "Submits that the keyboard refuses"
 
+config TEST_START_REFUSED_ROW
+	bool "A report that the keyboard refuses five times in a row"
+
+config TEST_START_REFUSED_NODEV
+	bool "A report refused once with the error of a disabled endpoint"
+
+config TEST_START_REFUSED_BUSY
+	bool "A report refused once as busy"
+
+config TEST_START_REFUSED_RELEASE
+	bool "The early end's release, refused once"
+
 config TEST_START_UDC_ERRORS
 	bool "Two errors of the controller while the payload types"
 
@@ -470,6 +482,9 @@ config TEST_START_BUTTON_ARMING
 
 config TEST_START_BUTTON_RESET_REPORT
 	bool "A press during the report that resets the keyboard at a fault"
+
+config TEST_START_REFUSED_FOREVER
+	bool "A report that the keyboard refuses without end, and a press"
 
 config TEST_START_BUTTON_WRITE_LENT
 	bool "The default action with a hide pending under the lent drive"

@@ -37,8 +37,10 @@ target_include_directories(app PRIVATE ${FLOW_DIR} ${BOT_DIR})
 
 # Where the flow takes the device off the bus, the test's host stops first and
 # takes its transfers back: the virtual bus loses a packet that no device
-# answers. The host records when the flow submits a report, as the host
-# receives it only when it polls, and refuses a submit where a case asks. A
+# answers. The host records when the flow submits a report that the keyboard
+# accepts, as the host receives it only when it polls, and refuses submits
+# where a case asks, from a list or without end; a record of their own keeps
+# the time of each refused call and the report that the flow submitted. A
 # listener that the flow sets for the device stack's messages hears them
 # through one of the host, which can withhold a message or hand it one. The
 # host records the time of each look of the flow, through the call of the

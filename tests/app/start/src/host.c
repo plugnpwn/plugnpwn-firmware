@@ -66,10 +66,10 @@
 
 #define REPORT_MAX 64U
 
-/* The reports that the flow submits: more than any case submits. */
+/* The flow's submits that the keyboard accepts: more than any case makes. */
 #define SUBMIT_MAX 64U
 
-/* The submits that a case refuses at most. */
+/* The entries of a case's list of refusals at most. */
 #define REFUSAL_MAX 16U
 
 /* No message is withheld from the flow. */
@@ -145,10 +145,18 @@ static struct k_spinlock submit_lock;
 static int64_t submits[SUBMIT_MAX];
 static size_t submit_count;
 
-/* The errors with which the wrap refuses the flow's next submits, and the next to use. */
+/*
+ * The errors with which the wrap refuses the flow's next submits, the next to
+ * use, and whether the last one stays in use after the list.
+ */
 static int refusals[REFUSAL_MAX];
 static size_t refusal_count;
 static size_t refusal_next;
+static bool refusal_repeat;
+
+/* The flow's submits that the wrap refused: their count, and the latest of them. */
+static struct host_report refused[HOST_REFUSED_MAX];
+static size_t refused_count;
 
 /* The first configuration that the host set, as host_first_config_ms() tells it, or -1. */
 static int64_t first_config_ms = -1;
@@ -1261,9 +1269,10 @@ int __wrap_pnp_usb_early_disconnect(const struct device *dev)
 int __real_pnp_usb_keyboard_send(const uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE]);
 
 /*
- * Records when the flow submits a report: the host receives it only when it
- * polls. A refusal returns its error before the keyboard sees the report, as
- * the keyboard does when it refuses one.
+ * Records when the flow submits a report that the keyboard accepts: the host
+ * receives it only when it polls. A refusal returns its error before the
+ * keyboard sees the report, as the keyboard does when it refuses one, and its
+ * call goes to the record of the refused submits instead.
  */
 int __wrap_pnp_usb_keyboard_send(const uint8_t report[PNP_USB_KEYBOARD_REPORT_SIZE])
 {
@@ -1276,6 +1285,16 @@ int __wrap_pnp_usb_keyboard_send(const uint8_t report[PNP_USB_KEYBOARD_REPORT_SI
 	if (refusal_next < refusal_count) {
 		refusal = refusals[refusal_next];
 		refusal_next++;
+	} else if (refusal_repeat && (refusal_count > 0U)) {
+		refusal = refusals[refusal_count - 1U];
+	}
+
+	if (refusal != 0) {
+		struct host_report *const entry = &refused[refused_count % HOST_REFUSED_MAX];
+
+		entry->ms = called;
+		memcpy(entry->data, report, REPORT_SIZE);
+		refused_count++;
 	}
 
 	k_spin_unlock(&submit_lock, key);
@@ -1324,6 +1343,33 @@ void host_refuse_submits(const int *errs, size_t count)
 	refusal_count = count;
 	refusal_next = 0U;
 	k_spin_unlock(&submit_lock, key);
+}
+
+void host_refuse_repeat(void)
+{
+	k_spinlock_key_t key;
+
+	key = k_spin_lock(&submit_lock);
+	refusal_repeat = true;
+	k_spin_unlock(&submit_lock, key);
+}
+
+size_t host_refused(struct host_report *out, size_t max)
+{
+	k_spinlock_key_t key;
+	size_t count;
+	size_t n;
+
+	key = k_spin_lock(&submit_lock);
+	count = refused_count;
+	n = MIN(MIN(count, (size_t)HOST_REFUSED_MAX), max);
+	for (size_t i = 0U; i < n; i++) {
+		out[i] = refused[(count - n + i) % HOST_REFUSED_MAX];
+	}
+
+	k_spin_unlock(&submit_lock, key);
+
+	return count;
 }
 
 /* Runs on the system work queue, as the flow's listener does. */

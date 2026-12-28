@@ -141,6 +141,19 @@
 /* How long a host leaves a report untaken where a case asks for that: longer than any pause. */
 #define UNTAKEN_MS 1000
 
+/*
+ * A copy of REFUSED_PAUSE_MS of the flow's port, app/src/port.c: the flow
+ * tries a refused report again within this time, or at the next tick where a
+ * tick is longer; an event of the flow may end the pause sooner.
+ */
+#define REFUSED_PAUSE_MS 2
+
+/* The pauses of a standstill that an event may end early: a few, though none is expected. */
+#define REFUSED_EARLY_MAX 3U
+
+/* The refused submits of image_hello that a case reads at most. */
+#define HELLO_REFUSED_MAX 8U
+
 /* The host lets the enumeration category show this long, then configures the keyboard. */
 #define ENUMERATION_SHOWN_MS 1200
 
@@ -855,15 +868,6 @@ static const uint8_t image_hid_storage_late[] = {
  */
 static const uint8_t image_storage_off[] = {
 	0xf2, 0xf2, 0xf2, 0xf2, 0xf0, 0xf0, 0xf0, 0xf0,
-};
-
-/* What the host receives of image_hello when the e's key-down report is dropped. */
-static const uint8_t reports_hello_refused[][REPORT_SIZE] = {
-	{0x02}, {0x02, 0x00, 0x0b}, {0x02}, {0x00},
-	{0x00},
-	{0x00, 0x00, 0x0f}, {0x00},
-	{0x00, 0x00, 0x0f}, {0x00},
-	{0x00, 0x00, 0x12}, {0x00},
 };
 
 /*
@@ -4635,26 +4639,156 @@ START_CASE(test_polled_late, CONFIG_TEST_START_POLLED_LATE)
 }
 
 /*
+ * image_hello, whose submits the keyboard refuses with @p errs in turn, and
+ * then lets through.
+ */
+static void hello_refused_start(const int *errs, size_t count)
+{
+	host_refuse_submits(errs, count);
+	disk_prepare_volume(true, image_hello, sizeof(image_hello));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+}
+
+/*
+ * image_hello arrives whole, each report once, though the keyboard refused
+ * @p count submits: the one at @p i carried report @p indexes[i], before the
+ * submit of that report that the keyboard accepted. The payload then ends.
+ */
+static void check_hello_refused(const size_t *indexes, size_t count)
+{
+	struct host_report refused[HELLO_REFUSED_MAX];
+	size_t n;
+
+	check_identity_default();
+	check_typed(reports_hello, ARRAY_SIZE(reports_hello));
+	check_no_more_reports(ARRAY_SIZE(reports_hello));
+	zassert_equal(host_submit_count(), ARRAY_SIZE(reports_hello), "%zu reports submitted",
+		      host_submit_count());
+
+	n = host_refused(refused, ARRAY_SIZE(refused));
+	zassert_equal(n, count, "%zu submits refused", n);
+	for (size_t i = 0U; i < MIN(n, ARRAY_SIZE(refused)); i++) {
+		zassert_mem_equal(refused[i].data, reports_hello[indexes[i]], REPORT_SIZE,
+				  "refused submit %zu", i);
+		zassert_true(host_submit_ms(indexes[i]) >= refused[i].ms,
+			     "report %zu was accepted before its refusal at %lld ms", indexes[i],
+			     refused[i].ms);
+	}
+
+	check_complete(0U, 0U);
+}
+
+/*
  * Submits that the keyboard refuses. The first report is refused once as not
- * configured and the third once as suspended: each goes again and arrives
- * once. The fifth, the e's key-down, is refused with another error: it is
- * dropped, and the e's release arrives after the H.
+ * configured and the third once as suspended: the wait for the host takes
+ * each, and each goes again. The fifth, the e's key-down, is refused once with
+ * an error that has no state to wait for: it goes again after a pause. Every
+ * report arrives once.
  */
 START_CASE(test_refused_submit, CONFIG_TEST_START_REFUSED_SUBMIT)
 {
 	static const int refusals[] = {-EACCES, 0, 0, -EPERM, 0, 0, -EIO};
+	static const size_t refused[] = {0U, 2U, HELLO_E_DOWN};
+
+	hello_refused_start(refusals, ARRAY_SIZE(refusals));
+	check_hello_refused(refused, ARRAY_SIZE(refused));
+}
+
+/*
+ * The e's key-down, refused five times in a row with errors that have no
+ * state to wait for: it goes again after each refusal, and arrives once.
+ */
+START_CASE(test_refused_row, CONFIG_TEST_START_REFUSED_ROW)
+{
+	static const int refusals[] = {0, 0, 0, 0, -EIO, -ENOMEM, -EIO, -ENOMEM, -EIO};
+	static const size_t refused[] = {
+		HELLO_E_DOWN, HELLO_E_DOWN, HELLO_E_DOWN, HELLO_E_DOWN, HELLO_E_DOWN,
+	};
+
+	hello_refused_start(refusals, ARRAY_SIZE(refusals));
+	check_hello_refused(refused, ARRAY_SIZE(refused));
+}
+
+/*
+ * The e's key-down, refused once as the controller refuses a transfer on an
+ * endpoint that a bus reset has just disabled. The wrap returns the error
+ * before the real send, so nothing is in flight and the keyboard stays
+ * configured: the case runs the way back of a refusal without a state to wait
+ * for, a pause and a new try, and the report arrives once. It passes as well
+ * when the refusal goes back to the wait for the host without the pause:
+ * nothing in it tells the two ways apart.
+ */
+START_CASE(test_refused_nodev, CONFIG_TEST_START_REFUSED_NODEV)
+{
+	static const int refusals[] = {0, 0, 0, 0, -ENODEV};
+	static const size_t refused[] = {HELLO_E_DOWN};
+
+	hello_refused_start(refusals, ARRAY_SIZE(refusals));
+	check_hello_refused(refused, ARRAY_SIZE(refused));
+}
+
+/*
+ * The e's key-down, refused once as busy, as the keyboard library refuses a
+ * report while another is in flight. The wrap returns the error before the
+ * real send, and the report before it has finished, so nothing is in flight:
+ * the case runs the way back of that refusal, the wait for a completion that
+ * finds none and a new try, and the report arrives once. It passes as well
+ * when the refusal takes the way of one without a state to wait for, with its
+ * pause: nothing in it tells the two ways apart.
+ */
+START_CASE(test_refused_busy, CONFIG_TEST_START_REFUSED_BUSY)
+{
+	static const int refusals[] = {0, 0, 0, 0, -EBUSY};
+	static const size_t refused[] = {HELLO_E_DOWN};
+
+	hello_refused_start(refusals, ARRAY_SIZE(refusals));
+	check_hello_refused(refused, ARRAY_SIZE(refused));
+}
+
+/*
+ * The early end's release, refused once: the cut HOLD ends the payload with
+ * its key down, and the keyboard refuses the empty report that lets it go,
+ * with an error that has no state to wait for. The state is COMPLETE with
+ * "invalid" at once, and the release goes again after a pause and arrives
+ * once: no later report would let the key go.
+ */
+START_CASE(test_refused_release, CONFIG_TEST_START_REFUSED_RELEASE)
+{
+	static const int refusals[] = {0, -EIO};
+	const struct host_report *reports;
+	struct host_report refused;
+	int64_t end;
 
 	host_refuse_submits(refusals, ARRAY_SIZE(refusals));
-	disk_prepare_volume(true, image_hello, sizeof(image_hello));
+	disk_prepare_volume(true, image_holds, HOLDS_CUT_LEN);
 	disk_set_init(0, 0, true);
 	flow_start_kept();
 
 	check_identity_default();
-	check_typed(reports_hello_refused, ARRAY_SIZE(reports_hello_refused));
-	check_no_more_reports(ARRAY_SIZE(reports_hello_refused));
-	zassert_equal(host_submit_count(), ARRAY_SIZE(reports_hello_refused),
-		      "%zu reports submitted", host_submit_count());
-	check_complete(0U, 0U);
+	check_typed(reports_held, 1U);
+	(void)host_reports(&reports);
+	end = check_state(PNP_START_COMPLETE, PNP_START_ERROR_INVALID, STATE_WAIT_MS);
+	zassert_true((end - reports[0].ms) <= LATE_MS, "the early end came %lld ms after the key",
+		     end - reports[0].ms);
+	zassert_true(WAIT_FOR(host_refused(NULL, 0U) > 0U, USEC_PER_SEC, k_msleep(1)),
+		     "the release was not refused");
+
+	zassert_ok(host_poll(ARRAY_SIZE(reports_held), k_uptime_get() + 1000),
+		   "the release did not arrive");
+	(void)host_reports(&reports);
+	zassert_mem_equal(reports[1].data, reports_held[1], REPORT_SIZE,
+			  "the release is not empty");
+	zassert_equal(host_refused(&refused, 1U), 1U, "%zu submits refused",
+		      host_refused(NULL, 0U));
+	zassert_mem_equal(refused.data, reports_held[1], REPORT_SIZE,
+			  "the refused report is not the release");
+	zassert_true(host_submit_ms(1U) >= refused.ms,
+		     "the release was accepted before its refusal");
+	check_no_more_reports(ARRAY_SIZE(reports_held));
+	zassert_equal(host_submit_count(), ARRAY_SIZE(reports_held), "%zu reports submitted",
+		      host_submit_count());
+	check_early_end();
 }
 
 /*
@@ -9862,6 +9996,71 @@ START_CASE(test_button_reset_report, CONFIG_TEST_START_BUTTON_RESET_REPORT)
 	removed = check_button_armed(PNP_START_ERROR_INVALID, 1U);
 	check_armed_at_once(pressed, removed);
 	reporter_stack_print();
+}
+
+/*
+ * A refusal without end, on the keyboard alone: no drive and no lock keys of
+ * the host, so that no event of another kind ends a pause. The keyboard
+ * refuses b's key-down, which follows the delay, and every submit after it,
+ * for longer than three enumeration time-outs, until the button's default
+ * action requests an end. Nothing arrives. Every refused call carries b's
+ * key-down: the flow went on to no later report. The tries come at most once
+ * a tick over the standstill, and a few more where an event ended a pause
+ * early. At the press the payload still runs with nothing latched, and the
+ * last try lies within one pause and LATE_MS before it: the flow had not given
+ * up. The press arms the device at once, and no call comes after the set left
+ * the bus.
+ */
+START_CASE(test_refused_forever, CONFIG_TEST_START_REFUSED_FOREVER)
+{
+	static const int refusals[] = {0, 0, -EIO};
+	static struct host_report tries[HOST_REFUSED_MAX];
+	const int64_t pause = MAX(REFUSED_PAUSE_MS, (int64_t)k_ticks_to_ms_ceil32(1U));
+	uint64_t ticks;
+	int64_t pressed;
+	int64_t removed;
+	int64_t last;
+	size_t count;
+	size_t n;
+
+	host_refuse_submits(refusals, ARRAY_SIZE(refusals));
+	host_refuse_repeat();
+	disk_prepare_volume(true, image_delay, sizeof(image_delay));
+	disk_set_init(0, 0, true);
+	flow_start_kept();
+
+	check_identity_default();
+	check_typed(reports_a, ARRAY_SIZE(reports_a));
+	count = host_submit_count();
+	zassert_true(WAIT_FOR(host_refused(NULL, 0U) > 0U, (DELAY_MS + 1000) * USEC_PER_MSEC,
+			      k_msleep(1)),
+		     "b's key-down was not refused");
+
+	/* The host polls through the standstill. */
+	zassert_equal(host_poll(ARRAY_SIZE(reports_a) + 1U, k_uptime_get() + PAST_TIMEOUTS_MS),
+		      -ETIMEDOUT, "a report arrived");
+	check_running();
+	pressed = press();
+	removed = check_button_armed(PNP_START_ERROR_NONE, 1U);
+	check_armed_at_once(pressed, removed);
+
+	n = host_refused(tries, ARRAY_SIZE(tries));
+	zassert_true(n <= ARRAY_SIZE(tries), "%zu tries: the record does not hold them all", n);
+	for (size_t i = 0U; i < n; i++) {
+		zassert_mem_equal(tries[i].data, reports_b[0], REPORT_SIZE,
+				  "try %zu carries another report", i);
+	}
+
+	last = tries[n - 1U].ms;
+	ticks = k_ms_to_ticks_ceil64(last - tries[0].ms);
+	TC_PRINT("%zu tries from %lld ms to %lld ms, %llu ticks, pressed at %lld ms\n", n,
+		 tries[0].ms, last, ticks, pressed);
+	zassert_true(n <= (ticks + 1U + REFUSED_EARLY_MAX), "%zu tries in %llu ticks", n, ticks);
+	zassert_true((pressed - last) < (pause + LATE_MS),
+		     "the last try came %lld ms before the press", pressed - last);
+	zassert_true(last <= removed, "a try came %lld ms after the set left the bus",
+		     last - removed);
+	zassert_equal(host_submit_count(), count, "%zu reports submitted", host_submit_count());
 }
 
 /*

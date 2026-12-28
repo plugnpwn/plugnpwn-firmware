@@ -154,11 +154,12 @@ closed 200 ms after the last bit and at arming; the exfil statement and the end 
 capture do not open it.
 
 So far the repository has the board definition of the device, `plugnpwn/rp2350a/m33_0`
-(see [its page](boards/plugnpwn/plugnpwn/README.md)). The application builds for it; it has
+(see [its page](boards/plugnpwn/plugnpwn/README.md)). The application builds for it but has
 not run on the device.
 
 It also has bring-up images, small applications for the first power-up of the board, under
-`bringup/` (see [their page](bringup/README.md)). They build; none has run on the device.
+`bringup/` (see [their page](bringup/README.md)). They build; `boot_marker` and `led_test`
+have run on the device, the others have not.
 
 The virtual machine that runs payloads is a library under `lib/vm/`.
 [Its page](lib/vm/README.md) says what it executes so far and how it is tested. It has not

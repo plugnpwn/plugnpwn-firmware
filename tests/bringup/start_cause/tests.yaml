@@ -1,0 +1,13 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+tests:
+  # Whether a start of the start records image acts, from its record and the start's cause.
+  # The rest of the image needs the chip and is built only, with the image.
+  bringup.start_cause.decision:
+    tags:
+      - bringup
+    platform_allow:
+      - qemu_cortex_m3
+    integration_platforms:
+      - qemu_cortex_m3

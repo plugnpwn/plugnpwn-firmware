@@ -1,0 +1,82 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+
+choice BRINGUP_START_CAUSE_ACTION
+	prompt "Start that the image makes by itself"
+	default BRINGUP_START_CAUSE_ACTION_NONE
+	help
+	  The start that the image makes by itself, a fixed time after its
+	  start lines. Before it acts, the image writes its record to the
+	  power manager's SCRATCH4. That record and the cause of each start
+	  let an action run once after a power-on or an update, and the panic
+	  a second time in the start that follows it. Every value but none
+	  ends the start with a reset of the chip, or of the core alone for
+	  reboot; should an action return instead, the image prints that with
+	  its result.
+
+config BRINGUP_START_CAUSE_ACTION_NONE
+	bool "none: print the records and make no start"
+	help
+	  The image prints the records of every start and acts on none of
+	  them. It writes no register of its own; the library writes the
+	  watchdog's SCRATCH0 and SCRATCH1 at every start and arms the
+	  watchdog.
+
+config BRINGUP_START_CAUSE_ACTION_PANIC
+	bool "panic: a fatal error, after which the library restarts the chip"
+	help
+	  A kernel panic in the main thread. The library's handler of fatal
+	  errors restarts the chip through the boot ROM at once. The start
+	  that follows reads as a start after a fault and panics again: there
+	  the handler halts, and the watchdog resets the chip once its
+	  time-out runs out.
+
+config BRINGUP_START_CAUSE_ACTION_HANG
+	bool "hang: interrupts locked until the watchdog resets the chip"
+	help
+	  The main thread locks interrupts and loops for ever. Nothing feeds
+	  the watchdog from then on, and its time-out resets the chip.
+
+config BRINGUP_START_CAUSE_ACTION_REBOOT
+	bool "reboot: Zephyr's reboot, which resets the core alone"
+	select REBOOT
+	help
+	  Zephyr's cold reboot, which on this chip resets the processor core
+	  alone, whatever the type asked for, and not the rest of the chip.
+
+config BRINGUP_START_CAUSE_ACTION_RESTART
+	bool "restart: the library's restart, after the button's release"
+	help
+	  The library's restart, which waits until the chosen button has been
+	  released for the library's settle time and then resets the chip
+	  through the boot ROM. The start that follows reads as a restart.
+
+endchoice
+
+config BRINGUP_START_CAUSE_DELAY_MS
+	int "Time from the start lines to the action, in milliseconds"
+	default 5000
+	range 1000 60000
+	help
+	  How long the image waits after its start lines before it acts. The
+	  alive lines go on meanwhile, with the button's level. A start that
+	  does not act keeps printing them.
+
+config BRINGUP_START_CAUSE_AFTER_OTHER
+	bool "First run also after a start that reads as other or debug"
+	help
+	  An action's first run also follows a start whose cause reads as
+	  other or debug, not only power or update. A power-on clears the
+	  watchdog's reason and its scratch registers, so the library can read
+	  it only as power, debug or other: on a board whose power-on it does
+	  not read as power, the actions run only with this option.
+
+	  The starts that follow a panic, a hang and a restart read as fault,
+	  watchdog and restart, so their cause still keeps those actions from
+	  running again. The start after a reboot can read as other or debug,
+	  and then the record alone keeps the reboot to one run: should the
+	  record be lost through that reset all the same, a build of reboot
+	  with this option resets the core at every start until another build
+	  is copied to the board.
+
+source "Kconfig.zephyr"

@@ -4,5 +4,4 @@
 
 menu "Drivers"
 rsource "input/Kconfig"
-rsource "sdhc/Kconfig"
 endmenu

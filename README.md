@@ -16,8 +16,7 @@ The firmware is built on the [Zephyr RTOS][zephyr].
 
 ## State
 
-Early development: there is no release, and nothing in this repository has run on the
-device yet.
+Early development: there is no release, and the application has not run on the device yet.
 
 The repository was started from Zephyr's [example application][example-application], whose
 example code it no longer holds. The application is what the build command below builds. It
@@ -155,26 +154,29 @@ closed 200 ms after the last bit and at arming; the exfil statement and the end 
 capture do not open it.
 
 So far the repository has the board definition of the device, `plugnpwn/rp2350a/m33_0`
-(see [its page](boards/plugnpwn/plugnpwn/README.md)). The application builds for it; it has
+(see [its page](boards/plugnpwn/plugnpwn/README.md)). The application builds for it but has
 not run on the device.
 
 It also has bring-up images, small applications for the first power-up of the board, under
-`bringup/` (see [their page](bringup/README.md)). They build; none has run on the device.
+`bringup/` (see [their page](bringup/README.md)). They build; `boot_marker` and `led_test`
+have run on the device, the others have not.
 
 The virtual machine that runs payloads is a library under `lib/vm/`.
 [Its page](lib/vm/README.md) says what it executes so far and how it is tested. It has not
 run on the device.
-
-It also has a driver for an SD host controller that runs the native SD bus on the
-RP2350's PIO and DMA, under `drivers/sdhc/`. Its bus formats and its request logic are
-tested in emulation, against a model of a card. The board describes the device's microSD
-socket with it. The driver builds; it has not run on the device.
 
 It also has a driver for the button on the flash chip-select pad, the BOOTSEL button of the
 Raspberry Pi Pico 2, under `drivers/input/`, which reports each press and release as a key
 event. Its logic is tested in emulation, against a scripted button. The board describes the
 device's button with it, as the key `INPUT_KEY_0`. The driver builds; it has not run on the
 device.
+
+The driver for the device's SD host controller, which runs the native SD bus on the RP2350's
+PIO and DMA, is part of the Zephyr tree that the manifest pins, with its binding and its
+tests. Its own tests run in emulation, against models of the bus and of a card. The board
+describes the device's microSD socket with it. Built from that tree for the device's board,
+Zephyr's generic tests of the SD host interface, of the SD stack and of disk access have
+passed on the device with a microSD card.
 
 A library under `lib/card/` reads one file whole from the FAT volume of the microSD card,
 or the first bytes of a file into a buffer of the caller, or one file whole and the first
@@ -253,10 +255,10 @@ This is a [west][west] manifest repository: west creates a workspace around it a
 downloads Zephyr and the modules that [the manifest](west.yml) names. Zephyr comes from
 [plugnpwn/zephyr][plugnpwn-zephyr], PlugnPwn's fork of Zephyr. Its branch `plugnpwn-v4.5`
 starts from Zephyr's release branch `v4.5-branch` and also carries the changes to Zephyr
-that the firmware needs before a Zephyr release has them: fixes taken unchanged from
-Zephyr's `main` branch, and changes written for the firmware and proposed to the Zephyr
-project. The manifest pins one of its commits. The modules come from the Zephyr project's
-repositories, at the revisions that the pinned Zephyr names.
+that the firmware needs before a Zephyr release has them: fixes and other changes taken
+unchanged from Zephyr's `main` branch, and changes written for the firmware and proposed to
+the Zephyr project. The manifest pins one of its commits. The modules come from the Zephyr
+project's repositories, at the revisions that the pinned Zephyr names.
 
 First install the host tools that the [Zephyr getting started guide][getting-started]
 lists for your system. The commands below are for a shell on Linux or macOS. They create

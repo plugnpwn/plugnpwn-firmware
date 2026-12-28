@@ -48,7 +48,7 @@ An instruction that the machine does not execute ends the payload with the fault
 
 The machine has run on a host and in QEMU, against the test vectors below. The application
 under `app/` runs payloads with it: that has run only in emulation, in QEMU on Zephyr's
-virtual USB controllers against a disk in RAM. Nothing has run on the device.
+virtual USB controllers against a disk in RAM. Neither has run on the device.
 
 ## Using it
 

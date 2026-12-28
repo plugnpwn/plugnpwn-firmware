@@ -148,7 +148,10 @@ int pnp_drive_lend(k_timeout_t take);
  *   1 + CONFIG_SD_DATA_RETRIES tries of the SD host, each within that host's
  *   own limits, then at most one wait of the SD stack for the card to be
  *   ready, and after a failed write a query of the blocks written; a sync
- *   takes one such wait;
+ *   takes one such wait; a status call reads the card detect: through a
+ *   debounce filter, as on the PlugnPwn board, that read takes up to the
+ *   filter's debounce time and about a millisecond more, at 10000 ticks a
+ *   second, when it finds the line changed;
  * - the sync: one more such wait;
  * - the release: one more such wait, then the SD host's power-off.
  *

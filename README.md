@@ -178,6 +178,16 @@ describes the device's microSD socket with it. Built from that tree for the devi
 Zephyr's generic tests of the SD host interface, of the SD stack and of disk access have
 passed on the device with a microSD card.
 
+A GPIO driver under `drivers/gpio/` presents the debounced level of another GPIO line as a
+line of its own: a change of the line counts only once it has held for the node's debounce
+time, which a read from a caller that can sleep confirms by sampling the line a millisecond
+or more apart. The board reads the socket's card detect through it, so the SD host, and every
+reader of the card's presence that asks the host, see a change of the card detect only once
+it has held for 5 ms. The driver is tested in emulation, against two lines of an emulated
+GPIO controller and a line of the test's own that counts its reads. It builds for the device
+and has not run on it: the tests on the device that the paragraph above names were run before
+the board read its card detect through it.
+
 A library under `lib/card/` reads one file whole from the FAT volume of the microSD card,
 or the first bytes of a file into a buffer of the caller, or one file whole and the first
 bytes of another in one call, which initialises the card once for both. It writes a file

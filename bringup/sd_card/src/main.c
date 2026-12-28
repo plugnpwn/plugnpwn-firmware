@@ -52,6 +52,22 @@
 #endif
 
 /*
+ * The node of the host's cd-gpios. Where it is a debounce filter, its pin
+ * gives the debounced level, and a read of it that finds the line changed can
+ * wait up to the debounce time and about a millisecond more: the image samples
+ * the filter's input line instead, the card detect's own pin.
+ */
+#define CD_CTLR_NODE DT_GPIO_CTLR(SDHC_NODE, cd_gpios)
+
+#if DT_NODE_HAS_COMPAT(CD_CTLR_NODE, plugnpwn_gpio_debounce)
+#define CD_PIN_NODE CD_CTLR_NODE
+#define CD_PIN_PROP input_gpios
+#else
+#define CD_PIN_NODE SDHC_NODE
+#define CD_PIN_PROP cd_gpios
+#endif
+
+/*
  * The files' disk is the host's own enabled zephyr,sdmmc-disk child. Two walks
  * over the host's enabled children pick it: one counts such children, the
  * other gives the node of each.
@@ -176,7 +192,8 @@ static const char *const status_names[] = {
 	[PNP_CARD_FAILED] = "failed",
 };
 
-static const struct gpio_dt_spec cd = GPIO_DT_SPEC_GET(SDHC_NODE, cd_gpios);
+/* The card detect's own pin, with its flags */
+static const struct gpio_dt_spec cd = GPIO_DT_SPEC_GET(CD_PIN_NODE, CD_PIN_PROP);
 static const struct pwm_dt_spec red = PWM_DT_SPEC_GET(RED_NODE);
 static const struct pwm_dt_spec green = PWM_DT_SPEC_GET(GREEN_NODE);
 
@@ -250,7 +267,7 @@ static const char *sd_version_text(uint8_t version)
 
 static void cd_sample(struct cd_count *count)
 {
-	/* The physical level, from the pin as the host configured it. */
+	/* The physical level, from the pin as the host's start configured it. */
 	int ret = gpio_pin_get_raw(cd.port, cd.pin);
 
 	if (ret == 0) {
@@ -263,11 +280,13 @@ static void cd_sample(struct cd_count *count)
 }
 
 /*
- * The host's own reading of the card detect, then the pin's physical level,
- * read raw without configuring the pin again: in a tight loop, then one
- * millisecond apart. The verdict asks for one level in every sample, and for
- * that level to agree with the host's reading by the active level of the
- * host's cd-gpios.
+ * The host's own reading of the card detect, then the physical level of the
+ * card detect's own pin, read raw without configuring the pin again: in a
+ * tight loop, then one millisecond apart. Where the host's cd-gpios names a
+ * debounce filter, the host reads through it, and the pin is the filter's
+ * input line, which the host's start configured through the filter. The
+ * verdict asks for one level in every sample, and for that level to agree
+ * with the host's reading by the active level of the pin's flags.
  */
 static bool cd_step(const struct device *host, bool *present)
 {

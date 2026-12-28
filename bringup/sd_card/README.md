@@ -82,10 +82,11 @@ The image's board overlay names in `/zephyr,user` what is judged on the pads:
 | `no-pull-pads` | 17 | Neither pull |
 
 The rest comes from the board's devicetree. The host is the node of the alias `sdhc0`, with its
-`cd-gpios`, `bus-width` and `max-bus-freq`, and the files are read from the disk node below it,
-by its `disk-name`. The expected dividers of the two PLLs are the `clock-div`, `fb-div`,
-`post-div1` and `post-div2` of the nodes `pll_sys` and `pll_usb`, and the crystal's frequency is
-the `clock-frequency` of `xosc`. The LED is `pwm-led0`, red, and `pwm-led1`, green.
+`cd-gpios` (and, where that names a debounce filter, the filter's `input-gpios`), `bus-width` and
+`max-bus-freq`, and the files are read from the disk node below it, by its `disk-name`. The
+expected dividers of the two PLLs are the `clock-div`, `fb-div`, `post-div1` and `post-div2` of
+the nodes `pll_sys` and `pll_usb`, and the crystal's frequency is the `clock-frequency` of
+`xosc`. The LED is `pwm-led0`, red, and `pwm-led1`, green.
 
 ## The lines
 
@@ -111,15 +112,22 @@ sd_card: build=<version> host=<node> host_ready=<0|1> uptime_us=<n>
 sd_card: step=cd present=<0|1> tight_low=<n> tight_high=<n> tight_us=<n> slow_low=<n> slow_high=<n> slow_us=<n> cd=<pass|fail>
 ```
 
-`present` is the host's own reading: the logical value of the card detect. Then the image reads
-the pin of the host's `cd-gpios` raw, as the host configured it, without configuring it again:
-`CONFIG_BRINGUP_SD_CARD_CD_SAMPLES` times in a tight loop (`tight_`), then 100 times one
-millisecond apart (`slow_`). Each sampling gives how many reads found the pin low and how many
-high, and the time it took in microseconds; a read that fails counts as neither, and if the
-pin's GPIO port is not ready nothing is read. A line that is not steady at the start shows
-here. `cd=pass` when every read found the same level and that level agrees with `present` by
-the active level of the `cd-gpios` flags: on this board the pin reads low while a card is in
-the socket, and high, through its pad's pull-up, without one.
+`present` is the host's own reading: the logical value of the card detect. On this board the
+host's `cd-gpios` names a debounce filter (`plugnpwn,gpio-debounce`), so the host sees a change
+of the card detect only once it has held for the filter's `debounce-ms`, 5 ms. Then the image
+reads the card detect's own pin raw, as the host's start configured it, without configuring it
+again: where `cd-gpios` names such a filter, the pin of the filter's `input-gpios`, which the
+filter configured when the host configured the filter's pin, and otherwise the pin of
+`cd-gpios`. The filter's own pin is not sampled: it gives the debounced level, and a read of it
+that finds the line changed can wait up to the debounce time and about a millisecond more. The
+pin is read `CONFIG_BRINGUP_SD_CARD_CD_SAMPLES` times in a tight loop (`tight_`), then
+100 times one millisecond apart (`slow_`). Each sampling gives how many reads found the pin low
+and how many high, and the time it took in microseconds; a read that fails counts as neither,
+and if the pin's GPIO port is not ready nothing is read. A line that is not steady at the start
+shows here. `cd=pass` when every read found the same level and that level agrees with `present`
+by the active level of the pin's flags: on this board the pin reads low while a card is in the
+socket, and high, through its pad's pull-up, without one. The filter's driver has run in
+emulation only.
 
 ### Pads
 
@@ -278,9 +286,10 @@ without a card, red steady on a failure. If the LED cannot be driven, the image 
 
 Every writer of these pads acts before `main()`. The clock driver's start resets the pad bank.
 The SD host's start sets the pads of its pin control state, 17, 18 and 20 to 23, and the card
-detect's pull, through the GPIO driver and the flags of `cd-gpios`. The PWM driver's start sets
-24 and 25. At run time the host moves only the PIO's pins and writes no pad. The four readings
-are therefore expected to be equal.
+detect's pull: it configures the pin of its `cd-gpios`, the debounce filter's, and the filter
+configures the card detect's pin through the GPIO driver with the flags of its `input-gpios`.
+The PWM driver's start sets 24 and 25. At run time the host moves only the PIO's pins and writes
+no pad. The four readings are therefore expected to be equal.
 
 On the card detect's pad and on the LED's two pads, the expected drive strength and slew rate
 are also the values after reset: a pass there shows that nothing raised them, and not that pin

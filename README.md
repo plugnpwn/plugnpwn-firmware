@@ -289,11 +289,11 @@ west twister -T app -T bringup -T tests --integration
 python3 scripts/vm_vectors.py run --sanitize
 ```
 
-Twister builds the application and the bring-up images for their integration platforms and
-runs the test suites under `tests/` in QEMU. The second command builds the virtual machine
-with the C compiler of the host, without Zephyr, and runs its test vectors with the address
-and undefined-behaviour sanitisers. CI runs the same builds and tests on every pull request
-and on every push to `dev` or `main`.
+Twister builds the application, the bring-up images and the test suites under `tests/` for
+their integration platforms, and runs the images built for QEMU. The second command builds
+the virtual machine with the C compiler of the host, without Zephyr, and runs its test
+vectors with the address and undefined-behaviour sanitisers. CI runs the same builds and
+tests on every pull request and on every push to `dev` or `main`.
 
 ## Layout
 

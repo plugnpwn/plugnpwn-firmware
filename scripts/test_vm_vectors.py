@@ -2036,18 +2036,18 @@ class RunTest(ScratchTestCase):
 
     def test_program_that_is_stopped(self) -> None:
         vectors = self.write("vectors.json", vector_file(TWO_UNITS))
-        # A compiler whose program stops itself with a signal.
+        # A compiler whose program stops itself with a signal. The signal is
+        # SIGKILL: after a signal that dumps core, such as SIGSEGV, some systems
+        # keep a crash report of the program for every run of this test.
         compiler = self.write(
             "stopper",
             '#!/bin/sh\nwhile [ "$1" != "-o" ]; do shift; done\n'
-            "printf '#!/bin/sh\\nkill -SEGV $$\\n' > \"$2\"\nchmod +x \"$2\"\n",
+            "printf '#!/bin/sh\\nkill -KILL $$\\n' > \"$2\"\nchmod +x \"$2\"\n",
         )
         compiler.chmod(0o755)
         result = self.run_script("--cc", str(compiler), str(vectors))
         self.assertEqual((result.returncode, result.stdout), (1, ""))
-        self.assertEqual(
-            result.stderr, "vm_vectors.py: the host program was stopped by signal 11\n"
-        )
+        self.assertEqual(result.stderr, "vm_vectors.py: the host program was stopped by signal 9\n")
 
     def test_program_that_does_not_end(self) -> None:
         vectors = self.write("vectors.json", vector_file(TWO_UNITS))

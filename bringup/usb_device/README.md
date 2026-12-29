@@ -30,16 +30,22 @@ The image to program is `zephyr/zephyr.uf2` in the build directory. Its options,
 | Option | Default | Effect |
 |---|---|---|
 | `CONFIG_BRINGUP_USB_VID`, `CONFIG_BRINGUP_USB_PID` | `0x1209`, `0x0001` | The vendor and product ID |
-| `CONFIG_BRINGUP_USB_MAX_POWER_MA` | `200` | The current that the configuration asks for, in mA, 2 to 500. The descriptor counts units of 2 mA: an odd value stops the build |
+| `CONFIG_BRINGUP_USB_MAX_POWER_MA` | `200` | The current that the configuration descriptor asks for, in mA, 2 to 500. On PlugnPwn, which can draw more than 100 mA and stays below 200 mA, a value below 200 stops the build. The descriptor counts units of 2 mA: an odd value stops the build |
 | `CONFIG_BRINGUP_USB_DEVICE_LED` | `y` | With `n` the LED stays off in every state, for a current measurement without it |
 | `CONFIG_BRINGUP_USB_DEVICE_SUSPEND_IDLE`, `_XOSC`, `_GATED`, `_DORMANT`, `_STEPS` | `_IDLE` | What the image does while the bus is suspended, one of five (see "The suspend probe"). The four other than `_IDLE` exist on the RP2350 only |
 | `CONFIG_BRINGUP_USB_DEVICE_SUSPEND_HOLD_MS` | `8000` | With `_STEPS`: how long each of the first three states lasts, in ms, 1000 to 60000 |
 
-To try a 100 mA request on a port that grants no more:
+To try a 100 mA request on a port that grants no more, on the Pico 2:
 
 ```sh
-west build -p always -b plugnpwn/rp2350a/m33_0 -d build/usb_device_100ma bringup/usb_device -- -DCONFIG_BRINGUP_USB_MAX_POWER_MA=100
+west build -p always -b rpi_pico2/rp2350a/m33_0 -d build/usb_device_pico2_100ma bringup/usb_device -- -DCONFIG_BRINGUP_USB_MAX_POWER_MA=100
 ```
+
+PlugnPwn can draw more than 100 mA and stays below 200 mA, so on it the configuration
+descriptor asks for 200 mA or more. A value below 200 stops its build at Kconfig, with a
+warning that the value is outside the option's range. On a port that grants no more than
+100 mA, a host that keeps to the port's budget, as Linux does, leaves PlugnPwn addressed and
+not configured.
 
 A `-D` option stays in the cache of its build directory until a pristine build, so a variant
 gets a directory of its own: a plain build in `build/usb_device` keeps the defaults.

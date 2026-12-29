@@ -26,12 +26,16 @@ config BRINGUP_USB_PID
 config BRINGUP_USB_MAX_POWER_MA
 	int "Bus current that the configuration asks for, in mA"
 	default 200
+	range 200 500 if BOARD_PLUGNPWN
 	range 2 500
 	help
 	  The current that the configuration descriptor asks the host for.
 	  The descriptor counts units of 2 mA, so the value must be even: an
-	  odd value stops the build. 100 tries a request that a port granting
-	  no more than 100 mA accepts.
+	  odd value stops the build. The PlugnPwn board can draw more than
+	  100 mA and stays below 200 mA, so on it the descriptor asks for
+	  200 mA or more, a value of 100 or more in its units: the board's
+	  build refuses a value below 200. On other boards 100 tries a request
+	  that a host accepts on a port that grants no more than 100 mA.
 
 config BRINGUP_USB_DEVICE_LED
 	bool "Show the device state, or an error, on the LED"

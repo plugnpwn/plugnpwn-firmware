@@ -98,6 +98,17 @@ jobs:
           python3 scripts/check_board_contract.py "${images[@]}" || status=1
           exit "$status"
 
+      - name: Test the SD host driver of the pinned Zephyr tree
+        working-directory: plugnpwn-firmware
+        timeout-minutes: 30
+        run: |
+          # After the checks of the board images, whose search of twister-out* would meet these
+          # images. Twister exits with status 0 when it selects nothing, so its report is read.
+          west twister -T ../zephyr/tests/drivers/sdhc/rpi_pico_pio \
+            -p qemu_cortex_m3 -p rpi_pico2/rp2350a/m33_0 -p rpi_pico/rp2040 \
+            --integration -v --inline-logs -O twister-out-sdhc
+          python3 scripts/check_sdhc_tests.py twister-out-sdhc/twister.json
+
       - name: Collect the reports and logs of twister
         # Whatever happened before: these files say what failed, and how.
         if: always()

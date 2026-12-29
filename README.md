@@ -173,10 +173,11 @@ device.
 
 The driver for the device's SD host controller, which runs the native SD bus on the RP2350's
 PIO and DMA, is part of the Zephyr tree that the manifest pins, with its binding and its
-tests. Its own tests run in emulation, against models of the bus and of a card. The board
-describes the device's microSD socket with it. Built from that tree for the device's board,
-Zephyr's generic tests of the SD host interface, of the SD stack and of disk access have
-passed on the device with a microSD card.
+tests. Its own tests run in emulation, against models of the bus and of a card, and CI runs
+them from that tree as well, with builds of the driver for the Raspberry Pi Pico 2 and the
+Raspberry Pi Pico. The board describes the device's microSD socket with it. Built from that
+tree for the device's board, Zephyr's generic tests of the SD host interface, of the SD stack
+and of disk access have passed on the device with a microSD card.
 
 A GPIO driver under `drivers/gpio/` presents the debounced level of another GPIO line as a
 line of its own: a change of the line counts only once it has held for the node's debounce

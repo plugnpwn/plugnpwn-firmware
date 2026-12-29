@@ -152,6 +152,9 @@ Run these in the repository, with the virtual environment of the workspace activ
 west twister -T app -T bringup -T tests --integration
 python3 scripts/check_board_contract.py $(find twister-out -path '*/zephyr/zephyr.elf')
 python3 scripts/vm_vectors.py run --sanitize
+west twister -T ../zephyr/tests/drivers/sdhc/rpi_pico_pio -p qemu_cortex_m3 \
+  -p rpi_pico2/rp2350a/m33_0 -p rpi_pico/rp2040 --integration -O twister-out-sdhc
+python3 scripts/check_sdhc_tests.py twister-out-sdhc/twister.json
 python3 -m unittest discover -s scripts -p 'test_*.py'
 python3 scripts/check_commits.py --base origin/dev --head HEAD
 ```
@@ -177,12 +180,19 @@ of one of those fails the check until the script states the new value too.
 CI also checks the Zephyr revision that `west.yml` pins: it must be a tag of the repository
 that the manifest names for Zephyr, or a commit that one of its tags points at.
 
+The twister call with `-O twister-out-sdhc` runs the tests of the SD host driver in the
+pinned Zephyr tree, which the first twister call does not reach. Twister exits with status 0
+when it selects nothing, so `check_sdhc_tests.py` reads the report of the call and fails
+unless the driver's logic tests passed on `qemu_cortex_m3` and each of its three builds was
+built.
+
 The build workflow keeps the files of its twister calls as an artifact of the run,
 `twister-<run>-<attempt>`, also when a call failed: the reports and `twister.log` of each call,
 the `build.log` of every configuration, and the `handler.log`, `handler_stderr.log` and
-`qemu.stdout` of every configuration that ran. In the artifact `twister-out` is the call that
-ran last, the one for `tests` when both calls ran, and `twister-out.1` the call before it, the
-one for `app` and `bringup`.
+`qemu.stdout` of every configuration that ran. In the artifact `twister-out` is the later of
+the two calls for the repository's own directories, the one for `tests` when both ran, and
+`twister-out.1` the call before it, the one for `app` and `bringup`. `twister-out-sdhc` is
+the call for the SD host driver's tests, which runs only when every step before it passed.
 
 When a pull request starts its runs for a new push to its branch, its runs for the push before
 it that have not finished are cancelled. A build run that is cancelled while it runs keeps the

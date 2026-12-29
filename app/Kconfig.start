@@ -29,10 +29,13 @@ config PNP_START_CARD_CAP_MS
 	  The card read ends at the latest this long after the card worker
 	  started, with or without a request of the host. A card may take up
 	  to one second to initialise; the rest covers the mount and the
-	  read. A read that ends here gives the state of a missing card. The
-	  wait for the worker's lend before the first presentation ends by
-	  the same time, and the set is presented then, with the medium
-	  following when the lend ends.
+	  read. A card that is there and fails its initialisation quickly
+	  gets a second try at the read and another at the worker's lend:
+	  four tries in place of two. The deadline stays as it is. A read
+	  that ends here, its tries over or not, gives the state of a missing
+	  card. The wait for the worker's lend before the first presentation
+	  ends by the same time, and the set is presented then, with the
+	  medium following when the lend ends.
 
 config PNP_START_ENUM_TIMEOUT_MS
 	int "Time for the host to configure the set presented [ms]"

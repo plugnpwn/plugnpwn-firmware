@@ -11,11 +11,13 @@
  * seed file's first bytes, and signals; the card library gives the card back
  * before it returns. Both files come in one session of the card: each session
  * initialises the card anew, and the start's deadline leaves no time for a
- * second. The flow waits for the signal in short slices and reads the early
- * connect's status after each, so that the read ends in time for a request of
- * the host that the device keeps unanswered. A result that comes after the
- * deadline is dropped, and the worker goes on to its next job when the read
- * ends.
+ * second session. A card that is there and fails its initialisation quickly
+ * is tried once more inside the session, so it takes the time of two tries
+ * before the read reports no card. The flow waits for the signal in short
+ * slices and reads the early connect's status after each, so that the read
+ * ends in time for a request of the host that the device keeps unanswered. A
+ * result that comes after the deadline is dropped, and the worker goes on to
+ * its next job when the read ends.
  *
  * The second job waits, without polling, for the runner's one word: lend the
  * card for the first presentation, or end. A word given while the read still
@@ -24,7 +26,13 @@
  * runner waits for that end under the start's deadline before the first
  * presentation, and without a deadline before a lend of its own, before it
  * carries out a statement on the payload's file and before it takes a set off
- * the bus. A look makes no card call while that lend runs.
+ * the bus. A look makes no card call while that lend runs. The waits without
+ * a deadline last as long as the lend: one try of the card's initialisation
+ * takes, at worst, the SD stack's whole wait for a card that never becomes
+ * ready, about ten seconds, and is then not tried again. A second try follows
+ * only a first that failed in less than CONFIG_PNP_CARD_INIT_RETRY_MS, so the
+ * longest lend, and with it the longest of these waits and the longest time
+ * for which the worker holds the card's token, grows by less than that bound.
  */
 
 #include <stdbool.h>
@@ -42,9 +50,11 @@
 /*
  * The worker carries the read and then the lend, and both initialise the
  * card. In emulation, against a test disk in RAM, the read of both files used
- * at most 440 bytes of the stack, and a lend without a read at most 280. On
- * the board the SD stack's initialisation of the card comes on top of either:
- * the first run on the board has to confirm that the size leaves room for it.
+ * at most 440 bytes of the stack, and a lend without a read at most 312, or
+ * 328 with the log's warning before a second try of the card's
+ * initialisation. On the board the SD stack's initialisation of the card comes
+ * on top of either: the first run on the board has to confirm that the size
+ * leaves room for it.
  */
 #define CARD_STACK_SIZE 2048
 
@@ -200,7 +210,12 @@ void start_card_lend_wait_deadline(void)
 	}
 }
 
-/* Until the lend has ended; the card's own time-outs bound it. At once without a lend. */
+/*
+ * Until the lend has ended: the card's own time-outs bound it. A second try of
+ * the card's initialisation comes only after a first that failed in less than
+ * CONFIG_PNP_CARD_INIT_RETRY_MS, so the longest wait grows by less than that
+ * bound. At once without a lend.
+ */
 void start_card_lend_wait(void)
 {
 	if (lend_asked) {

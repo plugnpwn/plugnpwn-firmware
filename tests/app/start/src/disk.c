@@ -103,12 +103,15 @@ static int32_t init_delay_ms;
 static bool init_gated;
 static K_SEM_DEFINE(init_gate, 0, 1);
 
-/* The initialisation, counted from 1, that ends otherwise; 0 for none. */
+/* The first of the initialisations, counted from 1, that end otherwise, and their number. */
 static uint32_t init_nth;
+static uint32_t init_nth_count;
 static int init_nth_err;
 static int32_t init_nth_delay_ms;
 
 static bool initialised;
+/* The latest initialisation found no card. */
+static bool absent;
 static atomic_t inits;
 static atomic_t deinits;
 static int64_t first_init_ms = -1;
@@ -215,7 +218,7 @@ static int test_disk_init(struct disk_info *disk)
 		}
 	}
 
-	if (nth == init_nth) {
+	if ((nth >= init_nth) && ((nth - init_nth) < init_nth_count)) {
 		err = init_nth_err;
 		delay_ms = init_nth_delay_ms;
 	}
@@ -228,6 +231,8 @@ static int test_disk_init(struct disk_info *disk)
 		initialised = true;
 	}
 
+	absent = (err == -ENODEV);
+
 	return err;
 }
 
@@ -235,7 +240,12 @@ static int test_disk_status(struct disk_info *disk)
 {
 	ARG_UNUSED(disk);
 
-	return initialised ? DISK_STATUS_OK : DISK_STATUS_UNINIT;
+	if (initialised) {
+		return DISK_STATUS_OK;
+	}
+
+	/* As the SD disk reports it: no medium without a card, not initialised with one. */
+	return absent ? DISK_STATUS_NOMEDIA : DISK_STATUS_UNINIT;
 }
 
 static int test_disk_read(struct disk_info *disk, uint8_t *buf, uint32_t sector, uint32_t count)
@@ -438,7 +448,13 @@ void disk_set_init(int err, int32_t delay_ms, bool gated)
 
 void disk_set_init_at(uint32_t nth, int err, int32_t delay_ms)
 {
+	disk_set_init_from(nth, 1U, err, delay_ms);
+}
+
+void disk_set_init_from(uint32_t nth, uint32_t count, int err, int32_t delay_ms)
+{
 	init_nth = nth;
+	init_nth_count = count;
 	init_nth_err = err;
 	init_nth_delay_ms = delay_ms;
 }

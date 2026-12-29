@@ -34,9 +34,9 @@ config PNP_CARD
 	  minus one byte: an append beyond that reports FULL. With
 	  FS_FATFS_READ_ONLY the file system cannot write, and no write or
 	  removal succeeds. The card has one owner at a time, and every call
-	  gives the disk back to its driver. The calls are made from
-	  preemptible threads: the SD stack waits for a busy card without
-	  yielding.
+	  that reads, writes or removes a file gives the disk back to its
+	  driver. The calls are made from preemptible threads: the SD stack
+	  waits for a busy card without yielding.
 
 if PNP_CARD
 
@@ -58,6 +58,23 @@ config PNP_CARD_READ_WAIT_MS
 	  pnp_card_read_with_head() wait while another owner holds the card. A
 	  read that does not get the card in that time reports it busy. With 0
 	  such a read returns at once.
+
+config PNP_CARD_INIT_RETRY_MS
+	int "Bound below which a failed initialisation is tried once more [ms]"
+	default 3000
+	range 0 60000
+	help
+	  A card that is there and fails its initialisation in less than this
+	  time is initialised once more, from its reset command; one that
+	  reports no medium, or whose status call fails, is not. 0 makes no
+	  second try. Two faults give the caller the same error, so only their
+	  time tells them apart: a command that fails its check, unless it is
+	  one that the SD stack repeats itself, ends the initialisation at
+	  once, and that is the fault that a second try is for, while a card
+	  that never becomes ready holds the initialisation for the SD stack's
+	  whole wait, about ten seconds, which a second try would double. The
+	  default lies well above the first and well below the second. A card
+	  that fails quickly then takes two tries before a call reports it.
 
 module = PNP_CARD
 module-str = card

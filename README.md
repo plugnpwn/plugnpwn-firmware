@@ -190,9 +190,15 @@ the board read its card detect through it.
 
 A library under `lib/card/` reads one file whole from the FAT volume of the microSD card,
 or the first bytes of a file into a buffer of the caller, or one file whole and the first
-bytes of another in one call, which initialises the card once for both. It writes a file
-whole or adds to its end, and removes a file. A read mounts the volume read-only; a write or
-a removal mounts it without formatting, and the library never formats the card or sets its
+bytes of another in one call, in one session of the card for both. It writes a file whole
+or adds to its end, and removes a file. Each session initialises the card, and a card that
+is there and fails its initialisation in less than `CONFIG_PNP_CARD_INIT_RETRY_MS` gets a
+second try from its reset command. Two faults end an initialisation with the same error, and
+only the time tells them apart: a command that fails its check ends it at once, unless it is
+one that the SD stack repeats itself, while a card that never becomes ready takes the SD
+stack's whole wait of about ten seconds, which a second try would double. A card that
+reports no medium gets no second try. A read mounts the volume read-only; a write
+or a removal mounts it without formatting, and the library never formats the card or sets its
 label. The card has one owner at a time: each call holds it for its duration, and an owner
 outside the library can hold it too. It has run only in emulation, in QEMU against a disk in
 RAM. It builds for the device's board but has not run there.
@@ -200,7 +206,8 @@ RAM. It builds for the device's board but has not run there.
 A library under `lib/drive/` registers a disk that stands in front of the card's disk, for a
 logical unit of Zephyr's USB mass-storage class to name, such as the drive function of
 `lib/usb_device/`; the application lends the card to the host through it for each
-presentation of the drive. Lent, the disk passes reads and writes to the card's sectors as
+presentation of the drive. A lend initialises the card as a session of the card library
+does, second try included. Lent, the disk passes reads and writes to the card's sectors as
 they are; withdrawn, it reports no medium. While the card is lent, every call of the card
 library finds it busy. The library never mounts the card. Its tests call the disk as the
 mass-storage class does, and also run it under the drive function with the test as the USB

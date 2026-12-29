@@ -231,15 +231,18 @@ one below the host, by its `disk-name`, `SD` on this board; the volume's mount p
 from it as FAT names its volumes, `/SD:`, and the paths are `/SD:/<name>`. The application uses
 the same strings. The session initialises the card's disk, which initialises the card anew,
 mounts the volume read-only, reads the two files, unmounts the volume and releases the disk.
-The image never uses its own card structure and the library at the same time: in the default
-order it is done with its structure before this line, and with the files first it has not used
-it yet.
+Where a card that is there fails that initialisation in less than
+`CONFIG_PNP_CARD_INIT_RETRY_MS`, the library initialises it once more, as it does in the
+application; the image has no log, so no line says that it did, and a second try shows only
+in `time_us`, which holds both. The image never uses its own card structure and the library
+at the same time: in the default order it is done with its structure before this line, and
+with the files first it has not used it yet.
 
 | Field | Content |
 |---|---|
 | `file_status`, `head_status` | The statuses of the two reads, by the names of the card library's statuses: `ok`, `no_card`, `no_volume`, `no_file`, `bad_file`, `busy`, `full` or `failed` |
 | `file_len`, `head_len` | The bytes read: the file's length, and the bytes of the head; 0 unless the status is `ok` |
-| `time_us` | The time of the call: the whole session |
+| `time_us` | The time of the call: the whole session, a second try of the card's initialisation included |
 | `uptime_us` | The system timer at the end of the call, in microseconds since it started, early in the kernel's start |
 
 Nothing is interpreted. A card without a FAT volume or without the files is a result and not a
@@ -279,8 +282,9 @@ without a card, red steady on a failure. If the LED cannot be driven, the image 
   command, so a time measured after a longer pause includes that selection. The console makes
   such pauses: at 115200 baud a line takes milliseconds to leave. The read of block 0 follows
   the initialisation's lines and a pads line, so its time includes a selection.
-- The files' time is the whole session: the disk's initialisation with the card's, the mount,
-  the two reads, the unmount and the release.
+- The files' time is the whole session: the disk's initialisation with the card's, made a
+  second time where the library tried once more, the mount, the two reads, the unmount and the
+  release.
 
 ## Who writes the pads
 

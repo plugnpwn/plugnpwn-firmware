@@ -223,7 +223,8 @@ static int enable_and_report(int init_err)
 		/*
 		 * Whole microseconds where the system timer has a 64-bit cycle
 		 * counter, else whole kernel ticks: without that counter
-		 * k_cycle_get_64() returns 0.
+		 * k_cycle_get_64() fails an assertion where assertions are on,
+		 * and returns 0 where they are off.
 		 */
 		enabled_at_us = IS_ENABLED(CONFIG_TIMER_HAS_64BIT_CYCLE_COUNTER)
 					? k_cyc_to_us_floor64(k_cycle_get_64())

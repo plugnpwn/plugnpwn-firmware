@@ -101,6 +101,7 @@
 #include <zephyr/usb/usbd_msg.h>
 
 #include <plugnpwn/card.h>
+#include <plugnpwn/core_supply.h>
 #include <plugnpwn/drive.h>
 #include <plugnpwn/supervisor.h>
 #include <plugnpwn/usb_device.h>
@@ -777,6 +778,16 @@ static void flow(pnp_start_led_output_t led_output)
 		LOG_ERR("early connect failed (%d)", err);
 	} else {
 		LOG_INF("early connect at %llu us", uptime_us());
+	}
+
+	/*
+	 * The board's core-supply sequence went on whatever the outcome of its
+	 * wait for the chip's own regulator, and so does the start: the line only
+	 * reports the time-out. The status is read for this line alone, so only
+	 * with logging.
+	 */
+	if (IS_ENABLED(CONFIG_LOG) && (plugnpwn_core_supply_status() == -ETIMEDOUT)) {
+		LOG_ERR("core supply: the wait for the chip's own regulator ended at its bound");
 	}
 
 	start_led_init(led_output);

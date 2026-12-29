@@ -319,7 +319,9 @@ Twister builds the application, the bring-up images and the test suites under `t
 their integration platforms, and runs the images built for QEMU. The second command builds
 the virtual machine with the C compiler of the host, without Zephyr, and runs its test
 vectors with the address and undefined-behaviour sanitisers. CI runs the same builds and
-tests on every pull request and on every push to `dev` or `main`.
+tests on every pull request and on every push to `dev` or `main`. It also checks, in each
+image built for the board, the values that the board fixes, such as its clocks, pins and card
+detect. [CONTRIBUTING.md](CONTRIBUTING.md) gives the commands to run before a pull request.
 
 ## Layout
 

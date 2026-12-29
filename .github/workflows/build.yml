@@ -83,7 +83,7 @@ jobs:
         working-directory: plugnpwn-firmware
         run: west twister -T tests -v --inline-logs --integration
 
-      - name: Check the code of the board images
+      - name: Check the board images
         working-directory: plugnpwn-firmware
         timeout-minutes: 10
         run: |
@@ -95,6 +95,7 @@ jobs:
           python3 scripts/check_bootsel_sample.py "${images[@]}" || status=1
           python3 scripts/check_usb_early_wraps.py "${images[@]}" || status=1
           python3 scripts/check_usb_drive_wrap.py "${images[@]}" || status=1
+          python3 scripts/check_board_contract.py "${images[@]}" || status=1
           exit "$status"
 
       - name: Collect the reports and logs of twister

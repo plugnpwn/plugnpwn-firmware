@@ -150,6 +150,7 @@ Run these in the repository, with the virtual environment of the workspace activ
 
 ```sh
 west twister -T app -T bringup -T tests --integration
+python3 scripts/check_board_contract.py $(find twister-out -path '*/zephyr/zephyr.elf')
 python3 scripts/vm_vectors.py run --sanitize
 python3 -m unittest discover -s scripts -p 'test_*.py'
 python3 scripts/check_commits.py --base origin/dev --head HEAD
@@ -163,6 +164,15 @@ this lists the author and the sign-offs of every other commit, as CI compares th
 ```sh
 git log --no-merges --format='%h %an <%ae>%n%(trailers:key=Signed-off-by)' origin/dev..HEAD
 ```
+
+`check_board_contract.py` reads, for each image built for the board, the generated
+devicetree header, `.config` and `CMakeCache.txt` of its build and checks the values that
+the board fixes: the PLLs, the pads and pins of the microSD socket and of the LED, the SD bus
+and the card detect, the button's times, the chip's own regulator, and some options of every
+image of the board and of the application's image. The script states these values a second
+time. The card detect's and the button's times, the bus current and the size of the mass
+storage buffer are checked against bounds; every other value is stated exactly, so a change
+of one of those fails the check until the script states the new value too.
 
 CI also checks the Zephyr revision that `west.yml` pins: it must be a tag of the repository
 that the manifest names for Zephyr, or a commit that one of its tags points at.

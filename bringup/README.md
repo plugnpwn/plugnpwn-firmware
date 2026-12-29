@@ -40,6 +40,11 @@ The image to program is `zephyr/zephyr.uf2` in the build directory.
 builds two configurations of `usb_device` and two of `usb_drive` for `qemu_cortex_m3` and runs
 them in QEMU, on Zephyr's virtual USB controllers.
 
+An image built for another RP2350 board, such as `rpi_pico2/rp2350a/m33_0` in the table
+below, loads on PlugnPwn as well, because nothing that the boot loader checks in an image
+names the board; it must never be loaded there: it lacks PlugnPwn's start-up code for the
+core supply and runs other clock settings.
+
 For one diagnostic measurement, the snippet `clk-sys-125mhz` runs the PlugnPwn board's
 system clock at 125 MHz instead of 150 MHz: add `-S clk-sys-125mhz` to the build command of
 any image, with a build directory of its own or with `-p always`, because a build directory

@@ -101,9 +101,11 @@ int pnp_drive_init(void);
  * @brief Lend the card to the host.
  *
  * Takes the card's owner token from the card library, waiting for it at most
- * @p take, and initialises the card's disk. Then requires the card to report
- * itself ready and both of its size queries, the sector count and the sector
- * size, to succeed, keeps the two sizes for the host, and marks the drive lent.
+ * @p take, and initialises the card's disk with pnp_card_disk_init(), which
+ * tries a card that is there once more when its initialisation failed
+ * quickly. Then requires the card to report itself ready and both of its
+ * size queries, the sector count and the sector size, to succeed, keeps the
+ * two sizes for the host, and marks the drive lent.
  * A failure after the initialisation ends the reference that the
  * initialisation took with a forced release of the card's disk, and gives the
  * token back: the drive stays withdrawn, and the card is as before the call.
@@ -125,8 +127,8 @@ int pnp_drive_init(void);
  * @retval -EAGAIN Another owner still held the card when @p take passed.
  * @retval -ENODEV The card is missing, or it initialised and then did not
  *         report itself ready.
- * @retval -errno Another error of the card's initialisation or of a size
- *         query.
+ * @retval -errno Another error: that of the last try of the card's
+ *         initialisation, or that of a size query.
  */
 int pnp_drive_lend(k_timeout_t take);
 
@@ -162,9 +164,11 @@ int pnp_drive_lend(k_timeout_t take);
  *
  * Each wait of the SD stack for the card lasts up to CONFIG_SD_DATA_TIMEOUT,
  * plus the time of the status queries that it makes. A withdraw that comes
- * while a lend of another thread waits for the card's token waits as long,
- * then withdraws the drive that the lend lent, or finds it withdrawn if the
- * lend failed.
+ * while a lend of another thread waits for the card's token or initialises
+ * the card waits as long, then withdraws the drive that the lend lent, or
+ * finds it withdrawn if the lend failed. The initialisation takes one try,
+ * and a second only after a first that failed in less than
+ * CONFIG_PNP_CARD_INIT_RETRY_MS with the card there.
  *
  * A withdraw during a command of the host is accepted. The host then sees:
  * - for a READ(10), the rest of the transfer ends with GOOD status and a

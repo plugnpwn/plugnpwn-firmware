@@ -6,11 +6,14 @@
 /*
  * The test's disk "SD": absent, failing its initialisation, slow to
  * initialise, without a volume, or a FAT volume with or without the payload
- * file, and with or without the seed file. One initialisation can end
- * otherwise than the others: the card that a lend finds missing, or slow; and
- * one write can fail. The disk counts its initialisations, its releases, its
- * reads and its writes, and for each write whether the flow's record of a
- * card write was valid. A case changes the seed file without a count moving.
+ * file, and with or without the seed file. A run of initialisations can end
+ * otherwise than the others: the card that a lend finds missing, or slow, or
+ * a card that fails both tries of one call; and one write can fail. After an
+ * initialisation that found no card the status reports no medium, and after
+ * any other failure not initialised, as for a card that is there. The disk
+ * counts its initialisations, its releases, its reads and its writes, and for
+ * each write whether the flow's record of a card write was valid. A case
+ * changes the seed file without a count moving.
  */
 
 #ifndef TEST_APP_START_DISK_H_
@@ -36,7 +39,7 @@ void disk_prepare_volume(bool with_file, const uint8_t *data, size_t len);
 /*
  * How the next initialisations end: with @p err, after @p delay_ms and, for
  * the first since the preparation when @p gated, once disk_open_gate() was
- * called. -ENODEV is the absent card.
+ * called. -ENODEV is the absent card, whose status reports no medium.
  */
 void disk_set_init(int err, int32_t delay_ms, bool gated);
 
@@ -45,6 +48,12 @@ void disk_set_init(int err, int32_t delay_ms, bool gated);
  * @p err after @p delay_ms instead.
  */
 void disk_set_init_at(uint32_t nth, int err, int32_t delay_ms);
+
+/*
+ * The @p count initialisations from the @p nth since the preparation, counted
+ * from 1, end with @p err after @p delay_ms instead.
+ */
+void disk_set_init_from(uint32_t nth, uint32_t count, int err, int32_t delay_ms);
 
 /* Lets a gated initialisation go on. */
 void disk_open_gate(void);

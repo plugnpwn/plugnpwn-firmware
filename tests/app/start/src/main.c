@@ -3501,7 +3501,8 @@ static void check_cause(enum pnp_start_cause cause)
  * A start that is not a power-on, and a lend that fails with @p err: the case
  * holds the lend's initialisation until it has seen the state with nothing
  * latched. The failed lend latches "no card", which shows; the drive alone
- * answers the kept request in time, and the host finds no medium.
+ * answers the kept request in time, and the host finds no medium. A card that
+ * is missing gets one try, a card that does not initialise two.
  */
 static void check_cause_lend_fails(int err)
 {
@@ -3530,6 +3531,7 @@ static void check_cause_lend_fails(int err)
 	/* The latch came with the lend's end, before the presentation. */
 	check_led_solid(PNP_STATUS_LED_RED, present.returned_ms + LATE_MS);
 	check_drive_down(0U, 0U, 0U);
+	zassert_equal(disk_inits(), (err == -ENODEV) ? 1U : 2U, "%u initialisations", disk_inits());
 }
 
 static void stack_print(const struct k_thread *thread, void *user_data)
@@ -3670,9 +3672,14 @@ START_CASE(test_no_card, CONFIG_TEST_START_NO_CARD)
 	check_no_medium();
 	check_led_solid(PNP_STATUS_LED_RED, presented + LATE_MS);
 	check_drive_down(0U, 0U, 0U);
+	/* No medium: one try at the start's read and one at the lend. */
+	zassert_equal(disk_inits(), 2U, "%u initialisations", disk_inits());
 }
 
-/* A card that does not initialise counts as no card, at the start and at the lend. */
+/*
+ * A card that does not initialise, at either of its two tries, counts as no
+ * card, at the start and at the lend.
+ */
 START_CASE(test_card_fails, CONFIG_TEST_START_CARD_FAILS)
 {
 	struct host_call lend;
@@ -3687,6 +3694,7 @@ START_CASE(test_card_fails, CONFIG_TEST_START_CARD_FAILS)
 	check_no_medium();
 	check_led_solid(PNP_STATUS_LED_RED, presented + LATE_MS);
 	check_drive_down(0U, 0U, 0U);
+	zassert_equal(disk_inits(), 4U, "%u initialisations", disk_inits());
 }
 
 /* A card without a volume is lent like any other: the host finds the medium. */
@@ -6256,7 +6264,7 @@ START_CASE(test_cause_no_card, CONFIG_TEST_START_CAUSE_NO_CARD)
 	check_cause_lend_fails(-ENODEV);
 }
 
-/* A card that does not initialise at the lend counts as no card. */
+/* A card that does not initialise at either of the lend's two tries counts as no card. */
 START_CASE(test_cause_card_fails, CONFIG_TEST_START_CAUSE_CARD_FAILS)
 {
 	check_cause_lend_fails(-EIO);
@@ -7614,8 +7622,9 @@ START_CASE(test_write_worker_lend, CONFIG_TEST_START_WRITE_WORKER_LEND)
 }
 
 /*
- * A card that does not initialise at a hide: the removal reports no card, the
- * file stays, and the payload goes on. The looks after it do not try again.
+ * A card that does not initialise at a hide, at either of the removal's two
+ * tries: the removal reports no card, the file stays, and the payload goes on.
+ * The looks after it do not try again.
  */
 START_CASE(test_write_card_fails, CONFIG_TEST_START_WRITE_CARD_FAILS)
 {
@@ -7625,8 +7634,8 @@ START_CASE(test_write_card_fails, CONFIG_TEST_START_WRITE_CARD_FAILS)
 
 	disk_prepare_volume(true, image_hide_a, sizeof(image_hide_a));
 	disk_set_init(0, 0, true);
-	/* The start's read initialises the disk first, the removal second. */
-	disk_set_init_at(2U, -EIO, 0);
+	/* The start's read initialises the disk first, the removal's two tries second and third. */
+	disk_set_init_from(2U, 2U, -EIO, 0);
 	flow_start_kept();
 
 	check_identity_default();
@@ -7638,6 +7647,7 @@ START_CASE(test_write_card_fails, CONFIG_TEST_START_WRITE_CARD_FAILS)
 	zassert_true(host_looks(card.returned_ms, end, &gap) > 0U, "no look after the removal");
 	zassert_equal(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U), 1U,
 		      "the removal was made again");
+	zassert_equal(disk_inits(), 3U, "%u initialisations", disk_inits());
 	check_file(image_hide_a, sizeof(image_hide_a));
 	zassert_equal(disk_writes(), 0U, "%u writes", disk_writes());
 	check_complete(0U, 0U);
@@ -12197,9 +12207,9 @@ START_CASE(test_seed_restore_file, CONFIG_TEST_START_SEED_RESTORE_FILE)
 }
 
 /*
- * A hide whose removal of the payload file finds no card, with a seed from
- * the seed file: the seed file's removal is given up without a card call, and
- * both files stay.
+ * A hide whose removal of the payload file finds no card, at either of its two
+ * tries, with a seed from the seed file: the seed file's removal is given up
+ * without a card call, and both files stay.
  */
 START_CASE(test_seed_no_card, CONFIG_TEST_START_SEED_NO_CARD)
 {
@@ -12208,8 +12218,11 @@ START_CASE(test_seed_no_card, CONFIG_TEST_START_SEED_NO_CARD)
 	disk_prepare_volume(true, image_hide_a, sizeof(image_hide_a));
 	disk_seed_put(seed_counting, sizeof(seed_counting));
 	disk_set_init(0, 0, true);
-	/* The start's read of both files initialises the disk first, the removal second. */
-	disk_set_init_at(2U, -EIO, 0);
+	/*
+	 * The start's read of both files initialises the disk first, the removal's two tries
+	 * second and third.
+	 */
+	disk_set_init_from(2U, 2U, -EIO, 0);
 	flow_start_kept();
 
 	check_identity_default();
@@ -12218,6 +12231,7 @@ START_CASE(test_seed_no_card, CONFIG_TEST_START_SEED_NO_CARD)
 	check_card_call(&card, PNP_CARD_NO_CARD);
 	zassert_equal(card.file, HOST_FILE_PAYLOAD, "the hide took the seed file first");
 	zassert_equal(host_calls(HOST_CALL_CARD_READ_HEAD, NULL, 0U), 0U, "the seed file was read");
+	zassert_equal(disk_inits(), 3U, "%u initialisations", disk_inits());
 	check_file(image_hide_a, sizeof(image_hide_a));
 	check_seed_file(seed_counting, sizeof(seed_counting));
 	check_no_write();
@@ -12412,11 +12426,12 @@ START_CASE(test_seed_held_hide, CONFIG_TEST_START_SEED_HELD_HIDE)
 }
 
 /*
- * A first seed whose read of the seed file's first byte finds no card: the
- * read fails otherwise than with no such file, which gives the first seed up,
- * and nothing is written. No look after it reads the seed file again, the one
- * before the press of a included, with no key down, and the seed is not the
- * file's: the hide removes the payload file only.
+ * A first seed whose read of the seed file's first byte finds no card, at
+ * either of its two tries: the read fails otherwise than with no such file,
+ * which gives the first seed up, and nothing is written. No look after it
+ * reads the seed file again, the one before the press of a included, with no
+ * key down, and the seed is not the file's: the hide removes the payload file
+ * only.
  */
 START_CASE(test_seed_read_fails, CONFIG_TEST_START_SEED_READ_FAILS)
 {
@@ -12431,8 +12446,11 @@ START_CASE(test_seed_read_fails, CONFIG_TEST_START_SEED_READ_FAILS)
 
 	disk_prepare_volume(true, image_seed_draw_hide, sizeof(image_seed_draw_hide));
 	disk_set_init(0, 0, true);
-	/* The start's read is the card's first initialisation, the seed file's read its second. */
-	disk_set_init_at(2U, -EIO, 0);
+	/*
+	 * The start's read is the card's first initialisation, the seed file's read its second and
+	 * third, and the removal its fourth.
+	 */
+	disk_set_init_from(2U, 2U, -EIO, 0);
 	flow_start_kept();
 
 	pnp_prng_seed(&prng, source_bytes, sizeof(source_bytes));
@@ -12452,6 +12470,7 @@ START_CASE(test_seed_read_fails, CONFIG_TEST_START_SEED_READ_FAILS)
 		      "the seed file was read again");
 	zassert_equal(host_calls(HOST_CALL_CARD_REMOVE, NULL, 0U), 1U, "a second removal");
 	zassert_equal(host_calls(HOST_CALL_CARD_WRITE, NULL, 0U), 0U, "a write");
+	zassert_equal(disk_inits(), 4U, "%u initialisations", disk_inits());
 	check_source_calls(1);
 	check_no_file();
 	check_no_seed_file();

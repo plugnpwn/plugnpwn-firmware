@@ -314,7 +314,7 @@ static int take_card(k_timeout_t take, uint32_t *count, uint32_t *size)
 		return err;
 	}
 
-	err = disk_access_init(CARD_DISK);
+	err = pnp_card_disk_init(CARD_DISK);
 	if (err != 0) {
 		/* A card that did not initialise holds no reference to end. */
 		pnp_card_give();

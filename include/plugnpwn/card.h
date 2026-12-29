@@ -14,14 +14,17 @@
  * its end, and removes a file. It writes files only: it never formats the disk
  * and never sets the volume's label. Names are 8.3: without long file names,
  * FAT keeps a name of at most eight characters, a dot and three more. Every
- * call ends by giving the disk back, so that the disk's driver can put the
- * card to rest.
+ * call that reads, writes or removes a file ends by giving the disk back, so
+ * that the disk's driver can put the card to rest.
  *
- * The card has one owner at a time, and a token stands for it. Every call of
- * the library takes the token for its whole duration. pnp_card_take() and
- * pnp_card_give() let one owner outside the library hold it across calls. A
- * call that does not get the token within its wait reports @ref PNP_CARD_BUSY
- * and leaves the card alone.
+ * The card has one owner at a time, and a token stands for it. Each of those
+ * calls takes the token for its whole duration. pnp_card_take() and
+ * pnp_card_give() let one owner outside the library hold it across calls, and
+ * pnp_card_disk_init() initialises the disk for the owner that holds it: it
+ * takes no token, returns an error number in place of a result, and leaves
+ * the reference to the disk that a success takes with its caller. A call that
+ * does not get the token within its wait reports @ref PNP_CARD_BUSY and leaves
+ * the card alone.
  *
  * The calls block and may take seconds. They are made from preemptible
  * threads: the SD stack waits for a busy card without yielding, which in a
@@ -29,7 +32,9 @@
  * interrupt, which cannot block, or from the system work queue, whose other
  * work would wait behind it, is refused before it takes the token: it reports
  * @ref PNP_CARD_FAILED, @c err -EPERM. A call from another cooperative thread
- * is not detected.
+ * is not detected. pnp_card_disk_init() blocks for as long as the card's
+ * initialisation takes; it is for the thread that holds the token, and it
+ * makes no such check of its own.
  *
  * Available with CONFIG_PNP_CARD.
  */
@@ -56,8 +61,8 @@ enum pnp_card_status {
 	/** The call did what it was asked: the file was read, written or removed. */
 	PNP_CARD_OK = 0,
 	/**
-	 * No card, a card that does not initialise, a volume that cannot be mounted, or a file
-	 * that a read cannot open.
+	 * No card, a card that does not initialise, at a second try either where the card gets
+	 * one, a volume that cannot be mounted, or a file that a read cannot open.
 	 */
 	PNP_CARD_NO_CARD,
 	/** The disk holds no FAT volume. */
@@ -131,21 +136,64 @@ int pnp_card_take(k_timeout_t timeout);
 void pnp_card_give(void);
 
 /**
+ * @brief Initialise a disk, and try a card that is there once more after a quick failure.
+ *
+ * Calls disk_access_init() for @p disk. When that fails in less than
+ * CONFIG_PNP_CARD_INIT_RETRY_MS milliseconds and the disk's status then reads
+ * DISK_STATUS_UNINIT, a card that is there and did not initialise, the call
+ * logs a warning and calls disk_access_init() once more, which for the SD card
+ * runs the whole initialisation again from the card's reset command. A disk
+ * that reports no medium, a status call that fails and a failed try that took
+ * the bound or longer end the call with the first error. With
+ * CONFIG_PNP_CARD_INIT_RETRY_MS at 0 there is no second try.
+ *
+ * A command that fails its check and a card that never becomes ready reach
+ * the caller as the same error, so only the time tells them apart. A command
+ * that fails its check, unless it is one that the SD stack repeats itself,
+ * ends the initialisation at once: that is the fault that the second try is
+ * for. A card that never becomes ready holds the call for the SD stack's
+ * whole wait, about ten seconds, and a second try would double it. The cost:
+ * a card that is there and fails quickly takes the time of two tries before
+ * the call reports it. A second try comes only after a first that failed in
+ * less than the bound, so the longest wait for the call grows by less than
+ * the bound.
+ *
+ * The caller holds the card's token: the library's own calls do, and so does
+ * an owner outside the library from pnp_card_take() to pnp_card_give().
+ * Nothing else may hold a reference to @p disk meanwhile.
+ *
+ * A NULL @p disk breaks the contract. With the default run-time checks
+ * (CONFIG_RUNTIME_ERROR_CHECKS) the call then returns -EINVAL at once.
+ *
+ * @param disk Name of the disk in the disk access layer, such as "SD".
+ *
+ * @retval 0 The disk initialised, at the first try or at the second; the
+ *         caller holds a reference to it.
+ * @retval -EINVAL @p disk is NULL, or no disk has that name.
+ * @retval -errno The error of the last try, as disk_access_init() gave it:
+ *         -ENODEV for the SD card when there is none. The disk holds no
+ *         reference from the call.
+ */
+int pnp_card_disk_init(const char *disk);
+
+/**
  * @brief Read one file whole from the FAT volume of a disk.
  *
  * Checks @p path first, as pnp_card_write() does: a path of another form is
  * refused before the card is touched.
  *
  * Takes the card's token, waiting for it at most CONFIG_PNP_CARD_READ_WAIT_MS
- * milliseconds. Then initialises @p disk, mounts its FAT volume at
- * @p mount_point read-only and without formatting, and reads the file at
- * @p path into the library's buffer. Once @p disk has initialised, the call
- * undoes a mount that succeeded before it returns, and releases the disk with
- * one forced deinitialisation, which ends every reference to the disk, those
- * that the file system took again during the read included. The disk's driver
- * is therefore deinitialised once, and the next call initialises it again. A
- * disk that did not initialise is not deinitialised. Nothing is written to the
- * disk. The call gives the token back before it returns.
+ * milliseconds. Then initialises @p disk with pnp_card_disk_init(), which
+ * tries a card that is there once more when its initialisation failed
+ * quickly, mounts its FAT volume at @p mount_point read-only and without
+ * formatting, and reads the file at @p path into the library's buffer. Once
+ * @p disk has initialised, the call undoes a mount that succeeded before it
+ * returns, and releases the disk with one forced deinitialisation, which ends
+ * every reference to the disk, those that the file system took again during
+ * the read included. The disk's driver is therefore deinitialised once, and
+ * the next call initialises it again. A disk that did not initialise is not
+ * deinitialised. Nothing is written to the disk. The call gives the token back
+ * before it returns.
  *
  * The call blocks and may take seconds. The library owns @p disk for the whole
  * call: nothing outside it may hold a reference to the disk meanwhile.
@@ -160,9 +208,10 @@ void pnp_card_give(void);
  * - @ref PNP_CARD_BUSY: another owner held the card, @c err -EBUSY when the
  *   read did not wait (CONFIG_PNP_CARD_READ_WAIT_MS is 0) and -EAGAIN when it
  *   waited. The disk was not touched.
- * - @ref PNP_CARD_NO_CARD: the disk did not initialise (@c err as the disk
- *   gave it, -ENODEV without a card), or the volume could not be mounted or
- *   the file opened for another reason than the results below.
+ * - @ref PNP_CARD_NO_CARD: the disk did not initialise, at a second try
+ *   either where it got one (@c err as the disk gave it at the last try,
+ *   -ENODEV without a card), or the volume could not be mounted or the file
+ *   opened for another reason than the results below.
  * - @ref PNP_CARD_NO_VOLUME, @c err -ENODEV: the disk holds no FAT volume.
  * - @ref PNP_CARD_NO_FILE, @c err -ENOENT: the volume holds no file at @p path.
  * - @ref PNP_CARD_BAD_FILE: the file is longer than the buffer
@@ -245,18 +294,20 @@ void pnp_card_read_head(const char *disk, const char *mount_point, const char *p
  * Each call that reads, writes or removes a file is a session of its own with
  * the card: it takes the card's token, initialises the disk, mounts the volume
  * and gives the disk back at its end, and the next call initialises the disk
- * again, which for the SD card initialises the card anew. Two files that a
- * caller needs at the same moment therefore cost two sessions when each has a
- * call of its own. This call reads both in one session.
+ * again, which for the SD card initialises the card anew, with a second try
+ * where pnp_card_disk_init() makes one. Two files that a caller needs at the
+ * same moment therefore cost two sessions when each has a call of its own.
+ * This call reads both in one session.
  *
  * Checks @p path and @p head_path as pnp_card_read() checks its path. Then
  * makes one session as pnp_card_read() makes it: takes the card's token,
  * waiting for it at most CONFIG_PNP_CARD_READ_WAIT_MS milliseconds,
- * initialises @p disk, mounts its FAT volume at @p mount_point read-only and
- * without formatting, and at the end undoes the mount and releases the disk
- * as pnp_card_read() does, and gives the token back. For the two reads the
- * disk is initialised once and released once, and the volume is mounted
- * once. Nothing is written to the disk.
+ * initialises @p disk with pnp_card_disk_init(), mounts its FAT volume at
+ * @p mount_point read-only and without formatting, and at the end undoes the
+ * mount and releases the disk as pnp_card_read() does, and gives the token
+ * back. For the two reads the disk is initialised once, at one try or two,
+ * and released once, and the volume is mounted once. Nothing is written to
+ * the disk.
  *
  * In the session the call first reads the file at @p path whole into the
  * library's buffer, as pnp_card_read() does, with the result in @p res. Then

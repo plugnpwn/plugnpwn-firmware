@@ -16,3 +16,7 @@ tests:
   lib.card.read_wait:
     extra_configs:
       - CONFIG_PNP_CARD_READ_WAIT_MS=200
+  # No second try of a failed initialisation.
+  lib.card.init_once:
+    extra_configs:
+      - CONFIG_PNP_CARD_INIT_RETRY_MS=0

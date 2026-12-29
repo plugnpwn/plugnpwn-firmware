@@ -4,15 +4,18 @@
  */
 
 /*
- * Every call takes the card's owner token, takes the disk, mounts its FAT volume without
- * formatting, does its one file operation, or the two reads of pnp_card_read_with_head(), and
- * gives the disk and the token back. The disk layer counts references, and the driver sees a
- * DEINIT only when the last one goes. A call holds the reference of its initialisation, that of
- * the mount's power-on, and one more each time FatFs finds the disk not initialised at a later
- * call and powers it on again. The call therefore ends with one forced DEINIT, which drops them
- * all: the driver's DEINIT runs once, and the next call runs the driver's init again. While a
- * call holds the token nobody else holds a reference: an owner outside the library ends its own
- * before it gives the token back.
+ * Every call that reads, writes or removes a file takes the card's owner token, takes the disk,
+ * mounts its FAT volume without formatting, does its one file operation, or the two reads of
+ * pnp_card_read_with_head(), and gives the disk and the token back. pnp_card_take() and
+ * pnp_card_give() hold the token for an owner outside the library, and pnp_card_disk_init()
+ * takes the disk for whoever holds the token, these calls included: it takes no token, and the
+ * reference of an initialisation that succeeds stays with its caller. The disk layer counts
+ * references, and the driver sees a DEINIT only when the last one goes. A call holds the
+ * reference of its initialisation, that of the mount's power-on, and one more each time FatFs
+ * finds the disk not initialised at a later call and powers it on again. The call therefore ends
+ * with one forced DEINIT, which drops them all: the driver's DEINIT runs once, and the next call
+ * runs the driver's init again. While a call holds the token nobody else holds a reference: an
+ * owner outside the library ends its own before it gives the token back.
  */
 
 #include <ctype.h>
@@ -23,6 +26,7 @@
 #include <string.h>
 #include <sys/types.h>
 
+#include <zephyr/drivers/disk.h>
 #include <zephyr/fs/fs.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
@@ -406,7 +410,7 @@ static bool card_begin(const char *disk, const char *mount_point, uint8_t mount_
 		return false;
 	}
 
-	err = disk_access_init(disk);
+	err = pnp_card_disk_init(disk);
 	if (err != 0) {
 		/* A disk that did not initialise holds no reference to give back. */
 		res->status = PNP_CARD_NO_CARD;
@@ -437,6 +441,37 @@ int pnp_card_take(k_timeout_t timeout)
 void pnp_card_give(void)
 {
 	k_sem_give(&card_token);
+}
+
+int pnp_card_disk_init(const char *disk)
+{
+	int64_t start;
+	int64_t took;
+	int err;
+
+	CHECKIF(disk == NULL) {
+		return -EINVAL;
+	}
+
+	start = k_uptime_get();
+	err = disk_access_init(disk);
+	if (err == 0) {
+		return 0;
+	}
+
+	/*
+	 * A failure that took the bound or longer is a card that never became ready; no medium or
+	 * a failed status call is no card. Neither gets a second try.
+	 */
+	took = k_uptime_get() - start;
+	if ((took >= CONFIG_PNP_CARD_INIT_RETRY_MS) ||
+	    (disk_access_status(disk) != DISK_STATUS_UNINIT)) {
+		return err;
+	}
+
+	LOG_WRN("%s: initialisation failed (%d) after %d ms, once more", disk, err, (int)took);
+
+	return disk_access_init(disk);
 }
 
 void pnp_card_read(const char *disk, const char *mount_point, const char *path,

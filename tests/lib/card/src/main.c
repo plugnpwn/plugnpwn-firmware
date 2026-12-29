@@ -5,9 +5,11 @@
 
 /*
  * The card library against a disk of the test: 1 MiB of RAM registered as "SD". On demand its
- * initialisation finds no card, fails or waits, its reads and its writes fail from a chosen
- * sector on, it loses every write after a chosen number of them, as a power cut would, and its
- * status reports it not initialised from a chosen status call on. It counts the
+ * initialisation finds no card, fails or waits, and one chosen initialisation fails or waits
+ * otherwise than the others; after a failed initialisation its status reports not initialised,
+ * as a card that is there, or no medium, or fails itself. Its reads and its writes fail from a
+ * chosen sector on, it loses every write after a chosen number of them, as a power cut would, and
+ * its status reports it not initialised from a chosen status call on. It counts the
  * initialisations, status calls, reads, writes, syncs and DEINITs that reach it, and keeps
  * the highest reference count that its reads saw. While a test watches the card's token, it also
  * counts the initialisations, reads, writes and DEINITs that found the token free. Each test
@@ -51,6 +53,15 @@
 /* How long the slow card takes to initialise. */
 #define SLOW_INIT_MS 300
 
+/* The tries that a card which is there gets when its initialisation fails at once. */
+#define INIT_TRIES ((CONFIG_PNP_CARD_INIT_RETRY_MS > 0) ? 2U : 1U)
+
+/* A failed initialisation that lasts past the bound of a second try. */
+#define PAST_BOUND_MS (CONFIG_PNP_CARD_INIT_RETRY_MS + SLOW_INIT_MS)
+
+/* A failed initialisation that ends short of that bound, where the bound leaves room for it. */
+#define BELOW_BOUND_MS (CONFIG_PNP_CARD_INIT_RETRY_MS - SLOW_INIT_MS)
+
 /* A first faulty sector or status call that the disk never reaches. */
 #define NO_FAILURE UINT32_MAX
 
@@ -91,6 +102,19 @@
 struct disk_state {
 	int init_err;
 	int32_t init_delay_ms;
+	/*
+	 * The initialisation, counted from 1 since the counts were cleared, that ends with
+	 * init_at_err after init_at_delay_ms instead; 0 for none.
+	 */
+	uint32_t init_at;
+	int init_at_err;
+	int32_t init_at_delay_ms;
+	/*
+	 * What the status reports after a failed initialisation: with 0 not initialised, a card
+	 * that is there; otherwise this, no medium or an error of the call.
+	 */
+	int failed_status;
+	bool init_failed;
 	uint32_t fail_from;
 	uint32_t write_fail_from;
 	uint32_t cut_after;
@@ -127,18 +151,26 @@ static void check_token(void)
 
 static int test_disk_init(struct disk_info *disk)
 {
+	int32_t delay_ms = disk_state.init_delay_ms;
+	int err = disk_state.init_err;
+
 	ARG_UNUSED(disk);
 
 	check_token();
 	disk_state.inits++;
-	if (disk_state.init_delay_ms > 0) {
-		(void)k_msleep(disk_state.init_delay_ms);
+	if (disk_state.inits == disk_state.init_at) {
+		err = disk_state.init_at_err;
+		delay_ms = disk_state.init_at_delay_ms;
 	}
-	if (disk_state.init_err == 0) {
+	if (delay_ms > 0) {
+		(void)k_msleep(delay_ms);
+	}
+	disk_state.init_failed = (err != 0);
+	if (err == 0) {
 		disk_state.initialised = true;
 	}
 
-	return disk_state.init_err;
+	return err;
 }
 
 static int test_disk_status(struct disk_info *disk)
@@ -149,6 +181,9 @@ static int test_disk_status(struct disk_info *disk)
 	if (disk_state.status_calls >= disk_state.uninit_from) {
 		/* The chosen fault: initialised or not, the disk reports that it is not. */
 		return DISK_STATUS_UNINIT;
+	}
+	if (disk_state.init_failed && (disk_state.failed_status != 0)) {
+		return disk_state.failed_status;
 	}
 
 	return disk_state.initialised ? DISK_STATUS_OK : DISK_STATUS_UNINIT;
@@ -630,6 +665,13 @@ static bool image_is_zero(void)
 	return i == sizeof(disk_image);
 }
 
+/* No card: each initialisation finds none, and the status then reports no medium. */
+static void card_absent(void)
+{
+	disk_state.init_err = -ENODEV;
+	disk_state.failed_status = DISK_STATUS_NOMEDIA;
+}
+
 static void read_card(struct pnp_card_result *res)
 {
 	pnp_card_read(DISK_NAME, MOUNT_POINT, FILE_PATH, res);
@@ -891,12 +933,13 @@ ZTEST(card, test_absent_card_is_no_card)
 {
 	struct pnp_card_result res;
 
-	disk_state.init_err = -ENODEV;
+	card_absent();
 	read_card(&res);
 
 	zassert_equal(res.status, PNP_CARD_NO_CARD);
 	zassert_equal(res.err, -ENODEV);
 	zassert_equal(res.len, 0U);
+	/* A disk without a medium gets no second try. */
 	zassert_equal(disk_state.inits, 1U);
 	assert_disk_released(0U);
 }
@@ -905,12 +948,157 @@ ZTEST(card, test_failing_init_is_no_card)
 {
 	struct pnp_card_result res;
 
+	/* A card that is there and fails both tries at once. */
 	disk_state.init_err = -EIO;
 	read_card(&res);
 
 	zassert_equal(res.status, PNP_CARD_NO_CARD);
 	zassert_equal(res.err, -EIO);
-	zassert_equal(disk_state.inits, 1U);
+	zassert_equal(disk_state.inits, INIT_TRIES);
+	assert_disk_released(0U);
+}
+
+/*
+ * A card that is there and fails its first initialisation at once, as after a command that
+ * failed its check: the second try initialises it, and the read goes on.
+ */
+ZTEST(card, test_init_failed_once_is_tried_again)
+{
+	struct pnp_card_result res;
+	int64_t start;
+
+	prepare(true, 4096U);
+	disk_state.init_at = 1U;
+	disk_state.init_at_err = -EIO;
+
+	start = k_uptime_get();
+	read_card(&res);
+	TC_PRINT("a failed initialisation and a second try: the read took %lld ms\n",
+		 k_uptime_delta(&start));
+
+	zassert_equal(disk_state.inits, INIT_TRIES, "initialisations: %u", disk_state.inits);
+	if (INIT_TRIES == 1U) {
+		assert_result(&res, PNP_CARD_NO_CARD, -EIO, 0U);
+		assert_disk_released(0U);
+	} else {
+		assert_file_read(&res, 4096U);
+		assert_disk_released(1U);
+	}
+}
+
+/* A card that is there and fails both tries: no card, with the error of the last try. */
+ZTEST(card, test_init_failed_twice_is_no_card)
+{
+	struct pnp_card_result res;
+	int64_t start;
+
+	prepare(true, 4096U);
+	disk_state.init_err = -ENOTSUP;
+	disk_state.init_at = 1U;
+	disk_state.init_at_err = -EIO;
+
+	start = k_uptime_get();
+	read_card(&res);
+	TC_PRINT("two failed initialisations: the read took %lld ms\n", k_uptime_delta(&start));
+
+	zassert_equal(disk_state.inits, INIT_TRIES, "initialisations: %u", disk_state.inits);
+	assert_result(&res, PNP_CARD_NO_CARD, (INIT_TRIES == 1U) ? -EIO : -ENOTSUP, 0U);
+	assert_disk_released(0U);
+}
+
+/* A failed initialisation after which the disk reports no medium: no card, and no second try. */
+ZTEST(card, test_init_failed_without_medium_is_not_tried_again)
+{
+	struct pnp_card_result res;
+
+	prepare(true, 4096U);
+	/* A second try would succeed. */
+	disk_state.init_at = 1U;
+	disk_state.init_at_err = -EIO;
+	disk_state.failed_status = DISK_STATUS_NOMEDIA;
+
+	read_card(&res);
+
+	assert_result(&res, PNP_CARD_NO_CARD, -EIO, 0U);
+	zassert_equal(disk_state.inits, 1U, "initialisations: %u", disk_state.inits);
+	assert_disk_released(0U);
+}
+
+/* A failed initialisation after which the status call fails itself: no second try either. */
+ZTEST(card, test_init_failed_with_failing_status_is_not_tried_again)
+{
+	struct pnp_card_result res;
+
+	prepare(true, 4096U);
+	/* A second try would succeed. */
+	disk_state.init_at = 1U;
+	disk_state.init_at_err = -EIO;
+	disk_state.failed_status = -EIO;
+
+	read_card(&res);
+
+	assert_result(&res, PNP_CARD_NO_CARD, -EIO, 0U);
+	zassert_equal(disk_state.inits, 1U, "initialisations: %u", disk_state.inits);
+	assert_disk_released(0U);
+}
+
+/*
+ * A card that is there and fails its initialisation shortly before the bound: the failure still
+ * counts as quick, and the second try initialises the card.
+ */
+ZTEST(card, test_init_failed_below_bound_is_tried_again)
+{
+	struct pnp_card_result res;
+	int64_t start;
+	int64_t took;
+
+	/* Only a bound above the slow card's time leaves room for a failure short of it. */
+	zassume_true(CONFIG_PNP_CARD_INIT_RETRY_MS > SLOW_INIT_MS);
+
+	prepare(true, 4096U);
+	disk_state.init_at = 1U;
+	disk_state.init_at_err = -EIO;
+	disk_state.init_at_delay_ms = BELOW_BOUND_MS;
+
+	start = k_uptime_get();
+	read_card(&res);
+	took = k_uptime_delta(&start);
+	TC_PRINT("a failed initialisation after %d ms and a second try: the read took %lld ms\n",
+		 BELOW_BOUND_MS, took);
+
+	zassert_equal(disk_state.inits, 2U, "initialisations: %u", disk_state.inits);
+	assert_file_read(&res, 4096U);
+	assert_disk_released(1U);
+	/* Kernel time against kernel time: the sleep of the initialisation is never shorter. */
+	zassert_true(took >= BELOW_BOUND_MS, "the read took %lld ms", took);
+}
+
+/*
+ * A card that is there and fails its initialisation only after the bound, as one that never
+ * leaves its busy state does: no second try, which would double the wait.
+ */
+ZTEST(card, test_slow_failed_init_is_not_tried_again)
+{
+	struct pnp_card_result res;
+	int64_t start;
+	int64_t took;
+
+	prepare(true, 4096U);
+	/* A second try would succeed. */
+	disk_state.init_at = 1U;
+	disk_state.init_at_err = -ENOTSUP;
+	disk_state.init_at_delay_ms = PAST_BOUND_MS;
+
+	start = k_uptime_get();
+	read_card(&res);
+	took = k_uptime_delta(&start);
+	TC_PRINT("an initialisation that failed after %d ms: the read took %lld ms\n",
+		 PAST_BOUND_MS, took);
+
+	assert_result(&res, PNP_CARD_NO_CARD, -ENOTSUP, 0U);
+	zassert_equal(disk_state.inits, 1U, "initialisations: %u", disk_state.inits);
+	/* Kernel time against kernel time: the sleep of the initialisation is never shorter. */
+	zassert_true(took >= PAST_BOUND_MS, "the read took %lld ms", took);
 	assert_disk_released(0U);
 }
 
@@ -1088,6 +1276,11 @@ ZTEST(card, test_null_argument_changes_nothing)
 	pnp_card_remove(DISK_NAME, NULL, FILE_PATH, K_NO_WAIT, &res);
 	pnp_card_remove(DISK_NAME, MOUNT_POINT, NULL, K_NO_WAIT, &res);
 	pnp_card_remove(DISK_NAME, MOUNT_POINT, FILE_PATH, K_NO_WAIT, NULL);
+
+	/* The disk's initialisation is called with the token held. */
+	zassert_ok(pnp_card_take(K_NO_WAIT));
+	zassert_equal(pnp_card_disk_init(NULL), -EINVAL);
+	pnp_card_give();
 
 	zassert_equal(disk_state.inits, 0U, "the disk was initialised");
 	zassert_equal(res.status, PNP_CARD_BAD_FILE);
@@ -1352,7 +1545,7 @@ ZTEST(card, test_calls_to_absent_card_are_no_card)
 {
 	struct pnp_card_result res;
 
-	disk_state.init_err = -ENODEV;
+	card_absent();
 
 	write_card(FILE_PATH, 1001U, PNP_CARD_REPLACE, &res);
 	assert_result(&res, PNP_CARD_NO_CARD, -ENODEV, 0U);
@@ -1360,6 +1553,7 @@ ZTEST(card, test_calls_to_absent_card_are_no_card)
 	remove_card(FILE_PATH, &res);
 	assert_result(&res, PNP_CARD_NO_CARD, -ENODEV, 0U);
 
+	/* One try for each call: a disk without a medium gets no second. */
 	zassert_equal(disk_state.inits, 2U);
 	assert_disk_released(0U);
 }
@@ -2393,7 +2587,7 @@ ZTEST(card, test_head_read_reports_as_whole_read)
 	struct pnp_card_result res;
 	uint32_t sector;
 
-	disk_state.init_err = -ENODEV;
+	card_absent();
 	read_head(FILE_PATH, HEAD_SIZE, &res);
 	assert_result(&res, PNP_CARD_NO_CARD, -ENODEV, 0U);
 	assert_disk_released(0U);
@@ -2912,7 +3106,7 @@ ZTEST(card, test_read_with_head_without_card_or_volume_reports_both)
 	struct pnp_card_result res;
 	struct pnp_card_result head_res;
 
-	disk_state.init_err = -ENODEV;
+	card_absent();
 	read_with_head(FILE_PATH, NEW_PATH, HEAD_SIZE, &res, &head_res);
 
 	assert_both_results(&res, &head_res, PNP_CARD_NO_CARD, -ENODEV);

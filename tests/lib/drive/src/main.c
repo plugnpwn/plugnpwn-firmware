@@ -10,10 +10,13 @@
  * owner token is free, and when an initialisation or a size query comes while the drive is lent.
  * On demand each operation fails: the initialisation, the status (it then reports the status that
  * the test sets), the read, the write and each control command, the sync and the release among
- * them; a control command that it does not know it always refuses. One read can be held until
- * the test lets it go. The tests call the front disk through disk_access_*(), as the mass-storage
- * class does, from the test thread and from threads of their own, and use the card library on the
- * same disk for the cases of the card's owner token.
+ * them; a control command that it does not know it always refuses. One chosen initialisation can
+ * end otherwise than the others, and after a delay. After a failed initialisation the status
+ * reports not initialised, as a card that is there does, or what the test sets: no medium, or an
+ * error of the call. One read can be held until the test lets it go. The tests call the front
+ * disk through disk_access_*(), as the mass-storage class does, from the test thread and from
+ * threads of their own, and use the card library on the same disk for the cases of the card's
+ * owner token.
  */
 
 #include <errno.h>
@@ -54,6 +57,12 @@
 
 /* The limit of each wait that a call of the test ends long before. */
 #define LONG_MS 2000
+
+/* A failed initialisation that lasts past the bound of a second try. */
+#define PAST_BOUND_MS (CONFIG_PNP_CARD_INIT_RETRY_MS + 100)
+
+/* A failed initialisation that ends short of that bound. */
+#define BELOW_BOUND_MS (CONFIG_PNP_CARD_INIT_RETRY_MS - 100)
 
 /* When the test lets a held read go, and how long a held read waits at most. */
 #define HOLD_MS       100
@@ -104,6 +113,20 @@ struct disk_state {
 	 * that it reports.
 	 */
 	int fail[OP_NUM];
+	/*
+	 * The initialisation, counted from 1 since the counts were cleared, that returns
+	 * init_at_err after init_at_delay_ms instead; 0 for none.
+	 */
+	uint32_t init_at;
+	int init_at_err;
+	int32_t init_at_delay_ms;
+	/*
+	 * The status after a failed initialisation, unless 0: no medium, or an error of the call.
+	 * With 0 the status is not initialised, a card that is there.
+	 */
+	int failed_status;
+	/* The latest initialisation failed. */
+	bool init_failed;
 	/* The next read waits until the test lets it go. */
 	bool hold_read;
 	bool initialised;
@@ -188,6 +211,13 @@ static int test_disk_init(struct disk_info *disk)
 
 	op_begin(OP_INIT);
 	note_if_lent();
+	if (disk_state.calls[OP_INIT] == disk_state.init_at) {
+		ret = disk_state.init_at_err;
+		if (disk_state.init_at_delay_ms > 0) {
+			(void)k_msleep(disk_state.init_at_delay_ms);
+		}
+	}
+	disk_state.init_failed = (ret != 0);
 	if (ret == 0) {
 		disk_state.initialised = true;
 	}
@@ -202,6 +232,9 @@ static int test_disk_status(struct disk_info *disk)
 	ARG_UNUSED(disk);
 
 	op_begin(OP_STATUS);
+	if ((status == DISK_STATUS_OK) && disk_state.init_failed) {
+		status = disk_state.failed_status;
+	}
 	if (status == DISK_STATUS_OK) {
 		status = disk_state.initialised ? DISK_STATUS_OK : DISK_STATUS_UNINIT;
 	}
@@ -892,19 +925,158 @@ ZTEST(drive, test_lend_waits_for_token)
 
 ZTEST(drive, test_failed_init_leaves_card_free)
 {
-	/* No card. */
+	/* No card: the status reports no medium, and the lend tries once. */
 	disk_state.fail[OP_INIT] = -ENODEV;
+	disk_state.failed_status = DISK_STATUS_NOMEDIA;
 	zassert_equal(pnp_drive_lend(K_NO_WAIT), -ENODEV);
 	assert_card_free();
+	zassert_equal(disk_state.calls[OP_INIT], 1U);
 
-	/* A card that does not initialise. */
+	/* A card that is there and does not initialise, at either of the lend's two tries. */
 	disk_state.fail[OP_INIT] = -EIO;
+	disk_state.failed_status = 0;
 	zassert_equal(pnp_drive_lend(K_NO_WAIT), -EIO);
 	assert_card_free();
 
 	/* A card that did not initialise holds no reference: nothing was released. */
-	zassert_equal(disk_state.calls[OP_INIT], 2U);
+	zassert_equal(disk_state.calls[OP_INIT], 3U);
 	zassert_equal(disk_state.calls[OP_DEINIT], 0U);
+	assert_no_medium();
+}
+
+/*
+ * A card that is there and fails its first initialisation at once, as after a command that
+ * failed its check: the lend's second try initialises it, and the drive is lent.
+ */
+ZTEST(drive, test_lend_tries_failed_init_again)
+{
+	int64_t start;
+
+	disk_state.init_at = 1U;
+	disk_state.init_at_err = -EIO;
+	start = k_uptime_get();
+	zassert_ok(pnp_drive_lend(K_NO_WAIT));
+	TC_PRINT("a failed initialisation and a second try: the lend took %lld ms\n",
+		 k_uptime_delta(&start));
+
+	/* Two initialisations, the second's one reference, and the token. */
+	zassert_true(pnp_drive_is_lent());
+	zassert_equal(disk_state.calls[OP_INIT], 2U, "initialisations: %u",
+		      disk_state.calls[OP_INIT]);
+	zassert_equal(test_disk.refcnt, 1U, "references: %u", (unsigned int)test_disk.refcnt);
+	assert_token_held();
+	zassert_equal(disk_access_status(DRIVE_NAME), DISK_STATUS_OK);
+
+	zassert_ok(pnp_drive_withdraw());
+	zassert_equal(disk_state.calls[OP_DEINIT], 1U);
+	assert_card_free();
+}
+
+/* A card that is there and fails both tries: the lend reports the error of the last. */
+ZTEST(drive, test_lend_fails_after_two_failed_inits)
+{
+	int64_t start;
+
+	disk_state.fail[OP_INIT] = -ENOTSUP;
+	disk_state.init_at = 1U;
+	disk_state.init_at_err = -EIO;
+	start = k_uptime_get();
+	zassert_equal(pnp_drive_lend(K_NO_WAIT), -ENOTSUP);
+	TC_PRINT("two failed initialisations: the lend took %lld ms\n", k_uptime_delta(&start));
+
+	zassert_equal(disk_state.calls[OP_INIT], 2U, "initialisations: %u",
+		      disk_state.calls[OP_INIT]);
+	zassert_equal(disk_state.calls[OP_DEINIT], 0U);
+	assert_card_free();
+	assert_no_medium();
+}
+
+/* A failed initialisation after which the card reports no medium: the lend tries once. */
+ZTEST(drive, test_lend_without_medium_tries_once)
+{
+	/* A second try would succeed. */
+	disk_state.init_at = 1U;
+	disk_state.init_at_err = -EIO;
+	disk_state.failed_status = DISK_STATUS_NOMEDIA;
+	zassert_equal(pnp_drive_lend(K_NO_WAIT), -EIO);
+
+	zassert_equal(disk_state.calls[OP_INIT], 1U, "initialisations: %u",
+		      disk_state.calls[OP_INIT]);
+	zassert_equal(disk_state.calls[OP_DEINIT], 0U);
+	assert_card_free();
+	assert_no_medium();
+}
+
+/* A failed initialisation after which the status call fails itself: the lend tries once. */
+ZTEST(drive, test_lend_with_failing_status_tries_once)
+{
+	/* A second try would succeed. */
+	disk_state.init_at = 1U;
+	disk_state.init_at_err = -EIO;
+	disk_state.failed_status = -EIO;
+	zassert_equal(pnp_drive_lend(K_NO_WAIT), -EIO);
+
+	zassert_equal(disk_state.calls[OP_INIT], 1U, "initialisations: %u",
+		      disk_state.calls[OP_INIT]);
+	zassert_equal(disk_state.calls[OP_DEINIT], 0U);
+	assert_card_free();
+	assert_no_medium();
+}
+
+/*
+ * A card that is there and fails its initialisation shortly before the bound: the failure still
+ * counts as quick, and the lend's second try initialises the card.
+ */
+ZTEST(drive, test_lend_tries_init_failed_below_bound_again)
+{
+	int64_t start;
+	int64_t took;
+
+	disk_state.init_at = 1U;
+	disk_state.init_at_err = -EIO;
+	disk_state.init_at_delay_ms = BELOW_BOUND_MS;
+	start = k_uptime_get();
+	zassert_ok(pnp_drive_lend(K_NO_WAIT));
+	took = k_uptime_delta(&start);
+	TC_PRINT("a failed initialisation after %d ms and a second try: the lend took %lld ms\n",
+		 BELOW_BOUND_MS, took);
+
+	zassert_true(pnp_drive_is_lent());
+	zassert_equal(disk_state.calls[OP_INIT], 2U, "initialisations: %u",
+		      disk_state.calls[OP_INIT]);
+	/* Kernel time against kernel time: the sleep of the initialisation is never shorter. */
+	zassert_true(took >= BELOW_BOUND_MS, "the lend took %lld ms", took);
+	assert_token_held();
+
+	zassert_ok(pnp_drive_withdraw());
+	zassert_equal(disk_state.calls[OP_DEINIT], 1U);
+	assert_card_free();
+}
+
+/*
+ * A card that is there and fails its initialisation only after the bound, as one that never
+ * leaves its busy state does: the lend tries once, as a second try would double the wait.
+ */
+ZTEST(drive, test_lend_after_slow_failed_init_tries_once)
+{
+	int64_t start;
+	int64_t took;
+
+	/* A second try would succeed. */
+	disk_state.init_at = 1U;
+	disk_state.init_at_err = -ENOTSUP;
+	disk_state.init_at_delay_ms = PAST_BOUND_MS;
+	start = k_uptime_get();
+	zassert_equal(pnp_drive_lend(K_NO_WAIT), -ENOTSUP);
+	took = k_uptime_delta(&start);
+	TC_PRINT("an initialisation that failed after %d ms: the lend took %lld ms\n",
+		 PAST_BOUND_MS, took);
+
+	zassert_equal(disk_state.calls[OP_INIT], 1U, "initialisations: %u",
+		      disk_state.calls[OP_INIT]);
+	zassert_true(took >= PAST_BOUND_MS, "the lend took %lld ms", took);
+	zassert_equal(disk_state.calls[OP_DEINIT], 0U);
+	assert_card_free();
 	assert_no_medium();
 }
 

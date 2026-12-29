@@ -101,6 +101,7 @@
 #include <zephyr/usb/usbd_msg.h>
 
 #include <plugnpwn/card.h>
+#include <plugnpwn/core_supply.h>
 #include <plugnpwn/drive.h>
 #include <plugnpwn/supervisor.h>
 #include <plugnpwn/usb_device.h>
@@ -735,6 +736,20 @@ static bool mark_take(void)
 	return true;
 }
 
+/* The uptime in whole microseconds. */
+static uint64_t uptime_us(void)
+{
+	/*
+	 * From the 64-bit cycle counter where the system timer has one, else
+	 * from the kernel's tick count, in whole ticks: without that counter
+	 * k_cycle_get_64() fails an assertion, or returns 0 where assertions
+	 * are off.
+	 */
+	return IS_ENABLED(CONFIG_TIMER_HAS_64BIT_CYCLE_COUNTER)
+		       ? k_cyc_to_us_floor64(k_cycle_get_64())
+		       : k_ticks_to_us_floor64(k_uptime_ticks());
+}
+
 /* The flow, up to the payload's end or the device's arming. */
 static void flow(pnp_start_led_output_t led_output)
 {
@@ -761,6 +776,18 @@ static void flow(pnp_start_led_output_t led_output)
 	err = pnp_usb_early_connect(udc);
 	if (err != 0) {
 		LOG_ERR("early connect failed (%d)", err);
+	} else {
+		LOG_INF("early connect at %llu us", uptime_us());
+	}
+
+	/*
+	 * The board's core-supply sequence went on whatever the outcome of its
+	 * wait for the chip's own regulator, and so does the start: the line only
+	 * reports the time-out. The status is read for this line alone, so only
+	 * with logging.
+	 */
+	if (IS_ENABLED(CONFIG_LOG) && (plugnpwn_core_supply_status() == -ETIMEDOUT)) {
+		LOG_ERR("core supply: the wait for the chip's own regulator ended at its bound");
 	}
 
 	start_led_init(led_output);

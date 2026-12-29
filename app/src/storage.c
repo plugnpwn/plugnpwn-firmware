@@ -39,6 +39,13 @@
 
 #include "start_priv.h"
 
+#if defined(CONFIG_PNP_USB_DEVICE_DRIVE)
+/* The class hands a host's write to the card one buffer at a time. */
+BUILD_ASSERT(CONFIG_USBD_MSC_SCSI_BUFFER_SIZE >= 4096,
+	     "CONFIG_USBD_MSC_SCSI_BUFFER_SIZE below 4096 cuts a host's longer writes into "
+	     "smaller writes to the card");
+#endif
+
 /* The storage time-out at the chip's start, as the payload's variable starts. */
 #define TIMEOUT_START_MS 1000U
 

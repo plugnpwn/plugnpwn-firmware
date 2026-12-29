@@ -8,7 +8,8 @@
  * function. The endpoints of that function belong to an alternate setting that
  * a host without a driver for it never selects, so a configured device leaves
  * only the host's start-of-frame packets on the bus. One line reports every bus
- * event, and the LED shows the state.
+ * event, and the LED shows the state, or on a two-colour LED an error once one
+ * has occurred.
  */
 
 #include <errno.h>
@@ -389,9 +390,12 @@ static int led_put(const struct pwm_dt_spec *led, bool on)
 }
 
 /*
- * Green while configured; red after an error, until the next start; everything
- * off while suspended, and in every state without CONFIG_BRINGUP_USB_DEVICE_LED.
- * The one LED of a board without green shows the state alone.
+ * One colour at a time, since both together draw more than the LED's share of
+ * the current, and an error wins: everything off while suspended, after an
+ * error too; otherwise red once an error has occurred, until the next start,
+ * green while configured without one, and off in every other state. Everything
+ * stays off without CONFIG_BRINGUP_USB_DEVICE_LED. The one LED of a board
+ * without green shows the state alone.
  */
 static void led_show(enum dev_state state, bool error)
 {
@@ -405,7 +409,11 @@ static void led_show(enum dev_state state, bool error)
 	}
 
 	if (HAS_GREEN) {
-		ret = led_put(&green, configured);
+		/*
+		 * Green first, so that it is off before red comes on. An error
+		 * lasts until the next start: green comes on only while red is off.
+		 */
+		ret = led_put(&green, configured && !error);
 		if (ret == 0) {
 			ret = led_put(&red, failed);
 		}

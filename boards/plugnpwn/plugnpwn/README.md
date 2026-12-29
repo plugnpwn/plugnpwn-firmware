@@ -48,6 +48,11 @@ whose `INFO_UF2.TXT` names the board ID `RP2350`.
 west flash -d build/plugnpwn
 ```
 
+An image built for another RP2350 board loads on this board as well, because
+nothing that the boot loader checks in an image names the board; it must never
+be loaded: it lacks this board's start-up code for the core supply and runs
+other clock settings.
+
 ## Console
 
 UART0 at 115200 baud: the board transmits on GPIO14 and receives on GPIO13.

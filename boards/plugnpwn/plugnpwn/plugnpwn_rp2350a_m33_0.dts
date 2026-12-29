@@ -68,6 +68,16 @@
 	bootsel_button: bootsel-button {
 		compatible = "raspberrypi,pico-bootsel";
 		zephyr,code = <INPUT_KEY_0>;
+		/*
+		 * The contacts settle within 20 ms, so a press or a release
+		 * counts once the line has held for 20 ms or more, and a sample
+		 * period of 5 to 10 ms puts two to four samples in that time. The
+		 * binding's defaults give the same times: they are stated so that
+		 * the board keeps them.
+		 */
+		poll-period-ms = <5>;
+		debounce-down-ms = <20>;
+		debounce-up-ms = <20>;
 	};
 
 	/*

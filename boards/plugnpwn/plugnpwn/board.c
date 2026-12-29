@@ -6,7 +6,10 @@
 #include <errno.h>
 #include <stdint.h>
 
+#include <zephyr/devicetree.h>
 #include <zephyr/platform/hooks.h>
+#include <zephyr/sys/util.h>
+#include <zephyr/toolchain.h>
 
 /* pico-sdk includes */
 #include <hardware/address_mapped.h>
@@ -15,6 +18,33 @@
 #include <hardware/structs/powman.h>
 
 #include <plugnpwn/core_supply.h>
+
+#define CORE_SUPPLY_RULE                                                                           \
+	"The core is supplied by a regulator on the board, and the chip's own regulator stays in " \
+	"high impedance. "
+
+#define LOW_POWER_RULE                                                                             \
+	CORE_SUPPLY_RULE                                                                           \
+	"A low-power state of the chip's power manager would switch that regulator on again "      \
+	"unless its settings for those states were programmed first."
+
+#define REGULATOR_NODE_RULE                                                                        \
+	CORE_SUPPLY_RULE                                                                           \
+	"That regulator's driver, in an image that has it, starts for every enabled node of its "  \
+	"compatible: it sets the power manager's brown-out detection and any mode or voltage "     \
+	"that the node gives."
+
+/*
+ * Suspend to RAM enters a low-power state of the power manager, and so would a
+ * power off, which this SoC does not offer. Where an image has the regulator's
+ * driver, it starts for every enabled node of its compatible, whatever the
+ * node's label. CONFIG_PM alone stays: its idle states only wait for an
+ * interrupt.
+ */
+BUILD_ASSERT(!IS_ENABLED(CONFIG_PM_S2RAM), "No suspend to RAM on this board. " LOW_POWER_RULE);
+BUILD_ASSERT(!IS_ENABLED(CONFIG_POWEROFF), "No power off on this board. " LOW_POWER_RULE);
+BUILD_ASSERT(!DT_HAS_COMPAT_STATUS_OKAY(raspberrypi_core_supply_regulator),
+	     "No enabled node of the chip's own regulator on this board. " REGULATOR_NODE_RULE);
 
 /*
  * Polls of the regulator's update flag before the wait gives up: far more than

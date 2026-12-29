@@ -8,8 +8,9 @@ SPDX-License-Identifier: Apache-2.0
 A full-speed USB device with fixed, known descriptors, for three needs of the bench: a device
 that enumerates the same way on every start; the state "configured and idle", in which the
 bus carries only the host's start-of-frame packets; and the suspended state, at its baseline.
-One line on the console reports every bus event, and the LED shows the state. An option of the
-build puts the SoC into deeper states while the bus is suspended (see "The suspend probe").
+One line on the console reports every bus event, and the LED shows the state, or on PlugnPwn an
+error once one has occurred. An option of the build puts the SoC into deeper states while the
+bus is suspended (see "The suspend probe").
 
 The image is a bring-up tool, not a release. It stays on the bench and is never handed on:
 its default identifiers forbid anything else (see "The identifiers").
@@ -29,16 +30,22 @@ The image to program is `zephyr/zephyr.uf2` in the build directory. Its options,
 | Option | Default | Effect |
 |---|---|---|
 | `CONFIG_BRINGUP_USB_VID`, `CONFIG_BRINGUP_USB_PID` | `0x1209`, `0x0001` | The vendor and product ID |
-| `CONFIG_BRINGUP_USB_MAX_POWER_MA` | `200` | The current that the configuration asks for, in mA, 2 to 500. The descriptor counts units of 2 mA: an odd value stops the build |
+| `CONFIG_BRINGUP_USB_MAX_POWER_MA` | `200` | The current that the configuration descriptor asks for, in mA, 2 to 500. On PlugnPwn, which can draw more than 100 mA and stays below 200 mA, a value below 200 stops the build. The descriptor counts units of 2 mA: an odd value stops the build |
 | `CONFIG_BRINGUP_USB_DEVICE_LED` | `y` | With `n` the LED stays off in every state, for a current measurement without it |
 | `CONFIG_BRINGUP_USB_DEVICE_SUSPEND_IDLE`, `_XOSC`, `_GATED`, `_DORMANT`, `_STEPS` | `_IDLE` | What the image does while the bus is suspended, one of five (see "The suspend probe"). The four other than `_IDLE` exist on the RP2350 only |
 | `CONFIG_BRINGUP_USB_DEVICE_SUSPEND_HOLD_MS` | `8000` | With `_STEPS`: how long each of the first three states lasts, in ms, 1000 to 60000 |
 
-To try a 100 mA request on a port that grants no more:
+To try a 100 mA request on a port that grants no more, on the Pico 2:
 
 ```sh
-west build -p always -b plugnpwn/rp2350a/m33_0 -d build/usb_device_100ma bringup/usb_device -- -DCONFIG_BRINGUP_USB_MAX_POWER_MA=100
+west build -p always -b rpi_pico2/rp2350a/m33_0 -d build/usb_device_pico2_100ma bringup/usb_device -- -DCONFIG_BRINGUP_USB_MAX_POWER_MA=100
 ```
+
+PlugnPwn can draw more than 100 mA and stays below 200 mA, so on it the configuration
+descriptor asks for 200 mA or more. A value below 200 stops its build at Kconfig, with a
+warning that the value is outside the option's range. On a port that grants no more than
+100 mA, a host that keeps to the port's budget, as Linux does, leaves PlugnPwn addressed and
+not configured.
 
 A `-D` option stays in the cache of its build directory until a pristine build, so a variant
 gets a directory of its own: a plain build in `build/usb_device` keeps the defaults.
@@ -133,18 +140,19 @@ and disables it on `vbus_removed`.
 
 ## The LED
 
-| State | PlugnPwn | A board with one LED |
-|---|---|---|
-| `configured` | green | on |
-| `unconfigured` | off | off |
-| `suspended` | everything off | off |
+| State | PlugnPwn | PlugnPwn after an error | A board with one LED |
+|---|---|---|---|
+| `configured` | green | red | on |
+| `unconfigured` | off | red | off |
+| `suspended` | everything off | everything off | off |
 
 The LED is at full duty or off, never dimmed: a constant level adds no switching to a
-measurement. On PlugnPwn the red half lights at full duty after the first `udc_error` or
-`stack_error`, or when the set-up failed, and stays until the next start, off only while the
-device is suspended. A board with one LED shows the state alone. With
-`CONFIG_BRINGUP_USB_DEVICE_LED=n` the LED stays off; if the LED cannot be driven, the image
-stops driving it and the lines go on.
+measurement. On PlugnPwn one colour lights at a time, since both together draw more than the
+LED's share of the current, and an error wins: after the first `udc_error` or `stack_error`,
+or when the set-up, an enable or a disable failed, red lights alone and stays until the next
+start, off only while the device is suspended, and green stays off. A board with one LED shows
+the state alone. With `CONFIG_BRINGUP_USB_DEVICE_LED=n` the LED stays off; if the LED cannot
+be driven, the image stops driving it and the lines go on.
 
 ## The suspend probe
 
@@ -264,8 +272,8 @@ control gives it.
 - Whether the host configures the device. Linux selects the configuration of every device
   that it enumerates, as long as the port grants the current that the configuration asks
   for; a host that waits for a driver leaves the device addressed and not configured. Which
-  hosts do which is for the bench to see: the `configuration` line and the green LED say
-  which state the device reached.
+  hosts do which is for the bench to see: the `configuration` line says which state the
+  device reached, and so does the green LED until an error lights red.
 - The suspended state, reached in two ways: a host that suspends the port, or a supply that
   powers the plug and never talks, such as a charger. The controller reports a suspend
   whenever the bus has been idle for a few milliseconds, also before any host has reset the

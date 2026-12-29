@@ -8,8 +8,9 @@ SPDX-License-Identifier: Apache-2.0
 A full-speed USB device with fixed, known descriptors, for three needs of the bench: a device
 that enumerates the same way on every start; the state "configured and idle", in which the
 bus carries only the host's start-of-frame packets; and the suspended state, at its baseline.
-One line on the console reports every bus event, and the LED shows the state. An option of the
-build puts the SoC into deeper states while the bus is suspended (see "The suspend probe").
+One line on the console reports every bus event, and the LED shows the state, or on PlugnPwn an
+error once one has occurred. An option of the build puts the SoC into deeper states while the
+bus is suspended (see "The suspend probe").
 
 The image is a bring-up tool, not a release. It stays on the bench and is never handed on:
 its default identifiers forbid anything else (see "The identifiers").
@@ -133,18 +134,19 @@ and disables it on `vbus_removed`.
 
 ## The LED
 
-| State | PlugnPwn | A board with one LED |
-|---|---|---|
-| `configured` | green | on |
-| `unconfigured` | off | off |
-| `suspended` | everything off | off |
+| State | PlugnPwn | PlugnPwn after an error | A board with one LED |
+|---|---|---|---|
+| `configured` | green | red | on |
+| `unconfigured` | off | red | off |
+| `suspended` | everything off | everything off | off |
 
 The LED is at full duty or off, never dimmed: a constant level adds no switching to a
-measurement. On PlugnPwn the red half lights at full duty after the first `udc_error` or
-`stack_error`, or when the set-up failed, and stays until the next start, off only while the
-device is suspended. A board with one LED shows the state alone. With
-`CONFIG_BRINGUP_USB_DEVICE_LED=n` the LED stays off; if the LED cannot be driven, the image
-stops driving it and the lines go on.
+measurement. On PlugnPwn one colour lights at a time, since both together draw more than the
+LED's share of the current, and an error wins: after the first `udc_error` or `stack_error`,
+or when the set-up, an enable or a disable failed, red lights alone and stays until the next
+start, off only while the device is suspended, and green stays off. A board with one LED shows
+the state alone. With `CONFIG_BRINGUP_USB_DEVICE_LED=n` the LED stays off; if the LED cannot
+be driven, the image stops driving it and the lines go on.
 
 ## The suspend probe
 
@@ -264,8 +266,8 @@ control gives it.
 - Whether the host configures the device. Linux selects the configuration of every device
   that it enumerates, as long as the port grants the current that the configuration asks
   for; a host that waits for a driver leaves the device addressed and not configured. Which
-  hosts do which is for the bench to see: the `configuration` line and the green LED say
-  which state the device reached.
+  hosts do which is for the bench to see: the `configuration` line says which state the
+  device reached, and so does the green LED until an error lights red.
 - The suspended state, reached in two ways: a host that suspends the port, or a supply that
   powers the plug and never talks, such as a charger. The controller reports a suspend
   whenever the bus has been idle for a few milliseconds, also before any host has reset the

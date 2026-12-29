@@ -34,13 +34,16 @@ config BRINGUP_USB_MAX_POWER_MA
 	  no more than 100 mA accepts.
 
 config BRINGUP_USB_DEVICE_LED
-	bool "Show the device state on the LED"
+	bool "Show the device state, or an error, on the LED"
 	default y
 	help
-	  Green at full duty while the device is configured, red at full duty
-	  after a controller or stack error or a failed set-up, everything off
-	  while suspended. Without it the LED stays off in every state, for a
-	  current measurement without the LED.
+	  One colour at a time, at full duty: red after a controller or stack
+	  error, a failed set-up, or a failed enable or disable, until the next
+	  start; else green while the device is configured. A board with one
+	  LED lights it while the device is configured, error or not.
+	  Everything is off while suspended, after an error too. Without it the
+	  LED stays off in every state, for a current measurement without the
+	  LED.
 
 choice BRINGUP_USB_DEVICE_SUSPEND
 	prompt "What the image does while the bus is suspended"

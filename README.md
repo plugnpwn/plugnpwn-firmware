@@ -173,10 +173,11 @@ device.
 
 The driver for the device's SD host controller, which runs the native SD bus on the RP2350's
 PIO and DMA, is part of the Zephyr tree that the manifest pins, with its binding and its
-tests. Its own tests run in emulation, against models of the bus and of a card. The board
-describes the device's microSD socket with it. Built from that tree for the device's board,
-Zephyr's generic tests of the SD host interface, of the SD stack and of disk access have
-passed on the device with a microSD card.
+tests. Its own tests run in emulation, against models of the bus and of a card, and CI runs
+them from that tree as well, with builds of the driver for the Raspberry Pi Pico 2 and the
+Raspberry Pi Pico. The board describes the device's microSD socket with it. Built from that
+tree for the device's board, Zephyr's generic tests of the SD host interface, of the SD stack
+and of disk access have passed on the device with a microSD card.
 
 A GPIO driver under `drivers/gpio/` presents the debounced level of another GPIO line as a
 line of its own: a change of the line counts only once it has held for the node's debounce
@@ -319,7 +320,9 @@ Twister builds the application, the bring-up images and the test suites under `t
 their integration platforms, and runs the images built for QEMU. The second command builds
 the virtual machine with the C compiler of the host, without Zephyr, and runs its test
 vectors with the address and undefined-behaviour sanitisers. CI runs the same builds and
-tests on every pull request and on every push to `dev` or `main`.
+tests on every pull request and on every push to `dev` or `main`. It also checks, in each
+image built for the board, the values that the board fixes, such as its clocks, pins and card
+detect. [CONTRIBUTING.md](CONTRIBUTING.md) gives the commands to run before a pull request.
 
 ## Layout
 

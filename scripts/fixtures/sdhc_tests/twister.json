@@ -1,0 +1,138 @@
+{
+    "environment":{
+        "os":"Darwin",
+        "zephyr_version":"plugnpwn-v4.5-7",
+        "toolchain":"zephyr/gnu",
+        "commit_date":"2026-12-22T20:38:38+02:00",
+        "run_date":"2026-12-29T01:44:00+00:00",
+        "options":{
+            "help":null,
+            "zephyr_base":null,
+            "verbose":1,
+            "quiet":0,
+            "command":"twister",
+            "testsuite_root":[
+                "../zephyr/tests/drivers/sdhc/rpi_pico_pio"
+            ],
+            "integration":true,
+            "platform":[
+                "qemu_cortex_m3",
+                "rpi_pico2/rp2350a/m33_0",
+                "rpi_pico/rp2040"
+            ],
+            "inline_logs":true,
+            "outdir":"twister-out-sdhc"
+        }
+    },
+    "testsuites":[
+        {
+            "name":"drivers.sdhc.rpi_pico_pio.logic",
+            "arch":"arm",
+            "platform":"qemu_cortex_m3/ti_lm3s6965",
+            "path":"tests/drivers/sdhc/rpi_pico_pio",
+            "run_id":"3f1c899b4a1071fa89cc163ef599b9c4",
+            "runnable":true,
+            "retries":0,
+            "toolchain":"zephyr/gnu",
+            "status":"passed",
+            "execution_time":"1.42",
+            "build_time":"16.00",
+            "testcases":[
+                {
+                    "identifier":"drivers.sdhc.rpi_pico_pio.logic.sdhc_pio_bus.status_errors",
+                    "execution_time":"0.00",
+                    "status":"passed"
+                },
+                {
+                    "identifier":"drivers.sdhc.rpi_pico_pio.logic.sdhc_pio_bus.crc_token",
+                    "execution_time":"0.00",
+                    "status":"passed"
+                }
+            ]
+        },
+        {
+            "name":"drivers.sdhc.rpi_pico_pio.build",
+            "arch":"arm",
+            "platform":"rpi_pico/rp2040",
+            "path":"tests/drivers/sdhc/rpi_pico_pio",
+            "run_id":"e81b6b1dc200cb7e2c392ee4f5992a64",
+            "runnable":false,
+            "retries":0,
+            "toolchain":"zephyr/gnu",
+            "status":"not run",
+            "reason":null,
+            "execution_time":"0.00",
+            "build_time":"20.43",
+            "testcases":[
+                {
+                    "identifier":"drivers.sdhc.rpi_pico_pio.build.sdhc_pio_bus.status_errors",
+                    "execution_time":"0.00",
+                    "status":"not run",
+                    "reason":"Test was built only"
+                },
+                {
+                    "identifier":"drivers.sdhc.rpi_pico_pio.build.sdhc_pio_bus.crc_token",
+                    "execution_time":"0.00",
+                    "status":"not run",
+                    "reason":"Test was built only"
+                }
+            ]
+        },
+        {
+            "name":"drivers.sdhc.rpi_pico_pio.build",
+            "arch":"arm",
+            "platform":"rpi_pico2/rp2350a/m33_0",
+            "path":"tests/drivers/sdhc/rpi_pico_pio",
+            "run_id":"143ba3740d75d28501d5ae0f360c066d",
+            "runnable":false,
+            "retries":0,
+            "toolchain":"zephyr/gnu",
+            "status":"not run",
+            "reason":null,
+            "execution_time":"0.00",
+            "build_time":"22.38",
+            "testcases":[
+                {
+                    "identifier":"drivers.sdhc.rpi_pico_pio.build.sdhc_pio_bus.status_errors",
+                    "execution_time":"0.00",
+                    "status":"not run",
+                    "reason":"Test was built only"
+                },
+                {
+                    "identifier":"drivers.sdhc.rpi_pico_pio.build.sdhc_pio_bus.crc_token",
+                    "execution_time":"0.00",
+                    "status":"not run",
+                    "reason":"Test was built only"
+                }
+            ]
+        },
+        {
+            "name":"drivers.sdhc.rpi_pico_pio.build.one_line",
+            "arch":"arm",
+            "platform":"rpi_pico2/rp2350a/m33_0",
+            "path":"tests/drivers/sdhc/rpi_pico_pio",
+            "run_id":"98e49a546bcd1608a1b9ddc418c35c70",
+            "runnable":false,
+            "retries":0,
+            "toolchain":"zephyr/gnu",
+            "status":"not run",
+            "reason":null,
+            "execution_time":"0.00",
+            "build_time":"22.38",
+            "testcases":[
+                {
+                    "identifier":"drivers.sdhc.rpi_pico_pio.build.one_line.sdhc_pio_bus.status_errors",
+                    "execution_time":"0.00",
+                    "status":"not run",
+                    "reason":"Test was built only"
+                },
+                {
+                    "identifier":"drivers.sdhc.rpi_pico_pio.build.one_line.sdhc_pio_bus.crc_token",
+                    "execution_time":"0.00",
+                    "status":"not run",
+                    "reason":"Test was built only"
+                }
+            ]
+        }
+    ]
+}

@@ -1,0 +1,11 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+# CONFIG_PM_DEVICE is not set
+# CONFIG_PM is not set
+# CONFIG_REBOOT is not set
+CONFIG_BOARD="plugnpwn"
+CONFIG_BOARD_TARGET="plugnpwn/rp2350a/m33_0"
+CONFIG_BOARD_PLUGNPWN=y
+# CONFIG_SDHC is not set
+# CONFIG_RESET_ON_FATAL_ERROR is not set
+CONFIG_HAS_PM=y

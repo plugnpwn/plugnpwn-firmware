@@ -1,0 +1,23 @@
+# Copyright (c) 2026 Anastasios Kaltakis
+# SPDX-License-Identifier: Apache-2.0
+//Application Source Directory
+APPLICATION_SOURCE_DIR:PATH=/workdir/plugnpwn-firmware/bringup/boot_marker
+
+//Selected board
+BOARD:STRING=plugnpwn/rp2350a/m33_0
+
+//Selected board
+CACHED_BOARD:STRING=plugnpwn/rp2350a/m33_0
+
+//Selected snippet
+CACHED_SNIPPET:STRING=clk-sys-125mhz
+
+//Value Computed by CMake
+CMAKE_PROJECT_NAME:STATIC=boot_marker
+
+//Selected snippet
+SNIPPET:STRING=clk-sys-125mhz
+
+//Source directory with the top level CMakeLists.txt file for this
+// project
+CMAKE_HOME_DIRECTORY:INTERNAL=/workdir/plugnpwn-firmware/bringup/boot_marker

@@ -43,9 +43,10 @@ SNIPPET = "boot_marker_clk_sys_125mhz"
 HEADER = "devicetree_generated.txt"
 CONFIG = "config.txt"
 CACHE = "cmake_cache.txt"
-APP_LINE = "project app, with the application's rules; sdhc0 enabled; SD stack"
+APP_LINE = "project app, with the application's rules; sdhc0 enabled; SD stack; hwinfo driver"
 SNIPPET_LINE = (
-    "project boot_marker, without the application's rules; snippet clk-sys-125mhz; sdhc0 enabled"
+    "project boot_marker, without the application's rules; snippet clk-sys-125mhz; sdhc0 enabled; "
+    "hwinfo driver"
 )
 SD_HOST = "DT_N_S_soc_S_pio_50200000_S_sdhc"
 GPIO0 = "DT_N_S_soc_S_gpio_40028000_S_gpio_port_0"
@@ -420,7 +421,7 @@ class FixtureTest(unittest.TestCase):
         self.assertEqual(image.failures, [])
         self.assertEqual(
             check_board_contract.describe(image),
-            "project app, with the application's rules; sdhc0 not enabled; SD stack",
+            "project app, with the application's rules; sdhc0 not enabled; SD stack; hwinfo driver",
         )
 
     def test_board_image_without_card_detect(self) -> None:
@@ -564,6 +565,29 @@ class FixtureTest(unittest.TestCase):
         config = added(SNIPPET, CONFIG, "CONFIG_SD_CMD_RETRIES=1")
         self.assertEqual(failures(SNIPPET, config=config), [])
 
+    def test_device_id(self) -> None:
+        option = "CONFIG_HWINFO_RPI_PICO_CHIP_ID=y"
+        expected = "rule 10: CONFIG_HWINFO_RPI_PICO_CHIP_ID is not set"
+        for image in (APP, SNIPPET):
+            for new in ("# CONFIG_HWINFO_RPI_PICO_CHIP_ID is not set", ""):
+                with self.subTest(image=image, new=new):
+                    config = edit(image, CONFIG, (option, new))
+                    self.assertFailures(image, {"config": config}, expected)
+
+    def test_device_id_without_the_hwinfo_driver(self) -> None:
+        # A .config without the driver has no line for the option, which depends on it.
+        for image in (APP, SNIPPET):
+            with self.subTest(image):
+                config = edit(
+                    image,
+                    CONFIG,
+                    ("CONFIG_HWINFO_RPI_PICO=y", "# CONFIG_HWINFO_RPI_PICO is not set"),
+                    ("CONFIG_HWINFO_RPI_PICO_CHIP_ID=y", ""),
+                )
+                result = analyse(image, config=config)
+                self.assertEqual(result.failures, [])
+                self.assertNotIn("hwinfo driver", check_board_contract.describe(result))
+
     def test_application_options(self) -> None:
         for old, new, expected in (
             ("# CONFIG_REBOOT is not set", "CONFIG_REBOOT=y", "CONFIG_REBOOT is set"),
@@ -586,7 +610,7 @@ class FixtureTest(unittest.TestCase):
         ):
             with self.subTest(new):
                 config = edit(APP, CONFIG, (old, new))
-                self.assertFailures(APP, {"config": config}, f"rule 10: {expected}")
+                self.assertFailures(APP, {"config": config}, f"rule 11: {expected}")
 
     def test_larger_buffer(self) -> None:
         config = edit(
@@ -613,7 +637,8 @@ class FixtureTest(unittest.TestCase):
         self.assertEqual(image.failures, [])
         self.assertEqual(
             check_board_contract.describe(image),
-            "project usb_drive, without the application's rules; sdhc0 enabled; SD stack",
+            "project usb_drive, without the application's rules; sdhc0 enabled; SD stack; "
+            "hwinfo driver",
         )
 
 
@@ -695,7 +720,7 @@ class CommandTest(unittest.TestCase):
             f"PASS {sound}: {SNIPPET_LINE}",
             f"FAIL {failing}: {APP_LINE}",
             "  rule 4: sdhc0 has bus-width 1, not 4",
-            "  rule 10: CONFIG_REBOOT is set",
+            "  rule 11: CONFIG_REBOOT is set",
             "1 of 2 images failed",
         )
 
@@ -719,7 +744,7 @@ class CommandTest(unittest.TestCase):
             [elf],
             1,
             f"FAIL {elf}: {APP_LINE}",
-            "  rule 10: CONFIG_PM is set",
+            "  rule 11: CONFIG_PM is set",
             "1 of 1 image failed",
         )
 

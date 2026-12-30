@@ -8,4 +8,12 @@ if BOARD_PLUGNPWN
 configdefault SDHC_RPI_PICO_PIO_CARD_RELEASE
 	default y
 
+# The device ID is the chip's own, which the driver reads through a function
+# of the boot ROM. The driver's other source, the unique ID of the flash chip,
+# takes a command to that chip: while it runs, execution from flash stops and
+# interrupts are locked, and the flash's pads are set up for the command,
+# among them the chip-select line, which the button shares.
+configdefault HWINFO_RPI_PICO_CHIP_ID
+	default y
+
 endif # BOARD_PLUGNPWN

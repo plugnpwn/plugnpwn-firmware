@@ -51,11 +51,18 @@ target plugnpwn/rp2350a/m33_0:
    blindly. With the data count at 3 a read or a write of the card's blocks
    whose try ends in a time-out or an I/O error is tried up to three times
    more.
+10. The device ID. Where the chip's hardware information driver is built
+    (CONFIG_HWINFO_RPI_PICO), CONFIG_HWINFO_RPI_PICO_CHIP_ID is set: the
+    driver then reads the chip's own ID through a function of the boot ROM.
+    Its other source is the unique ID of the flash chip, read with a command
+    to that chip: while it runs, execution from flash stops and interrupts
+    are locked, and the flash's pads are set up for the command, among them
+    the chip-select line, which the button shares.
 
 In the application's image, an image of the board whose CMakeCache.txt names
 the project app, also:
 
-10. CONFIG_REBOOT and CONFIG_PM are not set, and
+11. CONFIG_REBOOT and CONFIG_PM are not set, and
     CONFIG_USBD_MSC_SCSI_BUFFER_SIZE is 4096 or more. The application
     restarts the chip only through its supervisor, which waits for the
     button's release first, because the boot ROM starts its USB boot loader
@@ -226,6 +233,7 @@ class Image:
     snippet: bool  # whether the build applies the snippet
     sd_host: bool = False
     sd_stack: bool = False
+    hwinfo_driver: bool = False
     failures: list[str] = dataclasses.field(default_factory=list)
 
     def fail(self, rule: int, text: str) -> None:
@@ -413,7 +421,7 @@ def check_button(image: Image, tree: Devicetree) -> None:
 
 
 def check_options(image: Image, tree: Devicetree, options: dict[str, str]) -> None:
-    """Rules 7, 8, 9 and, in the application's image, 10."""
+    """Rules 7, 8, 9, 10 and, in the application's image, 11."""
     regulator = find(image, tree, 7, "vreg")
     if regulator is not None and tree.okay(regulator):
         image.fail(7, "vreg is enabled")
@@ -434,16 +442,19 @@ def check_options(image: Image, tree: Devicetree, options: dict[str, str]) -> No
         ):
             if parse_value(options.get(name)) != expected:
                 image.fail(9, f"{name} is {options.get(name, 'not set')}, not {expected}")
+    image.hwinfo_driver = options.get("CONFIG_HWINFO_RPI_PICO") == "y"
+    if image.hwinfo_driver and options.get("CONFIG_HWINFO_RPI_PICO_CHIP_ID") != "y":
+        image.fail(10, "CONFIG_HWINFO_RPI_PICO_CHIP_ID is not set")
     if not image.application:
         return
     for name in ("CONFIG_REBOOT", "CONFIG_PM"):
         if options.get(name) == "y":
-            image.fail(10, f"{name} is set")
+            image.fail(11, f"{name} is set")
     buffer = options.get("CONFIG_USBD_MSC_SCSI_BUFFER_SIZE")
     value = parse_value(buffer)
     if not isinstance(value, int) or value < MSC_BUFFER:
         image.fail(
-            10,
+            11,
             f"CONFIG_USBD_MSC_SCSI_BUFFER_SIZE is {buffer or 'not set'}, not {MSC_BUFFER} or more",
         )
 
@@ -485,6 +496,8 @@ def describe(image: Image) -> str:
     parts.append("sdhc0 enabled" if image.sd_host else "sdhc0 not enabled")
     if image.sd_stack:
         parts.append("SD stack")
+    if image.hwinfo_driver:
+        parts.append("hwinfo driver")
     return "; ".join(parts)
 
 

@@ -27,6 +27,10 @@ The button is an input device (node `bootsel_button`) that reports
 has not run on it. The devicetree chooses it as `plugnpwn,button`: a chip
 reset while the button is held starts the USB boot loader, so the supervisor
 library waits for its release before it restarts the chip.
+By the board's defaults the device ID that Zephyr's hardware information driver
+reports is the chip's own ID. The driver's other source is the unique ID of the
+flash chip, read with a command that stops execution from flash and sets up the
+flash's pads, among them the chip-select line, which the button shares.
 
 ## Building
 
